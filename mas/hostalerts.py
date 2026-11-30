@@ -2,8 +2,10 @@
 
 Same channels as the site notifications (the mail server set in the dashboard, plus a webhook), set once
 for the whole server. A problem is announced once when it appears and once when it is gone, not at every
-look: the keys of the problems currently reported are kept in the settings. The webhook address is kept
-encrypted.
+look: the keys of the problems currently reported are kept in the settings. A problem has to be seen at two
+looks in a row before it is announced, and missing at two looks in a row before it is called gone, so a service
+that restarts or an nginx test that fails for a second does not send "problem" then "back to normal" every time.
+The webhook address is kept encrypted.
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ SETTING = "hostalerts"
 ACTIVE = "hostalerts:active"
 LAST = "hostalerts:last"
 INTERVAL = 300  # seconds between two looks
+STREAK = "hostalerts:streak"  # {"seen": {key: looks in a row}, "missing": {key: looks in a row}}
+CONFIRM = 2  # looks in a row before a problem is announced or called gone
 RUNNING = "hostalerts:running"  # ids of the services seen running: only those can "fall"
 APP_UNIT = re.compile(r"^mas-app-(.+?)(?:\.\d+)?(?:\.service)?$")
 DEFAULTS = {"enabled": False, "emails": [], "disk_percent": 90, "services": True}
@@ -163,8 +167,12 @@ class HostAlerts:
         self.db.set_setting(LAST, str(now))
         current = self.problems()
         before = set(json.loads(self.db.get_setting(ACTIVE) or "[]"))
-        new = [k for k in current if k not in before]
-        gone = sorted(before - set(current))
+        streak = json.loads(self.db.get_setting(STREAK) or "null") or {}
+        seen = {k: int(streak.get("seen", {}).get(k, 0)) + 1 for k in current if k not in before}
+        missing = {k: int(streak.get("missing", {}).get(k, 0)) + 1 for k in before if k not in current}
+        self.db.set_setting(STREAK, json.dumps({"seen": seen, "missing": missing}))
+        new = [k for k, n in seen.items() if n >= CONFIRM]
+        gone = sorted(k for k, n in missing.items() if n >= CONFIRM)
         if not new and not gone:
             return []
         lines = [f"- {current[k][0]}: {current[k][1]}" for k in new]
@@ -177,7 +185,7 @@ class HostAlerts:
                                problems=problems, context=socket.gethostname(), tiles=self._tiles(), facts=self._facts(len(current)) + ([("Resolved", ", ".join(gone))] if gone and new else []),
                                footer="Server alerts from Mas: one message when a problem appears, one when it is gone. Settings → Server alerts.")
         if self._send(cfg, title, text, html):
-            self.db.set_setting(ACTIVE, json.dumps(sorted(current)))  # retried at the next look when nobody was reached
+            self.db.set_setting(ACTIVE, json.dumps(sorted((before | set(new)) - set(gone))))  # retried at the next look when nobody was reached
         self.db.audit("hostalerts", "host-alert", True, detail=f"{len(new)} new, {len(gone)} resolved")
         return new + gone
 

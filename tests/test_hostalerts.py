@@ -35,19 +35,30 @@ def test_announces_once_then_resolution(tmp_path):
     client, db, alerts, state, hooks, h = setup(tmp_path)
     assert alerts.tick(now=1000, force=True) == []  # all fine: silence
     state["used"] = 95
+    assert alerts.tick(now=1500, force=True) == []  # seen once: not yet said
     assert alerts.tick(now=2000, force=True)
     assert len(hooks) == 1 and "95%" in hooks[0][1]["message"]
     assert alerts.tick(now=3000, force=True) == []  # still there: not repeated
     assert len(hooks) == 1
     state["used"] = 40
+    assert alerts.tick(now=3500, force=True) == []  # missing once: not yet resolved
     assert alerts.tick(now=4000, force=True)
     assert len(hooks) == 2 and hooks[1][1]["title"].endswith("Server back to normal")
+
+
+def test_a_problem_that_flaps_says_nothing(tmp_path):
+    client, db, alerts, state, hooks, h = setup(tmp_path)
+    for i in range(6):  # bad at one look, fine at the next
+        state["used"] = 95 if i % 2 == 0 else 40
+        assert alerts.tick(now=1000 + i * 400, force=True) == []
+    assert hooks == []
 
 
 def test_certificate_errors_and_throttle(tmp_path):
     client, db, alerts, state, hooks, h = setup(tmp_path)
     state["checks"] = [Check("error", "certificates", "Certificate of shop.example.com expired", "since 3 days"),
                        Check("warning", "memory", "No swap")]
+    assert alerts.tick(now=900, force=True) == []
     assert len(alerts.tick(now=1000, force=True)) == 1  # warnings do not wake anybody
     assert alerts.tick(now=1100) == []  # looked at less than 5 minutes ago
 
@@ -71,17 +82,21 @@ def test_a_service_that_was_running_and_stops(tmp_path):
     alerts.scanner = SimpleNamespace(result=lambda: SimpleNamespace(services=svcs))
     assert alerts.tick(now=1000, force=True) == []
     svcs[0] = svcs[0].model_copy(update={"status": Status.STOPPED})
+    assert alerts.tick(now=1500, force=True) == []
     assert alerts.tick(now=2000, force=True) == ["service:api"]
     assert "api is down" in hooks[-1][1]["message"]
     svcs[2] = svcs[2].model_copy(update={"status": Status.STOPPED})
     db.set_setting("asleep:shop", "1")  # asleep on purpose
     assert alerts.tick(now=3000, force=True) == []
     svcs[0] = svcs[0].model_copy(update={"status": Status.RUNNING})
+    assert alerts.tick(now=3500, force=True) == []
     assert alerts.tick(now=4000, force=True) == ["service:api"]  # back: said once
     svcs[0] = svcs[0].model_copy(update={"status": Status.ERRORED})
+    assert alerts.tick(now=4500, force=True) == []
     assert alerts.tick(now=5000, force=True) == ["service:api"]
     client.put("/api/host-alerts", headers=h, json={"enabled": True, "emails": ["me@example.com"], "services": False})
     svcs[0] = svcs[0].model_copy(update={"status": Status.RUNNING})
+    assert alerts.tick(now=5500, force=True) == []
     assert alerts.tick(now=6000, force=True) == ["service:api"]  # the earlier alert still resolves
 
 
@@ -102,4 +117,5 @@ def test_the_site_of_a_sleeping_app_is_not_down(tmp_path):
     svcs[0] = site.model_copy(update={"status": Status.STOPPED})
     assert alerts.tick(now=2000, force=True) == []  # asleep: no mail
     db.set_setting("asleep:clippy", None)
-    assert alerts.tick(now=3000, force=True) == ["service:clippy.example.com"]  # stopped while awake: a real problem
+    assert alerts.tick(now=3000, force=True) == []
+    assert alerts.tick(now=4000, force=True) == ["service:clippy.example.com"]  # stopped while awake: a real problem
