@@ -176,11 +176,22 @@ $ claude mcp add --transport http mas https://mas.example.com/mcp --header "Auth
 Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 23 tools: `overview`
 (what runs, what needs attention), services, logs, runtime, usage, health checks, history, apps and
 build logs; and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
-`update_app` and `apply_health_fix`; with a create token, `plan_app` and `create_app`; and the robot's skills
+`update_app`, `apply_health_fix` and `set_mail_filters` (see *Mail filters* below); with a create token, `plan_app` and `create_app`; and the robot's skills
 (`list_skills`, `get_skill`: the SEO checklist, not-vibecoded design and copy…) for any token. Each tool is a call to this API with the token, so the
 whitelists, `nginx -t`, automatic rollbacks and the audit log apply. Logs reach the model marked
 as untrusted data. The endpoint is off by default and answers 404 while off. Mas itself contains
 no AI: `/mcp` is only a protocol in front of the API.
+
+### Mail filters
+
+For a docker-mailserver container (one made from the catalog or one Mas found on the server),
+`GET /api/services/<id>/mail-filters` and the MCP tool `mail_filters` show which spam filter runs and the
+filters of each mailbox; `PUT /api/services/<id>/mail-filters/<address>` and `set_mail_filters` move mail marked
+as spam to Junk and sort mail into folders by sender, recipient or subject. Mas writes one Sieve script per
+mailbox from validated rules, to the container's config folder (kept across restarts) and to the mailbox itself
+when it exists (applied at the next delivery, no restart). Rules only move mail: nothing is deleted, forwarded
+or answered. A script Mas did not write (by hand, or a webmail's filters) is never overwritten, and the previous
+script is backed up before each change.
 
 ### AI accounts, advisor and robot
 
@@ -1045,6 +1056,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Lighter Mas and apps**: economy mode (`mas economy on`), Next.js standalone builds started by themselves, the MCP library loaded on demand (about 20 MB and half the start time saved), freed memory returned to the system, no journal line per request, no polling from background tabs; a question to the mascot runs beside a task (read-only), tested in a real browser.
 - [x] **Robot mascot and token budget**: a robot docked on the side of the screen (drag, other side, hide) shows the robot's state and answers questions read-only or takes a task; a monthly token cap stops every AI use when it is spent, with the month's tokens by source on the Robot page.
 - [x] **Robot skills**: the robot loads written know-how when a goal needs it (22-point SEO checklist, not vibecoded, design craft, copywriting, accessibility, performance, code quality, launch checklist); the SEO audit now checks structured data, breadcrumbs, heading order, broken links, orphan pages, thin and JavaScript-only pages, clean URLs, image sizes and blocking scripts and reports the 22 points; `polish_report` finds the signs of a generated, unfinished project; presets *Not vibecoded* and *Ready to launch*; the skills also go to Claude Code (`mas skills export`, MCP `get_skill`, the robot's `install_skills`).
+- [x] **Mail filters**: spam to Junk and folders by sender, recipient or subject for docker-mailserver mailboxes, from the API and MCP (`mail_filters`, `set_mail_filters`), applied without a restart, never over a script Mas did not write.
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 
 ## License

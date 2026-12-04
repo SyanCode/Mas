@@ -38,6 +38,9 @@ Tools to operate a self-hosted Debian + nginx server through Mas (https://github
   them in the Mas dashboard.
 - Sites with a CMS: `site_stats` (visits, conversion), `compliance_report` (GDPR / consent audit with a fix for each
   point; `run_compliance_audit` refreshes it), `site_uptime`. The audit is technical, not legal advice.
+- Mail (docker-mailserver containers): `mail_filters` shows the spam filter and each mailbox's filters;
+  `set_mail_filters` moves spam to Junk and sorts mail into folders (moves only, never deletes or forwards).
+  Show the user the rules before writing them.
 - Changing a site (pages, texts, design, SEO): `list_skills` then `get_skill` for the ones that fit (always
   `not-vibecoded` for visible changes, `seo-checklist` for search) and follow them.
 - New project (get_app answers "unknown app"): `plan_app`, then `create_app` (needs a "create" token and a
@@ -380,6 +383,27 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
         `health_checks`). Mas only runs its own predefined fixes, with a backup first."""
         async with mas(ctx) as m:
             return await _call(m.post("/api/health/fix", json={"action": action, "target": target}))
+
+    # -- mail -------------------------------------------------------------------------------------
+
+    @mcp.tool(annotations=READ)
+    async def mail_filters(ctx: Context, service_id: str) -> dict:
+        """For a docker-mailserver container (service id from `list_services`): which spam filter runs, and for
+        each mailbox the filters Mas manages (`foreign_script`: filters written by hand or by a webmail, which Mas
+        leaves alone)."""
+        async with mas(ctx) as m:
+            return await _call(m.get(f"/api/services/{service_id}/mail-filters"))
+
+    @mcp.tool(annotations=ACT)
+    async def set_mail_filters(ctx: Context, service_id: str, address: str, spam_to_junk: bool = True,
+                               rules: list[dict] | None = None) -> dict:
+        """Replace the filters of one mailbox. `spam_to_junk` moves mail marked as spam to Junk. Each rule is
+        {"field": "from" | "to" | "subject", "contains": text, "folder": folder name, created if missing}; the first
+        rule that matches wins. Rules only move mail. Applied at once when the mailbox exists, else at the next
+        restart of the container. No spam_to_junk and no rule removes the filters."""
+        body = {"spam_to_junk": spam_to_junk, "rules": rules or []}
+        async with mas(ctx) as m:
+            return await _call(m.put(f"/api/services/{service_id}/mail-filters/{address}", json=body))
 
     # -- sites: statistics and compliance ------------------------------------------------------------
 

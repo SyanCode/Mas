@@ -47,6 +47,7 @@ from mas.geo import Geo
 from mas.sitestats import SiteStats, service_target
 from mas.usage import Usage
 from mas import removesite
+from mas import mailfilters
 from mas.maintenance import Maintenance
 from mas.siterules import SiteRules
 from mas.webupdate import UpdateError, Updater, github_fetch
@@ -808,6 +809,32 @@ def create_app(
         db.audit(s.username, action, result.ok, service_id, result.command, result.output)
         asyncio.get_running_loop().run_in_executor(None, scanner.refresh)
         return result.as_dict()
+
+    @app.get("/api/services/{service_id}/mail-filters")
+    async def mail_filters(service_id: str, _: SessionInfo = Depends(current_session)) -> dict:
+        """Spam filter and per-mailbox filters of a docker-mailserver container (addresses only, never a hash)."""
+        svc = find_service(service_id)
+        try:
+            server = await asyncio.to_thread(mailfilters.inspect, host, svc)
+            return await asyncio.to_thread(mailfilters.status, host, server)
+        except mailfilters.MailFilterError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.put("/api/services/{service_id}/mail-filters/{address}")
+    async def set_mail_filters(service_id: str, address: str, body: dict,
+                               s: SessionInfo = Depends(current_session)) -> dict:
+        """Move spam to Junk and sort mail into folders. Rules only move mail: nothing is deleted or forwarded."""
+        svc = find_service(service_id)
+        try:
+            server = await asyncio.to_thread(mailfilters.inspect, host, svc)
+            res = await asyncio.to_thread(mailfilters.write, host, server, address, body)
+        except mailfilters.MailFilterError as exc:
+            db.audit(s.username, "mail-filters", False, service_id, detail=f"{address}: {exc}")
+            raise HTTPException(400, str(exc)) from None
+        f = res["filters"]
+        db.audit(s.username, "mail-filters", True, service_id,
+                 detail=f"{res['address']}: spam to Junk {'on' if f['spam_to_junk'] else 'off'}, {len(f['rules'])} rule(s)")
+        return res
 
     @app.get("/api/services/{service_id}/stats")
     async def service_stats(service_id: str, days: int = Query(30, ge=7, le=365),

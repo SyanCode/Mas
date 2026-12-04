@@ -90,6 +90,15 @@ on a GitLab whose projects you trust (your own), keep job containers unprivilege
 server for untrusted code. The nightly archive of a GitLab installed with the package holds `gitlab-secrets.json`: it
 is written readable by root only and sent only to the remote storage you configured for Mas's backups.
 
+## Mail filters
+
+`/api/services/<id>/mail-filters` (and the MCP tools `mail_filters` / `set_mail_filters`) accept administrators and
+API tokens: a read token sees the spam filter and the mailbox addresses (read from `postfix-accounts.cf` up to the
+first `|`, so a password hash is never read out), a write token changes filters. Filters are rebuilt by Mas from
+validated rules (three header fields, a text and a folder name without line breaks, quotes escaped) and can only
+move mail to a folder: an agent cannot make a mailbox delete, forward or answer mail. Mas refuses to overwrite a
+Sieve script it did not write, backs up the previous one, and records every change in the history.
+
 ## Other distributions and web servers
 
 On SELinux systems the installer turns on `httpd_can_network_connect` (nginx may connect to local ports, the apps)
