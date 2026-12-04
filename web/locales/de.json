@@ -2276,11 +2276,11 @@
   "Administrator address": "Adresse des Administrators",
   "The first mailbox, with access to the admin, for example you@example.com": "Das erste Postfach, mit Zugriff auf die Verwaltung, zum Beispiel du@beispiel.de",
   "Version": "Version",
-  "Image tag: latest, or a commit for a fixed version": "Image-Tag: latest oder ein Commit für eine feste Version",
   "poste.io container (empty: found)": "poste.io-Container (leer: wird gefunden)",
   "ManageSieve (filters)": "ManageSieve (Filter)",
   "Inspect a poste.io server (read-only)": "Einen poste.io-Server untersuchen (nur lesen)",
   "IMAP (mail apps)": "IMAP (Mail-Apps)",
   "SMTP (mail apps)": "SMTP (Mail-Apps)",
-  "Domains, mailboxes, shared mailboxes and the DNS records to create are managed on https://{host}/admin.": "Domains, Postfächer, geteilte Postfächer und die anzulegenden DNS-Einträge werden auf https://{host}/admin verwaltet."
+  "Domains, mailboxes, shared mailboxes and the DNS records to create are managed on https://{host}/admin.": "Domains, Postfächer, geteilte Postfächer und die anzulegenden DNS-Einträge werden auf https://{host}/admin verwaltet.",
+  "Branch, tag or commit of the SXNMail repository, built on this server": "Branch, Tag oder Commit des SXNMail-Repositorys, auf diesem Server gebaut"
 }

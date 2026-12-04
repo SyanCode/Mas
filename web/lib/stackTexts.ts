@@ -72,7 +72,7 @@ export const STACK_TEXTS = [
   msg("Administrator address"),
   msg("The first mailbox, with access to the admin, for example you@example.com"),
   msg("Version"),
-  msg("Image tag: latest, or a commit for a fixed version"),
+  msg("Branch, tag or commit of the SXNMail repository, built on this server"),
   msg("poste.io container (empty: found)"),
   msg("ManageSieve (filters)"),
   msg("Inspect a poste.io server (read-only)"),

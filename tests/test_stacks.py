@@ -312,7 +312,7 @@ def test_sxnmail(env):
     client, host, db, deployer, h = env
     sx = TEMPLATES["sxnmail"]
     assert check_options(sx, {"admin": "Syan@SXNweb.fr"})["admin"] == "syan@sxnweb.fr"
-    for bad in ({"admin": "nope"}, {"admin": "a b@example.com"}, {"admin": "a@example.com", "version": "x;rm"}):
+    for bad in ({"admin": "nope"}, {"admin": "a b@example.com"}, {"admin": "a@example.com", "version": "x;rm"}, {"admin": "a@example.com", "version": "-x"}):
         with pytest.raises(StackError):
             check_options(sx, bad)
 
@@ -320,7 +320,8 @@ def test_sxnmail(env):
                              secrets={"admin_password": "pw", "session_secret": "ss"},
                              ports={"smtp": 25, "submissions": 465, "submission": 587, "imaps": 993, "sieve": 4190}))
     mail, web = compose["services"]["mail"], compose["services"]["web"]
-    assert mail["image"] == "ghcr.io/syancode/sxnmail-server:latest" and "25:25" in mail["ports"]
+    assert mail["image"] == "mas-x-server:local" and mail["build"] == {"context": "/srv/mas/stacks/x/src/server"}
+    assert web["build"] == {"context": "/srv/mas/stacks/x/src"} and "25:25" in mail["ports"]
     assert mail["environment"]["TLS_CERT"] == "/etc/letsencrypt/live/mail.example.com/fullchain.pem"
     assert "/etc/letsencrypt:/etc/letsencrypt:ro" in mail["volumes"]
     assert web["ports"] == ["127.0.0.1:7110:3000"]  # the webmail only behind nginx
@@ -349,3 +350,40 @@ def test_sxnmail(env):
     assert r.json()["output"].startswith("poste.io data: /var/lib/poste") and "Bases SQLite" in r.json()["output"]
     bad = client.post("/api/apps/sxnmail/stack/actions/inspect-poste", json={"values": {"container": "a;b"}}, headers=h)
     assert bad.status_code == 400
+
+
+def test_sxnmail_builds_from_its_repository(env, tmp_path):
+    client, host, db, deployer, h = env
+    body = {"template": "sxnmail", "id": "sxm", "domain": "mail.example.com", "options": {"admin": "syan@example.com"},
+            "ports": {"smtp": 2526, "submissions": 4466, "submission": 5588, "imaps": 9994, "sieve": 4192}}
+    assert client.post("/api/stacks", json=body, headers=h).status_code == 200
+    stacks = client.app.state.stacks
+    app = db.get_app("sxm")
+    template, _ = stacks.template_of(app)
+    assert template.source == "SyanCode/SXNMail"
+
+    class FakeGitHub:
+        def installation_for(self, repo):
+            assert repo == "SyanCode/SXNMail"
+            return 7
+
+        def token(self, installation):
+            return "ghs_secret"
+
+    stacks.deployer.github = lambda: FakeGitHub()
+    host._commands["git clone --depth 1 --branch main https://github.com/SyanCode/SXNMail.git *"] = {"output": ""}
+    host._commands["git -C * rev-parse --short HEAD"] = {"output": "abc1234\n"}
+    log = ReleaseLog(tmp_path / "s.log")
+    stacks._fetch_source(template, stacks.ctx(app), log)
+    text = (tmp_path / "s.log").read_text()
+    assert "SyanCode/SXNMail at abc1234" in text and "ghs_secret" not in text  # the token never reaches the log
+
+    # a commit id is not a branch: fetched by its id
+    db.update_app("sxm", stack=json.dumps({**json.loads(app["stack"]),
+                                           "options": {**json.loads(app["stack"])["options"], "version": "f92f90e"}}))
+    host._commands["git clone --depth 1 --branch f92f90e *"] = {"returncode": 128}
+    host._commands["git init -q *"] = {"output": ""}
+    host._commands["git -C * fetch --depth 1 https://github.com/SyanCode/SXNMail.git f92f90e"] = {"output": ""}
+    host._commands["git -C * checkout -q FETCH_HEAD"] = {"output": ""}
+    stacks._fetch_source(template, stacks.ctx(db.get_app("sxm")), log)
+    assert any(len(c) > 3 and c[0] == "git" and "checkout" in c for c in host.executed)

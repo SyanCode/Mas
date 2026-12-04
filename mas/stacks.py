@@ -87,6 +87,9 @@ class Template:
     after: Callable[["StackManager", dict, Ctx, ReleaseLog], None] | None = None  # once the containers run
     actions: dict[str, dict] = field(default_factory=dict)
     image: str = ""
+    # Images built on this server from a GitHub repository the Mas GitHub App can read (no registry, no token):
+    # cloned into /srv/mas/stacks/<id>/src at the ref in the "version" option, then `docker compose build`.
+    source: str | None = None
 
     def public(self) -> dict:
         return {"id": self.id, "name": self.name, "category": self.category, "description": self.description,
@@ -268,16 +271,25 @@ def _mail(ctx: Ctx) -> dict:
 
 # -- SXN Mail: Postfix + Dovecot + Rspamd and its webmail / admin, one database ----------------
 
-SXNMAIL_IMAGE = "ghcr.io/syancode/sxnmail-{}:{}"
 CONTAINER_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
+REF_RE = re.compile(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$")
+
+
+def source_dir(data: str) -> str:
+    """Where a template with a ``source`` repository is cloned: next to its data folder."""
+    return f"{data.rsplit('/', 1)[0]}/src"
+
+
+def _sxnmail_image(ctx: Ctx, part: str) -> str:
+    return f"mas-{ctx.id}-{part}:local"
 
 
 def _sxnmail(ctx: Ctx) -> dict:
     d, host = ctx.data, ctx.domain or "localhost"
-    tag = ctx.options.get("version") or "latest"
+    src = source_dir(d)
     live = f"/etc/letsencrypt/live/{host}"
     mail = _service(
-        SXNMAIL_IMAGE.format("server", tag), ctx, hostname=host, stop_grace_period="1m",
+        _sxnmail_image(ctx, "server"), ctx, build={"context": f"{src}/server"}, hostname=host, stop_grace_period="1m",
         environment={"MAIL_HOSTNAME": host, "TLS_CERT": f"{live}/fullchain.pem", "TLS_KEY": f"{live}/privkey.pem",
                      "ADMIN_ADDRESS": ctx.options.get("admin", ""), "ADMIN_PASSWORD": ctx.secrets.get("admin_password", "")},
         ports=[f"{ctx.ports[p.name]}:{p.container}" for p in TEMPLATES["sxnmail"].ports],
@@ -285,7 +297,7 @@ def _sxnmail(ctx: Ctx) -> dict:
     # The webmail talks to the mail container over the stack's private network: TLS, not checked against
     # the public name (the certificate may still be the self-signed fallback while Let's Encrypt is pending).
     web = _service(
-        SXNMAIL_IMAGE.format("web", tag), ctx, 3000, depends_on=["mail"],
+        _sxnmail_image(ctx, "web"), ctx, 3000, build={"context": src}, depends_on=["mail"],
         environment={"DATA_DIR": "/data", "MAIL_HOSTNAME": host, "IMAP_HOST": "mail", "IMAP_PORT": "993",
                      "IMAP_SECURITY": "tls", "SMTP_HOST": "mail", "SMTP_PORT": "465", "SMTP_SECURITY": "tls",
                      "MAIL_TLS_SERVERNAME": host, "MAIL_TLS_VERIFY": "false",
@@ -334,7 +346,7 @@ def _sxnmail_inspect(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> 
     """Read-only look at a poste.io data folder: databases, password formats, mailboxes, DKIM keys, Sieve.
     The folder is mounted read-only in a throwaway container; nothing is written anywhere."""
     source = _poste_data(mgr, str(values.get("container") or "").strip())
-    image = SXNMAIL_IMAGE.format("server", ctx.options.get("version") or "latest")
+    image = _sxnmail_image(ctx, "server")
     res = mgr.host.run(["docker", "run", "--rm", "--network", "none", "-v", f"{source}:/migrate:ro",
                         "--entrypoint", "/opt/sxnmail/migrate.sh", image, "inspect"], timeout=600)
     if res is None:
@@ -646,12 +658,12 @@ TEMPLATES: dict[str, Template] = {t.id: t for t in (
     Template("sxnmail", "SXN Mail", "mail",
              "A complete mail server with its own webmail and admin: Postfix, Dovecot and Rspamd, domains, "
              "mailboxes, aliases and mailboxes shared between people, each with their own password.",
-             _sxnmail, image="ghcr.io/syancode/sxnmail-server", web=3000, needs_domain=True,
+             _sxnmail, image="", source="SyanCode/SXNMail", web=3000, needs_domain=True,
              domain_label="Mail server address",
              fields=[{"key": "admin", "label": "Administrator address", "type": "text", "default": "", "required": True,
                       "max": 254, "help": "The first mailbox, with access to the admin, for example you@example.com"},
-                     {"key": "version", "label": "Version", "type": "text", "default": "latest", "max": 80,
-                      "help": "Image tag: latest, or a commit for a fixed version"}],
+                     {"key": "version", "label": "Version", "type": "text", "default": "main", "max": 100,
+                      "help": "Branch, tag or commit of the SXNMail repository, built on this server"}],
              ports=[Port("smtp", 25, "tcp", "SMTP (receiving)"),
                     Port("submissions", 465, "tcp", "SMTP SSL (sending)"),
                     Port("submission", 587, "tcp", "SMTP STARTTLS (sending)"),
@@ -767,8 +779,9 @@ def check_options(template: Template, raw: dict, previous: dict | None = None) -
         local, _, dom = out["admin"].partition("@")
         if not MAILBOX_RE.fullmatch(local) or not DOMAIN_RE.fullmatch(dom):
             raise StackError(f"Administrator address: {out['admin']} is not an address")
-        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}", out["version"] or "latest"):
-            raise StackError("Version: an image tag such as latest")
+        out["version"] = out["version"] or "main"
+        if not REF_RE.fullmatch(out["version"]):
+            raise StackError("Version: a branch, tag or commit such as main")
     if template.id == "custom":
         if not IMAGE_RE.fullmatch(out["image"]):
             raise StackError(f"Image: {out['image']!r} is not an image name")
@@ -943,8 +956,13 @@ class StackManager:
                    + yaml.safe_dump(template.compose(ctx), sort_keys=False))
         self.host.write_text(f"{folder}/docker-compose.yml", content, mode=0o600)
         try:
-            rlog.step("Pulling the image")
-            self.compose(app, ["pull"], rlog)
+            if template.source:
+                self._fetch_source(template, ctx, rlog)
+                rlog.step("Building the images on this server")
+                self.compose(app, ["build", "--pull"], rlog, timeout=1800)
+            else:
+                rlog.step("Pulling the image")
+                self.compose(app, ["pull"], rlog)
             rlog.step("Starting")
             self.compose(app, ["up", "-d", "--remove-orphans"], rlog)
             self._wait(app, rlog)
@@ -964,6 +982,37 @@ class StackManager:
                 if not row.get("secret"):
                     rlog.line(f"{row['label']}: {row['value']}")
         self.deployer._mark_live(app, release["id"], None)
+
+    def _fetch_source(self, template: Template, ctx: Ctx, rlog: ReleaseLog) -> None:
+        """Clone the template's repository at the "version" ref with a short-lived token of the GitHub App."""
+        from mas.deploy import clone_env, clone_url
+
+        ref = ctx.options.get("version") or "main"
+        if not REF_RE.fullmatch(ref):
+            raise StackError(f"invalid version: {ref}")
+        gh = self.deployer.github()
+        if gh is None:
+            raise StackError("GitHub App not configured (Settings → GitHub)")
+        try:
+            installation = gh.installation_for(template.source)
+        except Exception as exc:  # noqa: BLE001 - the App cannot see the repository
+            raise StackError(f"the GitHub App cannot read {template.source}: {exc}") from None
+        src = source_dir(ctx.files)
+        real = str(self.host.real(src))
+        rlog.step(f"Fetching {template.source}@{ref}")
+        self.host.remove(src)
+        env = clone_env(gh, gh.token(installation))
+        url = clone_url(gh, template.source)
+        run = self.deployer._cmd
+        if run(rlog, ["git", "clone", "--depth", "1", "--branch", ref, url, real], env=env, timeout=600,
+               check=False) != 0:  # a commit is not a branch or a tag: fetch it by its id
+            self.host.remove(src)
+            run(rlog, ["git", "init", "-q", real], check=True)
+            if run(rlog, ["git", "-C", real, "fetch", "--depth", "1", url, ref], env=env, timeout=600, check=False) != 0:
+                raise StackError(f"could not fetch {template.source}@{ref}")
+            run(rlog, ["git", "-C", real, "checkout", "-q", "FETCH_HEAD"], check=True)
+        head = self.host.run(["git", "-C", real, "rev-parse", "--short", "HEAD"])
+        rlog.line(f"{template.source} at {head.stdout.strip() if head is not None and head.ok else ref}")
 
     def _missing_secrets(self, app: dict, template: Template) -> dict:
         """A service created before its template needed a secret (Minecraft's RCON password) gets it now."""
