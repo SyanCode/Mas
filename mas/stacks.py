@@ -942,15 +942,54 @@ class StackManager:
                       detail=f"{template.id} → {domain or 'no domain'}")
         return {"id": app_id, "release_id": self.deployer.enqueue(app_id, "create", actor)}
 
-    def update(self, app_id: str, options: dict, ports: dict, actor: str) -> int:
+    def update(self, app_id: str, options: dict, ports: dict, actor: str, domain: str | None = None,
+               replace_service: str | None = None) -> int:
         app = self.db.get_app(app_id)
         template, spec = self.template_of(app)
         checked = check_options(template, options, spec.get("options"))
         own = {int(v) for v in spec.get("ports", {}).values()}
         published = self.check_ports(template, {**spec.get("ports", {}), **ports}, checked, own)
-        self.db.update_app(app_id, stack=json.dumps({**spec, "options": checked, "ports": published}))
-        self.db.audit(actor, "stack-edit", True, service_id=app_id, detail=", ".join(sorted(options)) or "ports")
+        moved = self._new_domain(app, (domain or "").strip().lower() or None, (replace_service or "").strip() or None)
+        self.db.update_app(app_id, stack=json.dumps({**spec, "options": checked, "ports": published}), **moved)
+        detail = ", ".join(sorted(options)) or "ports"
+        if moved:
+            detail += f"; address {app['domain'] or 'none'} → {moved['domain']}"
+            if moved.get("replaces"):
+                detail += f" (replaces {replace_service})"
+        self.db.audit(actor, "stack-edit", True, service_id=app_id, detail=detail)
         return self.deployer.enqueue(app_id, "manual", actor)
+
+    def _new_domain(self, app: dict, domain: str | None, replace_service: str | None) -> dict:
+        """Columns to change when a service moves to another address. With ``replace_service``, it takes over the
+        names of a site nginx already serves (like an app replacing a site): that site keeps serving until the
+        containers run, then leaves nginx in the same reload; if the service does not answer, it comes back."""
+        from mas.deploy import domain_conflict, replacement_plan, vhost_paths
+
+        others = [a for a in self.db.list_apps() if a["id"] != app["id"]]
+        if replace_service:
+            svc = self.deployer.find_service(replace_service)
+            if svc is None:
+                raise StackError(f"unknown service {replace_service}")
+            try:
+                name, aliases, files = replacement_plan(self.host, svc, others)
+            except DeployError as exc:
+                raise StackError(str(exc)) from None
+            if domain and domain != name and domain not in aliases:
+                raise StackError(f"{replace_service} serves {', '.join([name, *aliases])}, not {domain}")
+            return {"domain": name, "aliases": json.dumps(aliases) if aliases else None,
+                    "replaces": json.dumps({"service_id": replace_service, "files": files})}
+        if not domain or domain == app["domain"]:
+            return {}
+        if not DOMAIN_RE.fullmatch(domain):
+            raise StackError(f"invalid domain: {domain}")
+        if any(domain in ([a["domain"]] if a.get("domain") else []) + json.loads(a.get("aliases") or "[]")
+               for a in others):
+            raise StackError(f"{domain} is already used by another app")
+        served = domain_conflict(self.host, domain, set(vhost_paths(app["id"])))
+        if served:
+            raise StackError(f"{domain} is already served by nginx ({served}): name that site in replace_service "
+                             "to take it over")
+        return {"domain": domain, "aliases": None, "replaces": None}
 
     # -- deploying (Deployer hook) -------------------------------------------------------
 
@@ -968,10 +1007,14 @@ class StackManager:
         if app["domain"]:  # the address answers and has its certificate before the service starts
             rlog.step(f"Preparing {app['domain']}")
             self._point_dns(app["domain"], rlog)
-            page = "deploying" if first or not website else None
-            self.deployer._install_vhost(app, ServiceType.NODE, paths, rlog, page)
-            if not self.deployer._has_cert(app["domain"]) and self.deployer._ensure_certificate(app, rlog):
+            if app.get("replaces"):  # the replaced site keeps serving: only the certificate is prepared
+                if not self.deployer._has_cert(app["domain"]):
+                    self.deployer._ensure_certificate(app, rlog)
+            else:
+                page = "deploying" if first or not website else None
                 self.deployer._install_vhost(app, ServiceType.NODE, paths, rlog, page)
+                if not self.deployer._has_cert(app["domain"]) and self.deployer._ensure_certificate(app, rlog):
+                    self.deployer._install_vhost(app, ServiceType.NODE, paths, rlog, page)
 
         for d in (self.root, folder, ctx.files):
             self.host.makedirs(d)
@@ -997,7 +1040,25 @@ class StackManager:
                 template.after(self, app, ctx, rlog)
         except StackError as exc:
             raise DeployError(str(exc)) from None
-        if app["domain"]:
+        if app["domain"] and app.get("replaces"):
+            handed = self.deployer._hand_over(app, ServiceType.NODE, paths, rlog)  # one reload, no gap
+            try:
+                if website:
+                    self.deployer._health(app, ServiceType.NODE, folder, rlog)
+            except DeployError:
+                self.deployer._give_back(app, handed, rlog)
+                raise
+            replaced = json.loads(app["replaces"])["service_id"]
+            self.db.update_app(app["id"], replaces=None)
+            app = {**app, "replaces": None}
+            self.db.audit("deploy", "replace", True, replaced, detail=f"now served by {app['id']}")
+            rlog.line(f"{replaced} is replaced by this service; its files stay where they were")
+            if not website:
+                self.deployer._install_vhost(app, ServiceType.NODE, paths, rlog, page="service")
+            if self.deployer._ensure_certificate(app, rlog):  # retry if it failed while preparing
+                self.deployer._install_vhost(app, ServiceType.NODE, paths, rlog,
+                                             page=None if website else "service")
+        elif app["domain"]:
             rlog.step("nginx")
             if website:
                 self.deployer._install_vhost(app, ServiceType.NODE, paths, rlog)

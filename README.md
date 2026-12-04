@@ -512,6 +512,10 @@ certificate of its address and shows how to use it.
 | **Uptime Kuma**, **Vaultwarden**, **n8n**, **Gitea** | served on their own domain with HTTPS |
 | **Any Docker image** | an image, its web port on a domain and/or ports published as they are, its environment and a kept folder |
 
+- A service can move to another address (`update_stack` with `domain`). When nginx already serves that
+  name, naming the site (`replace_service`) takes it over like an app does: the old site keeps serving
+  until the containers run, then leaves nginx in the same reload (its files are kept) and comes back if
+  the service does not answer.
 - When the address is in a zone of a connected registrar (Settings → Domains), Mas adds its A/AAAA
   records at deploy time, like for apps: only added, never replacing a record that points elsewhere.
 - Web pages listen on `127.0.0.1` and nginx serves them with HTTPS. Ports meant for the outside

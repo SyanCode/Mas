@@ -26,6 +26,8 @@ class CreateStack(BaseModel):
 class UpdateStack(BaseModel):
     options: dict = Field(default_factory=dict)
     ports: dict[str, int] = Field(default_factory=dict)
+    domain: str | None = Field(default=None, max_length=253)  # move the service to another address
+    replace_service: str | None = Field(default=None, max_length=200)  # a detected site it takes over
 
 
 class ActionBody(BaseModel):
@@ -68,7 +70,7 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, manager: 
     async def update(app_id: str, body: UpdateStack, s=Depends(current_session)) -> dict:
         stack_app(app_id)
         return {"release_id": await asyncio.to_thread(call, manager.update, app_id, body.options, body.ports,
-                                                      s.username)}
+                                                      s.username, body.domain, body.replace_service)}
 
     @app.get("/api/apps/{app_id}/stack/logs")
     async def logs(app_id: str, _=Depends(current_session)) -> dict:

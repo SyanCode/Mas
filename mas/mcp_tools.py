@@ -438,11 +438,16 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
 
     @mcp.tool(annotations=ACT)
     async def update_stack(ctx: Context, app_id: str, options: dict | None = None,
-                           ports: dict[str, int] | None = None) -> dict:
-        """Change the options or published ports of a ready-made service (only the keys given) and redeploy it.
-        Its data folder is kept."""
+                           ports: dict[str, int] | None = None, domain: str | None = None,
+                           replace_service: str | None = None) -> dict:
+        """Change the options, published ports or address of a ready-made service (only what is given) and
+        redeploy it. Its data folder is kept. `domain` moves it to another address; when nginx already serves
+        that name, `replace_service` (a service id from `list_services`) takes the site over: it keeps serving
+        until the containers run, then leaves nginx (its files are kept) and comes back if the deploy fails.
+        Say what is replaced before doing it."""
+        body = {"options": options or {}, "ports": ports or {}, "domain": domain, "replace_service": replace_service}
         async with mas(ctx) as m:
-            return await _call(m.put(f"/api/apps/{app_id}/stack", json={"options": options or {}, "ports": ports or {}}))
+            return await _call(m.put(f"/api/apps/{app_id}/stack", json=body))
 
     @mcp.tool(annotations=READ)
     async def stack_logs(ctx: Context, app_id: str, lines: int = 200) -> str:

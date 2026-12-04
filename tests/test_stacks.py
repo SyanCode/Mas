@@ -439,3 +439,67 @@ def test_a_stack_domain_is_pointed_through_a_connected_registrar(tmp_path):
     assert ovh.records == before
     text = (tmp_path / "d.log").read_text()
     assert "left as it is" in text and "create its A record (203.0.113.7) by hand" in text
+
+
+def _web_stack(env, tmp_path):
+    """An Uptime Kuma service on up.example.com, deployed once, with every Docker and health call answered."""
+    client, host, db, deployer, h = env
+    r = client.post("/api/stacks", json={"template": "uptime-kuma", "id": "kuma", "domain": "up.example.com"}, headers=h)
+    assert r.status_code == 200, r.text
+    host._commands["docker compose -p mas-kuma * pull"] = {"output": "Pulled"}
+    host._commands["docker compose -p mas-kuma * up -d --remove-orphans"] = {"output": "Started"}
+    host._commands["docker compose -p mas-kuma * ps --all --format json"] = {
+        "output": '[{"Service": "uptime-kuma", "State": "running", "Health": ""}]'}
+    host._commands["nginx -t"] = {"output": ""}
+    host._commands["systemctl reload nginx"] = {"output": ""}
+    deployer._ensure_certificate = lambda app, rlog: False  # Let's Encrypt is not part of these tests
+    health = {"ok": True}
+    deployer.health_check = lambda url, hdrs, t: (health["ok"], "HTTP 200" if health["ok"] else "HTTP 502")
+    assert deployer.run(r.json()["release_id"]), deployer.log_path("kuma", r.json()["release_id"]).read_text()
+    from mas.state import Scanner
+    services = {s.id: s for s in Scanner(host, client.app.state.stacks.config, db).refresh().services}
+    client.app.state.stacks.deployer.find_service = services.get
+    return health
+
+
+def test_a_stack_moves_to_another_address(env, tmp_path):
+    client, host, db, deployer, h = env
+    _web_stack(env, tmp_path)
+    r = client.put("/api/apps/kuma/stack", json={"domain": "status.example.com"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert db.get_app("kuma")["domain"] == "status.example.com"
+    assert "up.example.com → status.example.com" in db.history(None, 5)[0]["detail"]
+    assert deployer.run(r.json()["release_id"])
+    assert "server_name status.example.com;" in host.read_text("/etc/nginx/sites-available/mas-app-kuma.conf")
+    # a name nginx already serves is refused unless its site is named to be taken over
+    r = client.put("/api/apps/kuma/stack", json={"domain": "docs.example.com"}, headers=h)
+    assert r.status_code == 400 and "replace_service" in r.json()["detail"]
+    assert db.get_app("kuma")["domain"] == "status.example.com"
+    r = client.put("/api/apps/kuma/stack", json={"domain": "other.example.com", "replace_service": "docs.example.com"},
+                   headers=h)
+    assert r.status_code == 400 and "not other.example.com" in r.json()["detail"]
+
+
+def test_a_stack_takes_over_a_site_and_gives_it_back_on_failure(env, tmp_path):
+    client, host, db, deployer, h = env
+    health = _web_stack(env, tmp_path)
+    old = host.read_text("/etc/nginx/conf.d/docs.conf")
+    r = client.put("/api/apps/kuma/stack", json={"replace_service": "docs.example.com"}, headers=h)
+    assert r.status_code == 200, r.text
+    app = db.get_app("kuma")
+    assert app["domain"] == "docs.example.com" and json.loads(app["aliases"]) == ["doc.example.com"] and app["replaces"]
+
+    health["ok"] = False  # the service does not answer: the old site is served again
+    assert not deployer.run(r.json()["release_id"])
+    assert host.read_text("/etc/nginx/conf.d/docs.conf") == old
+    assert db.get_app("kuma")["replaces"]  # the next deploy tries again
+
+    health["ok"] = True
+    rid = db.create_release("kuma", "manual", "test")
+    assert deployer.run(rid), deployer.log_path("kuma", rid).read_text()
+    assert not host.exists("/etc/nginx/conf.d/docs.conf")
+    kept = host.listdir("/var/lib/mas/backups/nginx")
+    assert any(host.read_text(f"/var/lib/mas/backups/nginx/{k}") == old for k in kept)  # kept for a rollback
+    assert "server_name docs.example.com doc.example.com;" in host.read_text("/etc/nginx/sites-available/mas-app-kuma.conf")
+    assert db.get_app("kuma")["replaces"] is None
+    assert "docs.example.com is replaced by this service" in deployer.log_path("kuma", rid).read_text()
