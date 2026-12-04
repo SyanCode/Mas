@@ -366,7 +366,7 @@ def create_app(
     deployer.front = Front(host, db)  # nginx behind Caddy or Apache, when set (mas front)
     supabase = SupabaseManager(host, config, db, deployer)
     appdb = AppDatabases(host, config, db, supabase, deployer, github_client)
-    stacks = StackManager(host, config, db, deployer)
+    stacks = StackManager(host, config, db, deployer, opener=ovh_opener)
     stack_backups = StackBackups(stacks, keep=config.stacks_keep_backups)
     cms = CmsManager(db, github_client, deployer, Path(db.path).parent, supabase=supabase)
     geo = Geo(Path(db.path).parent)

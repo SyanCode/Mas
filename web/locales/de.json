@@ -2282,5 +2282,8 @@
   "IMAP (mail apps)": "IMAP (Mail-Apps)",
   "SMTP (mail apps)": "SMTP (Mail-Apps)",
   "Domains, mailboxes, shared mailboxes and the DNS records to create are managed on https://{host}/admin.": "Domains, Postfächer, geteilte Postfächer und die anzulegenden DNS-Einträge werden auf https://{host}/admin verwaltet.",
-  "Branch, tag or commit of the SXNMail repository, built on this server": "Branch, Tag oder Commit des SXNMail-Repositorys, auf diesem Server gebaut"
+  "Branch, tag or commit of the SXNMail repository, built on this server": "Branch, Tag oder Commit des SXNMail-Repositorys, auf diesem Server gebaut",
+  "Import a poste.io server (poste.io is not changed)": "Einen poste.io-Server importieren (poste.io wird nicht verändert)",
+  "Copy again mailboxes that already hold mail": "Postfächer, die schon E-Mails enthalten, erneut kopieren",
+  "Last sync before switching over: the mailboxes become exact copies of poste.io's": "Letzte Synchronisierung vor dem Umschalten: die Postfächer werden exakte Kopien der von poste.io"
 }

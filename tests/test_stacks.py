@@ -344,12 +344,27 @@ def test_sxnmail(env):
     host._commands["docker ps --filter ancestor=analogic/poste.io --format {{.Names}}"] = {"output": "poste\n"}
     host._commands["docker inspect --format {{json .Mounts}} poste"] = {
         "output": json.dumps([{"Source": "/var/lib/poste", "Destination": "/data"}])}
-    host._commands["docker run --rm --network none -v /var/lib/poste:/migrate:ro *"] = {"output": "== Bases SQLite ==\nusers"}
+    host._commands["docker run --rm --network none -v /var/lib/poste:/migrate:ro --entrypoint *"] = {"output": "== Bases SQLite ==\nusers"}
     r = client.post("/api/apps/sxnmail/stack/actions/inspect-poste", json={"values": {}}, headers=h)
     assert r.status_code == 200, r.text
     assert r.json()["output"].startswith("poste.io data: /var/lib/poste") and "Bases SQLite" in r.json()["output"]
     bad = client.post("/api/apps/sxnmail/stack/actions/inspect-poste", json={"values": {"container": "a;b"}}, headers=h)
     assert bad.status_code == 400
+
+    # import: poste.io read-only, the stack's data folder written; --replace only when asked
+    host._commands["docker run --rm --network none -v /var/lib/poste:/migrate:ro -v *"] = {"output": "== Mails ==\nImport terminé."}
+    r = client.post("/api/apps/sxnmail/stack/actions/import-poste", json={"values": {}}, headers=h)
+    assert r.status_code == 200, r.text
+    assert "Import terminé" in r.json()["output"]
+    run = [c for c in host.executed if c[:2] == ["docker", "run"] and "apply" in c][-1]
+    assert "/var/lib/poste:/migrate:ro" in run and f"{c.data}:/data" in run and run[-1] == "apply"
+    r = client.post("/api/apps/sxnmail/stack/actions/import-poste", json={"values": {"replace": True}}, headers=h)
+    assert r.status_code == 200
+    run = [c for c in host.executed if c[:2] == ["docker", "run"] and "apply" in c][-1]
+    assert run[-2:] == ["apply", "--replace"]
+    r = client.post("/api/apps/sxnmail/stack/actions/import-poste", json={"values": {"replace": "yes"}}, headers=h)
+    run = [c for c in host.executed if c[:2] == ["docker", "run"] and "apply" in c][-1]
+    assert run[-1] == "apply"  # only a real true asks for --replace
 
 
 def test_sxnmail_builds_from_its_repository(env, tmp_path):
@@ -387,3 +402,40 @@ def test_sxnmail_builds_from_its_repository(env, tmp_path):
     host._commands["git -C * checkout -q FETCH_HEAD"] = {"output": ""}
     stacks._fetch_source(template, stacks.ctx(db.get_app("sxm")), log)
     assert any(len(c) > 3 and c[0] == "git" and "checkout" in c for c in host.executed)
+
+
+def test_a_stack_domain_is_pointed_through_a_connected_registrar(tmp_path):
+    """Like create_app: a stack's name in a zone of a connected registrar gets its A record at deploy time,
+    added only, never replacing a record that points elsewhere."""
+    from test_dns import CREDS, FakeOvh
+
+    from mas.dns import IPV4_KEY, save_providers
+
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    db = Database(tmp_path / "mas.db")
+    config = Config(cookie_secure=False)
+    ovh = FakeOvh()
+    ovh.zones = ["sxnweb.fr"]
+    save_providers(host, config, db, {"ovh": {"creds": CREDS, "account": "ab12345-ovh"}})
+    db.set_setting(IPV4_KEY, "203.0.113.7")
+    app = create_app(host, config, db, background=False, ovh_opener=ovh)
+    stacks = app.state.stacks
+    stacks.deployer.resolver = lambda name: []
+    log = ReleaseLog(tmp_path / "d.log")
+
+    stacks._point_dns("webmail.sxnweb.fr", log)
+    assert [(r["subDomain"], r["fieldType"], r["target"]) for r in ovh.records.values()] == \
+        [("webmail", "A", "203.0.113.7")]
+    assert "DNS (OVHcloud)" in (tmp_path / "d.log").read_text()
+
+    ovh.add("sxnweb.fr", "mail", "A", "198.51.100.1")  # points elsewhere: left alone
+    stacks._point_dns("mail.sxnweb.fr", log)
+    assert [r["target"] for r in ovh.records.values() if r["subDomain"] == "mail"] == ["198.51.100.1"]
+
+    before = dict(ovh.records)
+    stacks._point_dns("mail.other.org", log)  # no registrar for it: only a line in the log
+    stacks.deployer.resolver = lambda name: ["203.0.113.7"]
+    stacks._point_dns("new.sxnweb.fr", log)  # already resolves here: nothing asked
+    assert ovh.records == before
+    text = (tmp_path / "d.log").read_text()
+    assert "left as it is" in text and "create its A record (203.0.113.7) by hand" in text

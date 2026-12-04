@@ -356,6 +356,24 @@ def _sxnmail_inspect(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> 
     return f"poste.io data: {source}\n{res.stdout[-20000:]}"
 
 
+def _sxnmail_import(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
+    """Import a poste.io server: domains, mailboxes with their password hashes, mail (Maildir copied as it is: flags,
+    UIDs), DKIM keys with their current selector, redirections and Sieve filters. poste.io's folder is mounted
+    read-only: nothing is ever written there. A mailbox that already holds mail is only copied again with
+    ``replace`` (the last sync before switching over: the SXN mailbox becomes an exact copy of poste.io's)."""
+    source = _poste_data(mgr, str(values.get("container") or "").strip())
+    replace = values.get("replace") is True
+    image = _sxnmail_image(ctx, "server")
+    res = mgr.host.run(["docker", "run", "--rm", "--network", "none", "-v", f"{source}:/migrate:ro",
+                        "-v", f"{ctx.data}:/data", "-e", "DATA_DIR=/data", "--entrypoint", "/opt/sxnmail/migrate.sh",
+                        image, "apply", *(["--replace"] if replace else [])], timeout=3600)
+    if res is None:
+        raise StackError("Docker is not installed on this server")
+    if not res.ok:
+        raise StackError(f"import failed: {(res.stderr or res.stdout).strip()[-1500:]}")
+    return f"poste.io data: {source}\n{res.stdout[-20000:]}"
+
+
 def dkim_record(text: str) -> str | None:
     """``mail._domainkey IN TXT ( "v=DKIM1; …" "p=…" )`` → the TXT value."""
     value = "".join(re.findall(r'"([^"]*)"', text)).strip()
@@ -672,7 +690,14 @@ TEMPLATES: dict[str, Template] = {t.id: t for t in (
              secrets=("admin_password", "session_secret"), ram=lambda o: 768, info=_sxnmail_info, after=_sxnmail_after,
              actions={"inspect-poste": {"label": "Inspect a poste.io server (read-only)", "run": _sxnmail_inspect,
                                         "fields": [{"key": "container", "label": "poste.io container (empty: found)",
-                                                    "type": "text"}]}}),
+                                                    "type": "text"}]},
+                      "import-poste": {"label": "Import a poste.io server (poste.io is not changed)", "run": _sxnmail_import,
+                                       "fields": [{"key": "container", "label": "poste.io container (empty: found)",
+                                                   "type": "text"},
+                                                  {"key": "replace", "label": "Copy again mailboxes that already hold mail",
+                                                   "type": "boolean", "default": False,
+                                                   "help": "Last sync before switching over: the mailboxes become exact "
+                                                           "copies of poste.io's"}]}}),
     Template("uptime-kuma", "Uptime Kuma", "web",
              "Watches your sites and services and alerts you (email, Discord, Telegram…) when one is down.",
              _uptime_kuma, image="louislam/uptime-kuma", web=3001, needs_domain=True, ram=lambda o: 200,
@@ -796,8 +821,9 @@ def check_options(template: Template, raw: dict, previous: dict | None = None) -
 
 
 class StackManager:
-    def __init__(self, host: Host, config: Config, db: Database, deployer) -> None:
+    def __init__(self, host: Host, config: Config, db: Database, deployer, opener=None) -> None:
         self.host, self.config, self.db, self.deployer = host, config, db, deployer
+        self.opener = opener  # tests: fake registrar API
         self.root = str(PurePosixPath(config.apps_dir).parent / "stacks")
         deployer.mode_handlers["stack"] = self.deploy
         deployer.remove_handlers["stack"] = self.remove
@@ -941,6 +967,7 @@ class StackManager:
         rlog.step(f"{template.name}: {app['id']}")
         if app["domain"]:  # the address answers and has its certificate before the service starts
             rlog.step(f"Preparing {app['domain']}")
+            self._point_dns(app["domain"], rlog)
             page = "deploying" if first or not website else None
             self.deployer._install_vhost(app, ServiceType.NODE, paths, rlog, page)
             if not self.deployer._has_cert(app["domain"]) and self.deployer._ensure_certificate(app, rlog):
@@ -982,6 +1009,34 @@ class StackManager:
                 if not row.get("secret"):
                     rlog.line(f"{row['label']}: {row['value']}")
         self.deployer._mark_live(app, release["id"], None)
+
+    def _point_dns(self, domain: str, rlog: ReleaseLog) -> None:
+        """Like create_app: a name that does not point here yet, in a zone of a connected registrar, gets its
+        A/AAAA records. Only added, never replaced (a name pointing elsewhere or a CNAME is left alone).
+        Never blocking: without a registrar the human creates the records (stack_info, domain_status)."""
+        from mas.dns import zone_index
+        from mas.dnsproviders import DnsConflict, DnsError, point_domain
+
+        ipv4, ipv6 = server_ips(self.db, self.config)
+        if not ipv4 or ipv4 in self.deployer.resolver(domain):
+            return
+        try:
+            index, _errors = zone_index(self.host, self.config, self.db, self.opener)
+        except Exception as exc:  # noqa: BLE001 - a registrar that does not answer must not stop the deploy
+            rlog.line(f"DNS: registrars not reachable ({exc}); create the records by hand")
+            return
+        zones = [z for z in index if domain == z or domain.endswith("." + z)]
+        if not zones:
+            rlog.line(f"DNS: no connected registrar manages {domain}: create its A record ({ipv4}) by hand")
+            return
+        zone = max(zones, key=len)
+        provider = index[zone]
+        try:
+            result = point_domain(provider, zone, domain[: -len(zone)].rstrip("."), ipv4, ipv6, overwrite=False)
+        except (DnsConflict, DnsError) as exc:
+            rlog.line(f"DNS: {domain} left as it is at {provider.label}: {exc}")
+            return
+        rlog.line(f"DNS ({provider.label}): {'; '.join(result['changes']) or 'nothing to change'}")
 
     def _fetch_source(self, template: Template, ctx: Ctx, rlog: ReleaseLog) -> None:
         """Clone the template's repository at the "version" ref with a short-lived token of the GitHub App."""
