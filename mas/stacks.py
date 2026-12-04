@@ -81,6 +81,10 @@ class Template:
     needs_domain: bool = False
     domain_label: str = "Domain"
     secrets: tuple[str, ...] = ()
+    secret_lengths: dict[str, int] = field(default_factory=dict)  # characters at least (default 24)
+
+    def new_secret(self, name: str) -> str:
+        return secrets.token_urlsafe(max(18, (self.secret_lengths.get(name, 24) * 3 + 3) // 4))
     ram: Callable[[dict], int] = lambda o: 256
     owner: str | None = None  # uid:gid of the data folder, for images that do not run as root
     info: Callable[[Ctx, Host, str | None], dict] | None = None  # connection details, DNS records
@@ -753,7 +757,7 @@ TEMPLATES: dict[str, Template] = {t.id: t for t in (
                     Port("submission", 587, "tcp", "SMTP STARTTLS (sending)"),
                     Port("imaps", 993, "tcp", "IMAP SSL (reading)"),
                     Port("sieve", 4190, "tcp", "ManageSieve (filters)")],
-             secrets=("admin_password", "session_secret"), ram=lambda o: 768, info=_sxnmail_info, after=_sxnmail_after,
+             secrets=("admin_password", "session_secret"), secret_lengths={"session_secret": 64}, ram=lambda o: 768, info=_sxnmail_info, after=_sxnmail_after,
              actions={"inspect-poste": {"label": "Inspect a poste.io server (read-only)", "run": _sxnmail_inspect,
                                         "fields": [{"key": "container", "label": "poste.io container (empty: found)",
                                                     "type": "text"}]},
@@ -1003,7 +1007,7 @@ class StackManager:
         published = self.check_ports(template, ports, checked)
         web = template.web or (int(checked.get("web_port") or 0) if template.id == "custom" else None)
         port = allocate_port(self.host, self.config, self.db) if web else None
-        env = {name: secrets.token_urlsafe(18) for name in template.secrets}
+        env = {name: template.new_secret(name) for name in template.secrets}
         fernet = load_fernet(self.host, self.config.secret_key_path)
         self.db.create_app(app_id, name=template.name, repo="", branch="", installation_id=None, domain=domain,
                            type=(ServiceType.NODE if web else ServiceType.UNKNOWN).value, port=port, mode="stack",
@@ -1202,13 +1206,15 @@ class StackManager:
         rlog.line(f"{template.source} at {head.stdout.strip() if head is not None and head.ok else ref}")
 
     def _missing_secrets(self, app: dict, template: Template) -> dict:
-        """A service created before its template needed a secret (Minecraft's RCON password) gets it now."""
+        """A service created before its template needed a secret (Minecraft's RCON password) gets it now; one
+        shorter than the template now asks for (SXN Mail's session key: 32 characters at least) is replaced."""
         fernet = load_fernet(self.host, self.config.secret_key_path)
         env = decrypt_env(fernet, app["env"])
-        missing = [n for n in template.secrets if n not in env]
+        missing = [n for n in template.secrets
+                   if n not in env or len(env[n]) < template.secret_lengths.get(n, 0)]
         if not missing:
             return app
-        env.update({n: secrets.token_urlsafe(18) for n in missing})
+        env.update({n: template.new_secret(n) for n in missing})
         self.db.update_app(app["id"], env=encrypt_env(fernet, env))
         return self.db.get_app(app["id"])
 

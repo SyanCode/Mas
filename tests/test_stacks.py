@@ -336,7 +336,18 @@ def test_sxnmail(env):
     app = db.get_app("sxnmail")
     stacks = client.app.state.stacks
     c = stacks.ctx(app)
-    assert c.ports["smtp"] == 2525 and len(c.secrets["admin_password"]) >= 16 and len(c.secrets["session_secret"]) >= 16
+    assert c.ports["smtp"] == 2525 and len(c.secrets["admin_password"]) >= 16
+    assert len(c.secrets["session_secret"]) >= 64  # the webmail's encrypted session needs 32 characters at least
+
+    # a service created with a short session key gets a long one on its next deploy, the rest kept
+    from mas.envcrypt import decrypt_env, encrypt_env, load_fernet
+    fernet = load_fernet(host, client.app.state.stacks.config.secret_key_path)
+    old = decrypt_env(fernet, app["env"])
+    db.update_app("sxnmail", env=encrypt_env(fernet, {**old, "session_secret": "x" * 24}))
+    fixed = stacks._missing_secrets(db.get_app("sxnmail"), TEMPLATES["sxnmail"])
+    now = decrypt_env(fernet, fixed["env"])
+    assert len(now["session_secret"]) >= 64 and now["admin_password"] == old["admin_password"]
+    assert stacks._missing_secrets(fixed, TEMPLATES["sxnmail"]) is fixed  # long enough: untouched
     info = client.get("/api/apps/sxnmail/stack").json()
     assert any(row.get("secret") for row in info["rows"] if row["label"] == "Password")
 
