@@ -503,3 +503,51 @@ def test_a_stack_takes_over_a_site_and_gives_it_back_on_failure(env, tmp_path):
     assert "server_name docs.example.com doc.example.com;" in host.read_text("/etc/nginx/sites-available/mas-app-kuma.conf")
     assert db.get_app("kuma")["replaces"] is None
     assert "docs.example.com is replaced by this service" in deployer.log_path("kuma", rid).read_text()
+
+
+def test_migration_comparison():
+    from mas.stacks import compare_migration
+    poste = ("FOLDER\tsyan@sxnweb.fr\tINBOX\t2132\t1700000000\nFOLDER\tsyan@sxnweb.fr\tINBOX.42\t5\t-\n"
+             "FOLDER\thello@sxnweb.fr\tINBOX\t3\t1700000001\nPASSWORD\tsyan@sxnweb.fr\tsame\n"
+             "PASSWORD\thello@sxnweb.fr\tsame\n")
+    sxn = ("username\tmailbox\tmessages\tuidvalidity\nsyan@sxnweb.fr\tINBOX\t2132\t1700000000\n"
+           "syan@sxnweb.fr\tINBOX.42\t5\t1799999999\nsyan@sxnweb.fr\tArchive\t0\t1799999998\n"
+           "hello@sxnweb.fr\tINBOX\t3\t1700000001\n")
+    out = compare_migration(poste, sxn)
+    assert "folders identical: 3 of 3" in out and "messages: poste.io 2140, SXN Mail 2140" in out
+    assert "Every folder has the same" in out and "identical to poste.io: 2 of 2" in out
+    late = compare_migration(poste.replace("2132\t1700000000", "2133\t1700000000")
+                             .replace("hello@sxnweb.fr\tsame", "hello@sxnweb.fr\tmissing"), sxn)
+    assert "syan@sxnweb.fr INBOX: poste.io 2133 (UIDVALIDITY 1700000000), SXN Mail 2132" in late
+    assert "different or missing: hello@sxnweb.fr" in late
+    gone = compare_migration(poste, sxn.replace("INBOX.42", "Other"))
+    assert "INBOX.42: 5 at poste.io, missing in SXN Mail" in gone
+    with pytest.raises(StackError):
+        compare_migration("", sxn)
+
+
+def test_sxnmail_checks(env):
+    client, host, db, deployer, h = env
+    body = {"template": "sxnmail", "id": "sxc", "domain": "mail.example.com", "options": {"admin": "syan@example.com"},
+            "ports": {"smtp": 2527, "submissions": 4467, "submission": 5589, "imaps": 9995, "sieve": 4193}}
+    assert client.post("/api/stacks", json=body, headers=h).status_code == 200
+    host._commands["docker ps --filter ancestor=analogic/poste.io --format {{.Names}}"] = {"output": "poste\n"}
+    host._commands["docker inspect --format {{json .Mounts}} poste"] = {
+        "output": json.dumps([{"Source": "/var/lib/poste", "Destination": "/data"}])}
+    host._commands["docker run --rm --network none -v /var/lib/poste:/migrate:ro -v *"] = {
+        "output": "FOLDER\ta@example.com\tINBOX\t1\t17\nPASSWORD\ta@example.com\tsame\n"}
+    host._commands["docker compose -p mas-sxc * exec -T mail doveadm *"] = {
+        "output": "username\tmailbox\tmessages\tuidvalidity\na@example.com\tINBOX\t1\t17\n"}
+    r = client.post("/api/apps/sxc/stack/actions/verify-poste", json={"values": {}}, headers=h)
+    assert r.status_code == 200, r.text
+    assert "folders identical: 1 of 1" in r.json()["output"]
+    run = [c for c in host.executed if c[:2] == ["docker", "run"] and "verify" in c][-1]
+    assert any(a.endswith(":/data:ro") for a in run)  # SXN Mail's data only read here
+
+    host._commands["docker compose -p mas-sxc * exec -T mail /opt/sxnmail/check.sh smtp *"] = {
+        "output": "délivré dans INBOX\n"}
+    r = client.post("/api/apps/sxc/stack/actions/smtp-test", json={"values": {"to": "a@example.com"}}, headers=h)
+    assert r.status_code == 200 and "INBOX" in r.json()["output"]
+    for bad in ("a;b@example.com", "", "x@y"):
+        assert client.post("/api/apps/sxc/stack/actions/smtp-test", json={"values": {"to": bad}},
+                           headers=h).status_code == 400

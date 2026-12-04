@@ -2285,5 +2285,8 @@
   "Branch, tag or commit of the SXNMail repository, built on this server": "Branch, Tag oder Commit des SXNMail-Repositorys, auf diesem Server gebaut",
   "Import a poste.io server (poste.io is not changed)": "Einen poste.io-Server importieren (poste.io wird nicht verändert)",
   "Copy again mailboxes that already hold mail": "Postfächer, die schon E-Mails enthalten, erneut kopieren",
-  "Last sync before switching over: the mailboxes become exact copies of poste.io's": "Letzte Synchronisierung vor dem Umschalten: die Postfächer werden exakte Kopien der von poste.io"
+  "Last sync before switching over: the mailboxes become exact copies of poste.io's": "Letzte Synchronisierung vor dem Umschalten: die Postfächer werden exakte Kopien der von poste.io",
+  "Compare with poste.io (read-only)": "Mit poste.io vergleichen (nur lesen)",
+  "Send a test message": "Eine Testnachricht senden",
+  "To (a mailbox of this server)": "An (ein Postfach dieses Servers)"
 }

@@ -374,6 +374,72 @@ def _sxnmail_import(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> s
     return f"poste.io data: {source}\n{res.stdout[-20000:]}"
 
 
+def compare_migration(poste: str, sxn: str) -> str:
+    """Report of ``migrate.sh verify`` (what poste.io has, read-only) against ``doveadm mailbox status -A``
+    (what SXN Mail's Dovecot reads): messages and UIDVALIDITY per folder, password hashes."""
+    theirs: dict[tuple[str, str], tuple[str, str]] = {}
+    passwords: dict[str, str] = {}
+    for line in poste.splitlines():
+        parts = line.split("\t")
+        if parts[0] == "FOLDER" and len(parts) == 5:
+            theirs[(parts[1], parts[2])] = (parts[3], parts[4])
+        elif parts[0] == "PASSWORD" and len(parts) == 3:
+            passwords[parts[1]] = parts[2]
+    ours: dict[tuple[str, str], tuple[str, str]] = {}
+    for line in sxn.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 4 and parts[2].isdigit():
+            ours[(parts[0].lower(), parts[1])] = (parts[2], parts[3])
+    if not theirs:
+        raise StackError("nothing read from poste.io")
+    gaps, same, total = [], 0, 0
+    for (box, folder), (count, validity) in sorted(theirs.items()):
+        total += int(count)
+        mine = ours.get((box, folder))
+        if mine is None:
+            gaps.append(f"   {box} {folder}: {count} at poste.io, missing in SXN Mail")
+        elif mine[0] != count or (validity != "-" and mine[1] != validity):
+            gaps.append(f"   {box} {folder}: poste.io {count} (UIDVALIDITY {validity}), "
+                        f"SXN Mail {mine[0]} (UIDVALIDITY {mine[1]})")
+        else:
+            same += 1
+    boxes = sorted({b for b, _ in theirs})
+    copied = sum(int(c) for (b, _), (c, _) in ours.items() if b in boxes)
+    bad_pw = sorted(b for b, state in passwords.items() if state != "same")
+    out = [f"Mailboxes: {len(boxes)}; folders identical: {same} of {len(theirs)}; "
+           f"messages: poste.io {total}, SXN Mail {copied}"]
+    out += ["Differences (new mail at poste.io since the import shows here):", *gaps] if gaps else \
+        ["Every folder has the same messages and UIDVALIDITY (mail apps keep their cache)."]
+    out.append(f"Password hashes identical to poste.io: {len(passwords) - len(bad_pw)} of {len(passwords)}"
+               + (f"; different or missing: {', '.join(bad_pw)}" if bad_pw else ""))
+    return "\n".join(out)
+
+
+def _sxnmail_verify(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
+    """Compare the imported mailboxes with poste.io's: poste.io read-only, SXN Mail through its own Dovecot."""
+    source = _poste_data(mgr, str(values.get("container") or "").strip())
+    res = mgr.host.run(["docker", "run", "--rm", "--network", "none", "-v", f"{source}:/migrate:ro",
+                        "-v", f"{ctx.data}:/data:ro", "-e", "DATA_DIR=/data", "--entrypoint", "/opt/sxnmail/migrate.sh",
+                        _sxnmail_image(ctx, "server"), "verify"], timeout=900)
+    if res is None:
+        raise StackError("Docker is not installed on this server")
+    if not res.ok:
+        raise StackError(f"reading poste.io failed: {(res.stderr or res.stdout).strip()[-500:]}")
+    sxn = mgr.exec(app, "mail", ["doveadm", "-f", "tab", "mailbox", "status", "-A", "messages uidvalidity", "*"])
+    return compare_migration(res.stdout, sxn)
+
+
+MAIL_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}")
+
+
+def _sxnmail_smtp_test(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
+    """Hand a test message to Postfix inside the container (port 25): which folder it reaches, its DKIM signature."""
+    to = str(values.get("to") or "").strip()
+    if not MAIL_RE.fullmatch(to):
+        raise StackError("to: an email address of this server")
+    return mgr.exec(app, "mail", ["/opt/sxnmail/check.sh", "smtp", to])
+
+
 def dkim_record(text: str) -> str | None:
     """``mail._domainkey IN TXT ( "v=DKIM1; …" "p=…" )`` → the TXT value."""
     value = "".join(re.findall(r'"([^"]*)"', text)).strip()
@@ -697,7 +763,12 @@ TEMPLATES: dict[str, Template] = {t.id: t for t in (
                                                   {"key": "replace", "label": "Copy again mailboxes that already hold mail",
                                                    "type": "boolean", "default": False,
                                                    "help": "Last sync before switching over: the mailboxes become exact "
-                                                           "copies of poste.io's"}]}}),
+                                                           "copies of poste.io's"}]},
+                      "verify-poste": {"label": "Compare with poste.io (read-only)", "run": _sxnmail_verify,
+                                       "fields": [{"key": "container", "label": "poste.io container (empty: found)",
+                                                   "type": "text"}]},
+                      "smtp-test": {"label": "Send a test message", "run": _sxnmail_smtp_test,
+                                    "fields": [{"key": "to", "label": "To (a mailbox of this server)", "type": "text"}]}}),
     Template("uptime-kuma", "Uptime Kuma", "web",
              "Watches your sites and services and alerts you (email, Discord, Telegram…) when one is down.",
              _uptime_kuma, image="louislam/uptime-kuma", web=3001, needs_domain=True, ram=lambda o: 200,
