@@ -324,6 +324,7 @@ def test_sxnmail(env):
     assert web["build"] == {"context": "/srv/mas/stacks/x/src"} and "25:25" in mail["ports"]
     assert mail["environment"]["TLS_CERT"] == "/etc/letsencrypt/live/mail.example.com/fullchain.pem"
     assert "/etc/letsencrypt:/etc/letsencrypt:ro" in mail["volumes"]
+    assert mail["cap_add"] == ["NET_ADMIN"] and "cap_add" not in web  # fail2ban, in the mail container only
     assert web["ports"] == ["127.0.0.1:7110:3000"]  # the webmail only behind nginx
     assert web["environment"]["IMAP_HOST"] == "mail" and web["environment"]["SESSION_SECRET"] == "ss"
     assert web["volumes"] == mail["volumes"][:1] == ["/srv/mas/stacks/x/data:/data"]  # one shared database
@@ -559,6 +560,13 @@ def test_sxnmail_checks(env):
         "output": "délivré dans INBOX\n"}
     r = client.post("/api/apps/sxc/stack/actions/smtp-test", json={"values": {"to": "a@example.com"}}, headers=h)
     assert r.status_code == 200 and "INBOX" in r.json()["output"]
+    host._commands["docker compose -p mas-sxc * exec -T mail /opt/sxnmail/check.sh alias *"] = {
+        "output": "redirection : dmarc@example.com → a@example.com\n"}
+    r = client.post("/api/apps/sxc/stack/actions/add-alias",
+                    json={"values": {"source": "dmarc@example.com", "destination": "a@example.com"}}, headers=h)
+    assert r.status_code == 200 and "dmarc@example.com" in r.json()["output"]
+    assert client.post("/api/apps/sxc/stack/actions/add-alias", json={"values": {"source": "a;b", "destination": "x@y.fr"}},
+                       headers=h).status_code == 400
     for bad in ("a;b@example.com", "", "x@y"):
         assert client.post("/api/apps/sxc/stack/actions/smtp-test", json={"values": {"to": bad}},
                            headers=h).status_code == 400

@@ -22,7 +22,8 @@ ALLOWED: dict[Manager, tuple[str, ...]] = {
     # enable / disable: started at boot or not (systemctl enable|disable, the service keeps running).
     Manager.SYSTEMD: ("start", "stop", "restart", "reload", "enable", "disable"),
     Manager.PM2: ("start", "stop", "restart", "reload"),
-    Manager.DOCKER: ("start", "stop", "restart"),
+    # enable / disable: started again with Docker (restart policy unless-stopped) or never (no)
+    Manager.DOCKER: ("start", "stop", "restart", "enable", "disable"),
     Manager.PHP_FPM: ("reload", "restart"),
     Manager.NGINX_STATIC: ("reload",),
     Manager.APACHE: ("reload",),  # the whole web server: only a reload, after its configuration test
@@ -128,12 +129,18 @@ def run_action(host: Host, svc: Service, action: str) -> ActionResult:
 
     if svc.manager == Manager.DOCKER:
         cid = _check(CONTAINER_RE, svc.container_id, "container id")
-        api = f"/containers/{cid}/{action}"
+        body = None
+        if action in ("enable", "disable"):  # the container keeps its state; only Docker's restarts change
+            api, body = f"/containers/{cid}/update", {
+                "RestartPolicy": {"Name": "unless-stopped" if action == "enable" else "no"}}
+        else:
+            api = f"/containers/{cid}/{action}"
         try:
-            host.docker_request("POST", api)
+            host.docker_request("POST", api, body=body)
         except OSError as exc:
             return ActionResult(False, action, svc.id, ["docker-api", "POST", api], str(exc))
-        return ActionResult(True, action, svc.id, ["docker-api", "POST", api], "")
+        note = "" if body is None else f"restart policy: {body['RestartPolicy']['Name']}"
+        return ActionResult(True, action, svc.id, ["docker-api", "POST", api], note)
 
     argv = _command(host, svc, action)
     res = host.run(argv, timeout=ACTION_TIMEOUT)

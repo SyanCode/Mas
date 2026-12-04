@@ -2288,5 +2288,8 @@
   "Last sync before switching over: the mailboxes become exact copies of poste.io's": "Letzte Synchronisierung vor dem Umschalten: die Postfächer werden exakte Kopien der von poste.io",
   "Compare with poste.io (read-only)": "Mit poste.io vergleichen (nur lesen)",
   "Send a test message": "Eine Testnachricht senden",
-  "To (a mailbox of this server)": "An (ein Postfach dieses Servers)"
+  "To (a mailbox of this server)": "An (ein Postfach dieses Servers)",
+  "Redirect an address": "Eine Adresse umleiten",
+  "Address of this server": "Adresse dieses Servers",
+  "Delivered to": "Zugestellt an"
 }

@@ -84,6 +84,8 @@ The copies of a GitLab app on other servers of the cluster receive this token fo
 app receive a clone token: a cluster server is trusted like this one. Prefer a token limited to the projects Mas
 deploys (a group access token) over a personal one.
 
+The mail container of **SXN Mail** gets the `NET_ADMIN` capability: fail2ban in it bans addresses that fail to log in, in the container's own firewall (it cannot touch the server's). The local network and the Docker networks are never banned.
+
 The **GitLab Runner** of the catalog gets the Docker socket of the server: it starts each CI job in a container of
 its own, which means the pipelines of the projects it serves can start containers on this server. Register it only
 on a GitLab whose projects you trust (your own), keep job containers unprivileged (the default), and use a separate

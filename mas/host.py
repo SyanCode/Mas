@@ -278,11 +278,14 @@ class Host:
 
     # -- docker ----------------------------------------------------------
 
-    def docker_request(self, method: str, api_path: str, timeout: float | None = None) -> bytes:
+    def docker_request(self, method: str, api_path: str, timeout: float | None = None, body: dict | None = None) -> bytes:
         """Call the Docker Engine API over the unix socket. Raises on failure."""
         conn = _UnixHTTPConnection(str(self.real(DOCKER_SOCKET)), timeout or self.timeout)
         try:
-            conn.request(method, api_path)
+            if body is None:
+                conn.request(method, api_path)
+            else:
+                conn.request(method, api_path, body=json.dumps(body), headers={"Content-Type": "application/json"})
             resp = conn.getresponse()
             body = resp.read()
             if resp.status not in (200, 204, 304):  # 304: already started/stopped
@@ -372,11 +375,11 @@ class FixtureHost(Host):
     def euid(self) -> int:
         return 0
 
-    def docker_request(self, method: str, api_path: str, timeout: float | None = None) -> bytes:
+    def docker_request(self, method: str, api_path: str, timeout: float | None = None, body: dict | None = None) -> bytes:
         if not self.exists(DOCKER_SOCKET):
             raise FileNotFoundError(DOCKER_SOCKET)
         if method != "GET":
-            self.executed.append(["docker-api", method, api_path])
+            self.executed.append(["docker-api", method, api_path] + ([json.dumps(body, sort_keys=True)] if body else []))
             return b""
         if api_path not in self._docker:
             raise OSError(f"docker API {api_path} not in fixture")

@@ -45,6 +45,18 @@ def test_docker_uses_the_api(host, services):
     assert host.executed[-1] == ["docker-api", "POST", f"/containers/{server.GRAFANA_ID}/stop"]
 
 
+def test_docker_restart_policy(host, services):
+    """disable: Docker never starts the container again by itself (a replaced mail server must not take its
+    ports back after a reboot); enable: started again unless stopped by hand."""
+    svc = services["grafana.example.com"]
+    result = run_action(host, svc, "disable")
+    assert result.ok and result.output == "restart policy: no"
+    assert host.executed[-1] == ["docker-api", "POST", f"/containers/{server.GRAFANA_ID}/update",
+                                 '{"RestartPolicy": {"Name": "no"}}']
+    assert run_action(host, svc, "enable").ok
+    assert host.executed[-1][-1] == '{"RestartPolicy": {"Name": "unless-stopped"}}'
+
+
 def test_php_fpm_and_static(host, services):
     host._commands["systemctl reload php8.2-fpm.service"] = {"returncode": 0}
     assert run_action(host, services["blog.example.com"], "reload").ok

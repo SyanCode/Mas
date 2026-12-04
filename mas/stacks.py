@@ -294,6 +294,7 @@ def _sxnmail(ctx: Ctx) -> dict:
     live = f"/etc/letsencrypt/live/{host}"
     mail = _service(
         _sxnmail_image(ctx, "server"), ctx, build={"context": f"{src}/server"}, hostname=host, stop_grace_period="1m",
+        cap_add=["NET_ADMIN"],  # fail2ban bans in the container's own firewall, nowhere else
         environment={"MAIL_HOSTNAME": host, "TLS_CERT": f"{live}/fullchain.pem", "TLS_KEY": f"{live}/privkey.pem",
                      "ADMIN_ADDRESS": ctx.options.get("admin", ""), "ADMIN_PASSWORD": ctx.secrets.get("admin_password", "")},
         ports=[f"{ctx.ports[p.name]}:{p.container}" for p in TEMPLATES["sxnmail"].ports],
@@ -434,6 +435,14 @@ def _sxnmail_verify(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> s
 
 
 MAIL_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}")
+
+
+def _sxnmail_add_alias(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
+    """Redirect an address of a domain of the server to another address (added only, nothing replaced)."""
+    source, target = (str(values.get(k) or "").strip() for k in ("source", "destination"))
+    if not MAIL_RE.fullmatch(source) or not MAIL_RE.fullmatch(target):
+        raise StackError("source and destination: email addresses")
+    return mgr.exec(app, "mail", ["/opt/sxnmail/check.sh", "alias", source, target])
 
 
 def _sxnmail_smtp_test(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
@@ -771,6 +780,9 @@ TEMPLATES: dict[str, Template] = {t.id: t for t in (
                       "verify-poste": {"label": "Compare with poste.io (read-only)", "run": _sxnmail_verify,
                                        "fields": [{"key": "container", "label": "poste.io container (empty: found)",
                                                    "type": "text"}]},
+                      "add-alias": {"label": "Redirect an address", "run": _sxnmail_add_alias,
+                                    "fields": [{"key": "source", "label": "Address of this server", "type": "text"},
+                                               {"key": "destination", "label": "Delivered to", "type": "text"}]},
                       "smtp-test": {"label": "Send a test message", "run": _sxnmail_smtp_test,
                                     "fields": [{"key": "to", "label": "To (a mailbox of this server)", "type": "text"}]}}),
     Template("uptime-kuma", "Uptime Kuma", "web",
