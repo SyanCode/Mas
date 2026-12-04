@@ -266,6 +266,84 @@ def _mail(ctx: Ctx) -> dict:
                  "/etc/localtime:/etc/localtime:ro"])}}
 
 
+# -- SXN Mail: Postfix + Dovecot + Rspamd and its webmail / admin, one database ----------------
+
+SXNMAIL_IMAGE = "ghcr.io/syancode/sxnmail-{}:{}"
+CONTAINER_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
+
+
+def _sxnmail(ctx: Ctx) -> dict:
+    d, host = ctx.data, ctx.domain or "localhost"
+    tag = ctx.options.get("version") or "latest"
+    live = f"/etc/letsencrypt/live/{host}"
+    mail = _service(
+        SXNMAIL_IMAGE.format("server", tag), ctx, hostname=host, stop_grace_period="1m",
+        environment={"MAIL_HOSTNAME": host, "TLS_CERT": f"{live}/fullchain.pem", "TLS_KEY": f"{live}/privkey.pem",
+                     "ADMIN_ADDRESS": ctx.options.get("admin", ""), "ADMIN_PASSWORD": ctx.secrets.get("admin_password", "")},
+        ports=[f"{ctx.ports[p.name]}:{p.container}" for p in TEMPLATES["sxnmail"].ports],
+        volumes=[f"{d}:/data", "/etc/letsencrypt:/etc/letsencrypt:ro"])
+    # The webmail talks to the mail container over the stack's private network: TLS, not checked against
+    # the public name (the certificate may still be the self-signed fallback while Let's Encrypt is pending).
+    web = _service(
+        SXNMAIL_IMAGE.format("web", tag), ctx, 3000, depends_on=["mail"],
+        environment={"DATA_DIR": "/data", "MAIL_HOSTNAME": host, "IMAP_HOST": "mail", "IMAP_PORT": "993",
+                     "IMAP_SECURITY": "tls", "SMTP_HOST": "mail", "SMTP_PORT": "465", "SMTP_SECURITY": "tls",
+                     "MAIL_TLS_SERVERNAME": host, "MAIL_TLS_VERIFY": "false",
+                     "SESSION_SECRET": ctx.secrets.get("session_secret", "")},
+        volumes=[f"{d}:/data"])
+    return {"services": {"mail": mail, "web": web}}
+
+
+def _sxnmail_info(ctx: Ctx, host: Host, ip: str | None) -> dict:
+    name = ctx.domain or "<server address>"
+    return {"rows": [{"label": "Address", "value": f"https://{name}", "link": True},
+                     {"label": "Administrator", "value": ctx.options.get("admin", ""), "copy": True},
+                     {"label": "Password", "value": ctx.secrets.get("admin_password", ""), "secret": True},
+                     {"label": "IMAP (mail apps)", "value": f"{name}:{ctx.ports.get('imaps', 993)} SSL", "copy": True},
+                     {"label": "SMTP (mail apps)", "value": f"{name}:{ctx.ports.get('submissions', 465)} SSL", "copy": True}],
+            "notes": [{"text": "Domains, mailboxes, shared mailboxes and the DNS records to create are managed on "
+                               "https://{host}/admin.", "vars": {"host": name}},
+                      {"text": "Ask your hosting provider for the reverse DNS (PTR) of {ip}: {host}. Without it, Gmail and "
+                               "Outlook put your mail in spam.", "vars": {"ip": ip or "?", "host": name}}]}
+
+
+def _sxnmail_after(mgr: "StackManager", app: dict, ctx: Ctx, rlog: ReleaseLog) -> None:
+    mgr._wait(app, rlog, healthy=True)
+
+
+def _poste_data(mgr: "StackManager", container: str) -> str:
+    """Host folder mounted on /data in a poste.io container (the one named, or the only poste.io running)."""
+    if container and not CONTAINER_RE.fullmatch(container):
+        raise StackError("container: a Docker container name")
+    if not container:
+        res = mgr.host.run(["docker", "ps", "--filter", "ancestor=analogic/poste.io", "--format", "{{.Names}}"], timeout=30)
+        names = [n for n in (res.stdout.split() if res is not None and res.ok else []) if n]
+        if len(names) != 1:
+            raise StackError(f"name the poste.io container ({len(names)} found)")
+        container = names[0]
+    res = mgr.host.run(["docker", "inspect", "--format", "{{json .Mounts}}", container], timeout=30)
+    if res is None or not res.ok:
+        raise StackError(f"no container named {container}")
+    for m in json.loads(res.stdout or "[]"):
+        if m.get("Destination") == "/data" and m.get("Source"):
+            return m["Source"]
+    raise StackError(f"{container} has no /data folder")
+
+
+def _sxnmail_inspect(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
+    """Read-only look at a poste.io data folder: databases, password formats, mailboxes, DKIM keys, Sieve.
+    The folder is mounted read-only in a throwaway container; nothing is written anywhere."""
+    source = _poste_data(mgr, str(values.get("container") or "").strip())
+    image = SXNMAIL_IMAGE.format("server", ctx.options.get("version") or "latest")
+    res = mgr.host.run(["docker", "run", "--rm", "--network", "none", "-v", f"{source}:/migrate:ro",
+                        "--entrypoint", "/opt/sxnmail/migrate.sh", image, "inspect"], timeout=600)
+    if res is None:
+        raise StackError("Docker is not installed on this server")
+    if not res.ok:
+        raise StackError(f"inspection failed: {(res.stderr or res.stdout).strip()[-500:]}")
+    return f"poste.io data: {source}\n{res.stdout[-20000:]}"
+
+
 def dkim_record(text: str) -> str | None:
     """``mail._domainkey IN TXT ( "v=DKIM1; …" "p=…" )`` → the TXT value."""
     value = "".join(re.findall(r'"([^"]*)"', text)).strip()
@@ -565,6 +643,24 @@ TEMPLATES: dict[str, Template] = {t.id: t for t in (
              secrets=("mailbox_password",), ram=lambda o: 512, info=_mail_info, after=_mail_after,
              actions={"add-mailbox": {"label": "Add a mailbox", "run": _mail_add,
                                       "fields": [{"key": "name", "label": "Name before @", "type": "text"}]}}),
+    Template("sxnmail", "SXN Mail", "mail",
+             "A complete mail server with its own webmail and admin: Postfix, Dovecot and Rspamd, domains, "
+             "mailboxes, aliases and mailboxes shared between people, each with their own password.",
+             _sxnmail, image="ghcr.io/syancode/sxnmail-server", web=3000, needs_domain=True,
+             domain_label="Mail server address",
+             fields=[{"key": "admin", "label": "Administrator address", "type": "text", "default": "", "required": True,
+                      "max": 254, "help": "The first mailbox, with access to the admin, for example you@example.com"},
+                     {"key": "version", "label": "Version", "type": "text", "default": "latest", "max": 80,
+                      "help": "Image tag: latest, or a commit for a fixed version"}],
+             ports=[Port("smtp", 25, "tcp", "SMTP (receiving)"),
+                    Port("submissions", 465, "tcp", "SMTP SSL (sending)"),
+                    Port("submission", 587, "tcp", "SMTP STARTTLS (sending)"),
+                    Port("imaps", 993, "tcp", "IMAP SSL (reading)"),
+                    Port("sieve", 4190, "tcp", "ManageSieve (filters)")],
+             secrets=("admin_password", "session_secret"), ram=lambda o: 768, info=_sxnmail_info, after=_sxnmail_after,
+             actions={"inspect-poste": {"label": "Inspect a poste.io server (read-only)", "run": _sxnmail_inspect,
+                                        "fields": [{"key": "container", "label": "poste.io container (empty: found)",
+                                                    "type": "text"}]}}),
     Template("uptime-kuma", "Uptime Kuma", "web",
              "Watches your sites and services and alerts you (email, Discord, Telegram…) when one is down.",
              _uptime_kuma, image="louislam/uptime-kuma", web=3001, needs_domain=True, ram=lambda o: 200,
@@ -666,6 +762,13 @@ def check_options(template: Template, raw: dict, previous: dict | None = None) -
             raise StackError(f"Email domain: {out['mail_domain']} is not a domain")
         if not MAILBOX_RE.fullmatch(out["mailbox"]):
             raise StackError("First mailbox: letters, digits, . _ + -")
+    if template.id == "sxnmail":
+        out["admin"] = out["admin"].lower()
+        local, _, dom = out["admin"].partition("@")
+        if not MAILBOX_RE.fullmatch(local) or not DOMAIN_RE.fullmatch(dom):
+            raise StackError(f"Administrator address: {out['admin']} is not an address")
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}", out["version"] or "latest"):
+            raise StackError("Version: an image tag such as latest")
     if template.id == "custom":
         if not IMAGE_RE.fullmatch(out["image"]):
             raise StackError(f"Image: {out['image']!r} is not an image name")

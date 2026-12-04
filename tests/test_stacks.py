@@ -306,3 +306,46 @@ def test_a_read_only_account_or_token_never_reads_a_stack_secret(env):
     via_token = TestClient(client.app).get("/api/apps/vw/stack", headers={"Authorization": f"Bearer {plain}"})
     assert via_token.status_code == 200
     assert next(x for x in via_token.json()["rows"] if x["label"] == "Admin token")["value"] == ""
+
+
+def test_sxnmail(env):
+    client, host, db, deployer, h = env
+    sx = TEMPLATES["sxnmail"]
+    assert check_options(sx, {"admin": "Syan@SXNweb.fr"})["admin"] == "syan@sxnweb.fr"
+    for bad in ({"admin": "nope"}, {"admin": "a b@example.com"}, {"admin": "a@example.com", "version": "x;rm"}):
+        with pytest.raises(StackError):
+            check_options(sx, bad)
+
+    compose = sx.compose(ctx("sxnmail", {"admin": "syan@example.com"}, domain="mail.example.com", web_port=7110,
+                             secrets={"admin_password": "pw", "session_secret": "ss"},
+                             ports={"smtp": 25, "submissions": 465, "submission": 587, "imaps": 993, "sieve": 4190}))
+    mail, web = compose["services"]["mail"], compose["services"]["web"]
+    assert mail["image"] == "ghcr.io/syancode/sxnmail-server:latest" and "25:25" in mail["ports"]
+    assert mail["environment"]["TLS_CERT"] == "/etc/letsencrypt/live/mail.example.com/fullchain.pem"
+    assert "/etc/letsencrypt:/etc/letsencrypt:ro" in mail["volumes"]
+    assert web["ports"] == ["127.0.0.1:7110:3000"]  # the webmail only behind nginx
+    assert web["environment"]["IMAP_HOST"] == "mail" and web["environment"]["SESSION_SECRET"] == "ss"
+    assert web["volumes"] == mail["volumes"][:1] == ["/srv/mas/stacks/x/data:/data"]  # one shared database
+
+    # staging next to a running server: every port can be moved, SMTP included
+    body = {"template": "sxnmail", "id": "sxnmail", "domain": "mail.example.com", "options": {"admin": "syan@example.com"},
+            "ports": {"smtp": 2525, "submissions": 4465, "submission": 5587, "imaps": 9993, "sieve": 4191}}
+    r = client.post("/api/stacks", json=body, headers=h)
+    assert r.status_code == 200, r.text
+    app = db.get_app("sxnmail")
+    stacks = client.app.state.stacks
+    c = stacks.ctx(app)
+    assert c.ports["smtp"] == 2525 and len(c.secrets["admin_password"]) >= 16 and len(c.secrets["session_secret"]) >= 16
+    info = client.get("/api/apps/sxnmail/stack").json()
+    assert any(row.get("secret") for row in info["rows"] if row["label"] == "Password")
+
+    # read-only inspection of a poste.io server
+    host._commands["docker ps --filter ancestor=analogic/poste.io --format {{.Names}}"] = {"output": "poste\n"}
+    host._commands["docker inspect --format {{json .Mounts}} poste"] = {
+        "output": json.dumps([{"Source": "/var/lib/poste", "Destination": "/data"}])}
+    host._commands["docker run --rm --network none -v /var/lib/poste:/migrate:ro *"] = {"output": "== Bases SQLite ==\nusers"}
+    r = client.post("/api/apps/sxnmail/stack/actions/inspect-poste", json={"values": {}}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["output"].startswith("poste.io data: /var/lib/poste") and "Bases SQLite" in r.json()["output"]
+    bad = client.post("/api/apps/sxnmail/stack/actions/inspect-poste", json={"values": {"container": "a;b"}}, headers=h)
+    assert bad.status_code == 400

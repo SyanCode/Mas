@@ -2270,5 +2270,17 @@
   "Used when .gitlab-ci.yml does not name one, for example node:22": "Wird verwendet, wenn .gitlab-ci.yml keines nennt, zum Beispiel node:22",
   "Runner token (glrt-…, optional)": "Runner-Token (glrt-…, optional)",
   "Only when Mas's GitLab token is not an administrator's": "Nur wenn das GitLab-Token von Mas keinem Administrator gehört",
-  "Register on GitLab": "Bei GitLab registrieren"
+  "Register on GitLab": "Bei GitLab registrieren",
+  "SXN Mail": "SXN Mail",
+  "A complete mail server with its own webmail and admin: Postfix, Dovecot and Rspamd, domains, mailboxes, aliases and mailboxes shared between people, each with their own password.": "Ein vollständiger Mailserver mit eigenem Webmail und eigener Verwaltung: Postfix, Dovecot und Rspamd, Domains, Postfächer, Aliasse und von mehreren Personen geteilte Postfächer, jede mit eigenem Passwort.",
+  "Administrator address": "Adresse des Administrators",
+  "The first mailbox, with access to the admin, for example you@example.com": "Das erste Postfach, mit Zugriff auf die Verwaltung, zum Beispiel du@beispiel.de",
+  "Version": "Version",
+  "Image tag: latest, or a commit for a fixed version": "Image-Tag: latest oder ein Commit für eine feste Version",
+  "poste.io container (empty: found)": "poste.io-Container (leer: wird gefunden)",
+  "ManageSieve (filters)": "ManageSieve (Filter)",
+  "Inspect a poste.io server (read-only)": "Einen poste.io-Server untersuchen (nur lesen)",
+  "IMAP (mail apps)": "IMAP (Mail-Apps)",
+  "SMTP (mail apps)": "SMTP (Mail-Apps)",
+  "Domains, mailboxes, shared mailboxes and the DNS records to create are managed on https://{host}/admin.": "Domains, Postfächer, geteilte Postfächer und die anzulegenden DNS-Einträge werden auf https://{host}/admin verwaltet."
 }
