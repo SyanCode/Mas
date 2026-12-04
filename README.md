@@ -173,10 +173,11 @@ turns on the `/mcp` endpoint of the dashboard, then shows the command to run on 
 $ claude mcp add --transport http mas https://mas.example.com/mcp --header "Authorization: Bearer mas_pat_…"
 ```
 
-Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 23 tools: `overview`
+Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 36 tools: `overview`
 (what runs, what needs attention), services, logs, runtime, usage, health checks, history, apps and
 build logs; and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
-`update_app`, `apply_health_fix` and `set_mail_filters` (see *Mail filters* below); with a create token, `plan_app` and `create_app`; and the robot's skills
+`update_app`, `apply_health_fix`, `set_mail_filters` (see *Mail filters* below) and the ready-made services
+(`list_stack_templates`, `create_stack`, `stack_info`, `update_stack`, `stack_logs`, `stack_control`, `stack_action`); with a create token, `plan_app` and `create_app`; and the robot's skills
 (`list_skills`, `get_skill`: the SEO checklist, not-vibecoded design and copy…) for any token. Each tool is a call to this API with the token, so the
 whitelists, `nginx -t`, automatic rollbacks and the audit log apply. Logs reach the model marked
 as untrusted data. The endpoint is off by default and answers 404 while off. Mas itself contains

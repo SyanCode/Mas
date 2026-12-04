@@ -41,6 +41,9 @@ Tools to operate a self-hosted Debian + nginx server through Mas (https://github
 - Mail (docker-mailserver containers): `mail_filters` shows the spam filter and each mailbox's filters;
   `set_mail_filters` moves spam to Junk and sorts mail into folders (moves only, never deletes or forwards).
   Show the user the rules before writing them.
+- Ready-made services (Docker stacks: mail server, game servers, any image): `list_stack_templates`, then
+  `create_stack`; `stack_info`, `stack_logs`, `update_stack`, `stack_control`, `stack_action`. Say which ports
+  a service publishes to the internet before creating it.
 - Changing a site (pages, texts, design, SEO): `list_skills` then `get_skill` for the ones that fit (always
   `not-vibecoded` for visible changes, `seo-checklist` for search) and follow them.
 - New project (get_app answers "unknown app"): `plan_app`, then `create_app` (needs a "create" token and a
@@ -404,6 +407,63 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
         body = {"spam_to_junk": spam_to_junk, "rules": rules or []}
         async with mas(ctx) as m:
             return await _call(m.put(f"/api/services/{service_id}/mail-filters/{address}", json=body))
+
+    # -- ready-made services (Docker stacks) ----------------------------------------------------------
+
+    @mcp.tool(annotations=READ)
+    async def list_stack_templates(ctx: Context) -> list[dict]:
+        """Ready-made services Mas deploys with Docker (mail server, Minecraft, Uptime Kuma, any image…): their id,
+        the fields to fill (options) and the ports they publish. Create one with `create_stack`."""
+        async with mas(ctx) as m:
+            return await _call(m.get("/api/stacks/templates"))
+
+    @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
+                                          open_world_hint=False))
+    async def create_stack(ctx: Context, template: str, app_id: str, options: dict | None = None,
+                           domain: str | None = None, ports: dict[str, int] | None = None) -> dict:
+        """Create and start a ready-made service from a template (`list_stack_templates`). `options` are the
+        template's fields; `ports` overrides the published host ports by name. Publishing ports opens them to the
+        internet: tell the user which ones before creating. Returns the release id; follow it with `release_log`."""
+        body = {"template": template, "id": app_id, "options": options or {}, "ports": ports or {},
+                **({"domain": domain} if domain else {})}
+        async with mas(ctx) as m:
+            return await _call(m.post("/api/stacks", json=body))
+
+    @mcp.tool(annotations=READ)
+    async def stack_info(ctx: Context, app_id: str) -> dict:
+        """State of a ready-made service: options, published ports, DNS records to create, connection details
+        (passwords are hidden from API tokens: the user reads them in the dashboard)."""
+        async with mas(ctx) as m:
+            return await _call(m.get(f"/api/apps/{app_id}/stack"))
+
+    @mcp.tool(annotations=ACT)
+    async def update_stack(ctx: Context, app_id: str, options: dict | None = None,
+                           ports: dict[str, int] | None = None) -> dict:
+        """Change the options or published ports of a ready-made service (only the keys given) and redeploy it.
+        Its data folder is kept."""
+        async with mas(ctx) as m:
+            return await _call(m.put(f"/api/apps/{app_id}/stack", json={"options": options or {}, "ports": ports or {}}))
+
+    @mcp.tool(annotations=READ)
+    async def stack_logs(ctx: Context, app_id: str, lines: int = 200) -> str:
+        """Latest logs of the containers of a ready-made service."""
+        async with mas(ctx) as m:
+            r = await _call(m.get(f"/api/apps/{app_id}/stack/logs"))
+        return UNTRUSTED + _tail(r.get("text", ""), lines)
+
+    @mcp.tool(annotations=RISKY)
+    async def stack_control(ctx: Context, app_id: str, op: Literal["start", "stop", "restart"]) -> dict:
+        """Start, stop or restart the containers of a ready-made service. Stopping cuts the service: say so first."""
+        async with mas(ctx) as m:
+            return await _call(m.post(f"/api/apps/{app_id}/stack/{op}"))
+
+    @mcp.tool(annotations=ACT)
+    async def stack_action(ctx: Context, app_id: str, action: str, values: dict | None = None) -> dict:
+        """Run one of the predefined actions of a ready-made service (their ids and fields are in
+        `list_stack_templates`, for example add-mailbox on a mail server)."""
+        async with mas(ctx) as m:
+            r = await _call(m.post(f"/api/apps/{app_id}/stack/actions/{action}", json={"values": values or {}}))
+        return {"output": UNTRUSTED + str(r.get("output", ""))}
 
     # -- sites: statistics and compliance ------------------------------------------------------------
 

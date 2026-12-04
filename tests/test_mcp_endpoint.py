@@ -216,3 +216,27 @@ def test_check_run_is_posted_after_a_release_and_a_refusal_is_harmless(env):
     comp.checks = lambda target, release_id, result: Gh().create_check_run(target["installation_id"], target["repo"], "abc1234567890", "Mas compliance", "failure", "t", "s")
     comp.run(db.get_app("site"), rid, "release")  # a refusal (403) must not break the audit
     assert comp.latest("site") is not None
+
+
+def test_mcp_stack_tools(env):
+    client, db, _, app = env
+    csrf = login(client)
+    client.put("/api/mcp", headers=csrf, json={"enabled": True})
+    read, write = make_token(client, csrf), make_token(client, csrf, write=True)
+    anon = TestClient(app)
+    tools = {t["name"]: t for t in rpc(anon, read, "tools/list").json()["result"]["tools"]}
+    assert {"list_stack_templates", "create_stack", "stack_info", "update_stack", "stack_logs",
+            "stack_control", "stack_action"} <= set(tools)
+    assert tools["stack_control"]["annotations"]["destructiveHint"] is True
+
+    catalog = call(anon, read, "list_stack_templates")
+    assert not catalog.get("isError") and '"custom"' in json.dumps(catalog)
+
+    # a read-only token cannot create a service
+    denied = call(anon, read, "create_stack", {"template": "custom", "app_id": "probe",
+                                                 "options": {"image": "nginx:alpine"}})
+    assert denied["isError"] and "read-only" in denied["content"][0]["text"]
+
+    # an unknown service is a tool error, not a crash
+    missing = call(anon, read, "stack_info", {"app_id": "nope"})
+    assert missing["isError"] and "unknown service" in missing["content"][0]["text"]

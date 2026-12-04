@@ -156,10 +156,12 @@ point d'accès `/mcp` du tableau de bord et affiche la commande à lancer sur vo
 $ claude mcp add --transport http mas https://mas.example.com/mcp --header "Authorization: Bearer mas_pat_…"
 ```
 
-Claude Code (ou tout client [MCP](https://modelcontextprotocol.io)) dispose alors de 21 outils : `overview`
+Claude Code (ou tout client [MCP](https://modelcontextprotocol.io)) dispose alors de 36 outils : `overview`
 (ce qui tourne, ce qui demande de l'attention), services, logs, état, consommation, vérifications de
 santé, historique, apps et journaux de build ; avec un jeton en écriture, les actions sur les services,
-`nginx_reload`, `deploy_app`, `rollback_app`, `update_app` et `apply_health_fix` ; avec un jeton
+`nginx_reload`, `deploy_app`, `rollback_app`, `update_app`, `apply_health_fix` et les services prêts à
+l'emploi (`list_stack_templates`, `create_stack`, `stack_info`, `update_stack`, `stack_logs`, `stack_control`,
+`stack_action`) ; avec un jeton
 « création », `plan_app` et `create_app`. Chaque outil est un appel à cette API avec le jeton : listes
 blanches, `nginx -t`, retours arrière automatiques et historique s'appliquent. Les logs arrivent au modèle
 marqués comme données non fiables. Le point d'accès est désactivé par défaut (404). Mas ne contient aucune
