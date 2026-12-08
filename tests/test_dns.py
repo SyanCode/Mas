@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 import server
@@ -337,3 +337,133 @@ def test_www_alias_on_create_and_patch_and_domain_check(api):
     checks = client.get("/api/apps/site/domains").json()["domains"]
     assert checks == [{"name": "shop.klarfi.fr", "status": "elsewhere", "ips": ["9.9.9.9"],
                        "records": [{"type": "A", "name": "shop", "value": IP}]}]
+
+
+# -- records with no app (set_record) ----------------------------------------------------------
+
+
+def test_set_record_a_cname_and_conflicts():
+    from mas.dnsproviders import set_record
+    fake = FakeOvh()
+    ovh = OvhProvider(CREDS, fake)
+    r = set_record(ovh, "example.com", "srv", "a", IP)
+    assert r == {"domain": "srv.example.com", "type": "A", "changes": [f"A {IP} (created)"], "provider": "OVHcloud"}
+    assert ("POST", "/domain/zone/example.com/refresh") in fake.calls
+    fake.calls.clear()
+    assert "already set" in set_record(ovh, "example.com", "srv", "A", IP)["changes"][0]
+    assert ("POST", "/domain/zone/example.com/refresh") not in fake.calls
+
+    with pytest.raises(DnsConflict) as exc:
+        set_record(ovh, "example.com", "srv", "A", "1.2.3.4")
+    assert exc.value.kind == "points-elsewhere"
+    set_record(ovh, "example.com", "srv", "A", "1.2.3.4", overwrite=True)
+    assert [x["target"] for x in fake.records.values()] == ["1.2.3.4"]
+
+    # a CNAME never shares its name, in either direction
+    with pytest.raises(DnsConflict) as exc:
+        set_record(ovh, "example.com", "srv", "CNAME", "other.net", overwrite=True)
+    assert exc.value.kind == "occupied"
+    set_record(ovh, "example.com", "blog", "CNAME", "Hosting.Example.net")
+    assert fake.records[max(fake.records)]["target"] == "hosting.example.net."
+    assert "already set" in set_record(ovh, "example.com", "blog", "CNAME", "hosting.example.net.")["changes"][0]
+    with pytest.raises(DnsConflict) as exc:
+        set_record(ovh, "example.com", "blog", "TXT", "hello", overwrite=True)
+    assert exc.value.kind == "cname"
+
+
+def test_set_record_txt_lives_beside_others():
+    from mas.dnsproviders import set_record
+    fake = FakeOvh()
+    ovh = OvhProvider(CREDS, fake)
+    fake.add("sxn.fr", "", "TXT", '"google-site-verification=abc"')  # OVH returns TXT values quoted
+    fake.add("sxn.fr", "", "TXT", '"v=spf1 mx -all"')
+
+    assert "already set" in set_record(ovh, "sxn.fr", "", "TXT", "v=spf1 mx -all")["changes"][0]
+    set_record(ovh, "sxn.fr", "", "TXT", "google-site-verification=xyz")  # added, the first one stays
+    assert len([x for x in fake.records.values() if x["fieldType"] == "TXT"]) == 3
+    with pytest.raises(DnsConflict) as exc:  # one SPF per name
+        set_record(ovh, "sxn.fr", "", "TXT", "v=spf1 a mx -all")
+    assert "v=spf1 mx -all" in str(exc.value)
+    set_record(ovh, "sxn.fr", "", "TXT", "v=spf1 a mx -all", overwrite=True)
+    targets = {x["target"] for x in fake.records.values()}
+    assert "v=spf1 a mx -all" in targets and '"v=spf1 mx -all"' not in targets
+    assert '"google-site-verification=abc"' in targets
+
+    dkim = "v=DKIM1; k=rsa; p=" + "A" * 400  # longer than one 255-byte string
+    assert set_record(ovh, "sxn.fr", "mail._domainkey", "TXT", dkim)["domain"] == "mail._domainkey.sxn.fr"
+    assert ovh.records("sxn.fr", "mail._domainkey", ("TXT",))[0]["target"] == dkim
+
+
+def test_set_record_refuses_bad_input():
+    from mas.dnsproviders import _clean, _quote_txt, set_record
+    ovh = OvhProvider(CREDS, FakeOvh())
+    for rtype, target in [("A", "192.168.1.2"), ("A", "2001:db8::1"), ("AAAA", IP), ("CNAME", "not a host"),
+                          ("TXT", ""), ("TXT", 'say "hi"'), ("TXT", "two\nlines"), ("MX", "10 mail.sxn.fr."),
+                          ("TXT", "x" * 5000)]:
+        with pytest.raises(DnsError) as exc:
+            set_record(ovh, "sxn.fr", "x", rtype, target)
+        assert not isinstance(exc.value, DnsConflict)
+    with pytest.raises(DnsError):
+        set_record(ovh, "not-mine.com", "x", "A", IP)
+    with pytest.raises(DnsError):
+        set_record(ovh, "sxn.fr", "bad_label!", "A", IP)
+    long = "p=" + "B" * 300
+    assert _quote_txt(long).count('"') == 4 and _clean("TXT", _quote_txt(long)) == long
+    assert _clean("A", '"1.2.3.4"') == '"1.2.3.4"'
+
+
+def test_record_api_without_an_app(api):
+    client, db, fake, queued, h = api
+    connect(client, h)
+    body = {"zone": "sxn.fr", "subdomain": "srv", "type": "A"}
+    assert "IPv4" in client.post("/api/dns/record", json=body, headers=h).json()["detail"]
+    db.set_setting(IPV4_KEY, IP)
+
+    r = client.post("/api/dns/record", json=body, headers=h)  # no target: this server's IP
+    assert r.status_code == 200, r.text
+    assert r.json()["changes"] == [f"A {IP} (created)"]
+    assert "IPv6" in client.post("/api/dns/record", json={**body, "type": "AAAA"}, headers=h).json()["detail"]
+    assert client.post("/api/dns/record", json={**body, "target": "10.0.0.1"}, headers=h).status_code == 400
+    assert client.post("/api/dns/record", json={**body, "type": "MX", "target": "x"}, headers=h).status_code == 400
+    assert client.post("/api/dns/record", json={**body, "zone": "other.com"}, headers=h).status_code == 404
+    r = client.post("/api/dns/record", json={**body, "target": "1.2.3.4"}, headers=h)
+    assert r.status_code == 409 and "points-elsewhere" in r.json()["detail"]
+    txt = {"zone": "sxn.fr", "subdomain": "", "type": "TXT", "target": "v=spf1 mx -all"}
+    assert client.post("/api/dns/record", json=txt, headers=h).status_code == 200
+
+    listed = client.get("/api/dns/records?zone=sxn.fr&subdomain=srv").json()
+    assert listed == {"domain": "srv.sxn.fr", "provider": "OVHcloud", "records": [{"type": "A", "target": IP}]}
+    root = client.get("/api/dns/records?zone=sxn.fr").json()
+    assert root["records"] == [{"type": "TXT", "target": "v=spf1 mx -all"}]
+    assert client.get("/api/dns/records?zone=sxn.fr&subdomain=bad_one!").status_code == 400
+    dmarc = {"zone": "sxn.fr", "subdomain": "_dmarc", "type": "TXT", "target": "v=DMARC1; p=quarantine"}
+    assert client.post("/api/dns/record", json=dmarc, headers=h).status_code == 200
+    assert db.get_app("web")["domain"] in (None, "")  # no app touched
+    assert not queued
+
+
+def test_gandi_txt_joins_the_set():
+    from mas.dnsproviders import GandiProvider, set_record
+    sets: dict[tuple[str, str], list[str]] = {("@", "TXT"): ['"google-site-verification=abc"']}
+
+    def fake(method, url, headers, body):
+        path = urlparse(url).path.removeprefix("/v5/livedns")
+        if path == "/domains":
+            return 200, [{"fqdn": "sxn.fr"}]
+        if path == "/domains/sxn.fr/records" and method == "POST":
+            data = json.loads(body)
+            sets[(data["rrset_name"], data["rrset_type"])] = data["rrset_values"]
+            return 201, {}
+        _, _, _, name, rtype = unquote(path).strip("/").split("/")
+        if method == "GET":
+            return (200, {"rrset_values": sets[(name, rtype)]}) if (name, rtype) in sets else (404, {})
+        sets[(name, rtype)] = json.loads(body)["rrset_values"]
+        return 201, {}
+
+    gandi = GandiProvider({"token": "t"}, fake)
+    set_record(gandi, "sxn.fr", "", "TXT", "v=spf1 mx -all")
+    assert sets[("@", "TXT")] == ["google-site-verification=abc", "v=spf1 mx -all"]
+    set_record(gandi, "sxn.fr", "", "TXT", "v=spf1 a mx -all", overwrite=True)
+    assert sets[("@", "TXT")] == ["google-site-verification=abc", "v=spf1 a mx -all"]
+    set_record(gandi, "sxn.fr", "srv", "A", IP)
+    assert sets[("srv", "A")] == [IP]

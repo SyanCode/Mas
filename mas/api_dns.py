@@ -1,4 +1,4 @@
-"""API routes for DNS: connect registrars, choose this server's IPs, link a domain to an app."""
+"""API routes for DNS: connect registrars, choose this server's IPs, write records, link a domain to an app."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ from mas.deploy import DOMAIN_RE, Deployer, domain_conflict, vhost_paths
 from mas.dns import IPV4_KEY, IPV6_KEY, load_providers, save_providers, server_ips, zone_index
 from mas.domains import aliases_for, point_www
 from mas.dnsproviders import (
-    PROVIDERS, DnsConflict, DnsError, Opener, Provider, catalog, fqdn, make_provider, point_domain, validate_subdomain,
-    validate_zone,
+    PROVIDERS, WRITABLE_TYPES, DnsConflict, DnsError, Opener, Provider, catalog, fqdn, make_provider, point_domain,
+    set_record, validate_record_name, validate_subdomain, validate_target, validate_zone,
 )
 from mas.health import guess_public_ip
 from mas.host import Host
@@ -39,6 +39,14 @@ class DnsSettings(BaseModel):
 class RecordBody(BaseModel):
     zone: str = Field(max_length=253)
     subdomain: str = Field(default="", max_length=200)
+    overwrite: bool = False
+
+
+class SetRecord(BaseModel):
+    zone: str = Field(max_length=253)
+    subdomain: str = Field(default="", max_length=200)
+    type: str = Field(max_length=10)
+    target: str | None = Field(default=None, max_length=4096)  # A/AAAA: empty = this server's IP
     overwrite: bool = False
 
 
@@ -183,6 +191,40 @@ def register(
     @app.post("/api/dns/records")
     async def records(body: RecordBody, s=Depends(current_session)) -> dict:
         result = await create_records(body.zone, body.subdomain, body.overwrite)
+        db.audit(s.username, "dns-record", True,
+                 detail=f"{result['domain']} ({result['provider']}): {'; '.join(result['changes'])}")
+        return result
+
+    @app.get("/api/dns/records")
+    async def list_records(zone: str, subdomain: str = "", _=Depends(current_session)) -> dict:
+        """Every A, AAAA, CNAME and TXT record of one name, whether or not an app uses it."""
+        zone, provider = await asyncio.to_thread(provider_for, zone)
+        try:
+            sub = validate_record_name(subdomain)
+        except DnsError as exc:
+            raise HTTPException(400, str(exc)) from None
+        found = await asyncio.to_thread(dns_call, provider.records, zone, sub, WRITABLE_TYPES)
+        return {"domain": fqdn(zone, sub), "provider": provider.label,
+                "records": [{"type": r["type"], "target": r["target"]} for r in found]}
+
+    @app.post("/api/dns/record")
+    async def write_record(body: SetRecord, s=Depends(current_session)) -> dict:
+        """One record on a connected zone, with no app involved (a mail server name, a DKIM key…)."""
+        zone, provider = await asyncio.to_thread(provider_for, body.zone)
+        rtype = body.type.strip().upper()
+        target = (body.target or "").strip()
+        if not target and rtype in ("A", "AAAA"):
+            ipv4, ipv6 = ips()
+            target = ipv4 if rtype == "A" else ipv6
+            if not target:
+                raise HTTPException(409, "set this server's public IPv6 first (Settings → Domains)")
+        try:
+            validate_record_name(body.subdomain)
+            target = validate_target(rtype, target)
+        except DnsError as exc:
+            raise HTTPException(400, str(exc)) from None
+        result = await asyncio.to_thread(dns_call, set_record, provider, zone, body.subdomain, rtype, target,
+                                         body.overwrite)
         db.audit(s.username, "dns-record", True,
                  detail=f"{result['domain']} ({result['provider']}): {'; '.join(result['changes'])}")
         return result

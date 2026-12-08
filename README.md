@@ -173,10 +173,10 @@ turns on the `/mcp` endpoint of the dashboard, then shows the command to run on 
 $ claude mcp add --transport http mas https://mas.example.com/mcp --header "Authorization: Bearer mas_pat_…"
 ```
 
-Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 36 tools: `overview`
+Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 39 tools: `overview`
 (what runs, what needs attention), services, logs, runtime, usage, health checks, history, apps and
-build logs; and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
-`update_app`, `apply_health_fix`, `set_mail_filters` (see *Mail filters* below) and the ready-made services
+build logs, the DNS zones and records (`dns_zones`, `dns_records`); and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
+`update_app`, `apply_health_fix`, `set_dns_record`, `set_mail_filters` (see *Mail filters* below) and the ready-made services
 (`list_stack_templates`, `create_stack`, `stack_info`, `update_stack`, `stack_logs`, `stack_control`, `stack_action`); with a create token, `plan_app` and `create_app`; and the robot's skills
 (`list_skills`, `get_skill`: the SEO checklist, not-vibecoded design and copy…) for any token. Each tool is a call to this API with the token, so the
 whitelists, `nginx -t`, automatic rollbacks and the audit log apply. Logs reach the model marked
@@ -272,8 +272,11 @@ The agent then deploys with `deploy_app`.
   A variable without a usable value, or whose name looks secret (`PASS`, `TOKEN`, `SECRET`, `KEY`) even
   with a value in the file, waits for a human: until then nothing is built, and `deploy_app`, pushes and
   *Redeploy all* skip the app with the names of the missing variables.
-- **DNS**: through a connected registrar, records are added, never replaced or deleted; a name that
+- **DNS**: through a connected registrar, records are added, never deleted; for an app, a name that
   points elsewhere, a CNAME, a domain used by another app or served by another nginx site is refused.
+  `set_dns_record` writes one A, AAAA, CNAME or TXT record with no app (a mail server name, SPF, DKIM,
+  DMARC, a verification): TXT values are added beside the others, and a record is replaced only with
+  `overwrite` (one SPF / DMARC / DKIM per name).
   Without a connected registrar, `create_app` returns the records to create (like Vercel) and
   `domain_status` checks them; the certificate comes with the first deploy once the name resolves.
 - Never through MCP: secrets, deleting an app, a domain or a DNS record, adopting or replacing an
@@ -417,6 +420,11 @@ default). Mas checks the name live (free, already pointing here, pointing elsewh
 already used), creates the `A` (and `AAAA`) record, waits until it resolves, then deploys with the
 nginx site and the HTTPS certificate. A record pointing elsewhere is only replaced after an explicit
 confirmation; a CNAME is never touched.
+
+Records with no app (a server name for the reverse DNS, SPF, DKIM, DMARC, a verification TXT):
+`GET /api/dns/records?zone=…&subdomain=…` reads the A, AAAA, CNAME and TXT records of a name and
+`POST /api/dns/record` `{zone, subdomain, type, target, overwrite}` writes one (A/AAAA without a target:
+this server's IP); also the MCP tools `dns_zones`, `dns_records` and `set_dns_record`.
 
 CLI: `mas dns connect <provider>`, `mas dns ip <ipv4> [--ipv6 …]`, `mas dns zones`,
 `mas domain <app> <sub.example.com> [--overwrite | --no-dns]`.
@@ -936,7 +944,7 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
   Account, user, invite and token routes, environment variables and credentials refuse them.
 - **Agents (MCP)**: creating an app needs a `create` token and a repository in the allowed list
   (empty by default). Agents never read nor write a variable value; apps they create wait for the
-  secrets a human fills in the dashboard. DNS records are only added, never replaced or deleted.
+  secrets a human fills in the dashboard. DNS records are never deleted, and replaced only with an explicit `overwrite`.
 - **Recovery codes**: ten single-use codes are given when 2FA is enabled; only their SHA-256 is stored, a
   code is spent when used, and replacing the set (or turning 2FA off) invalidates the old ones. They go through
   the same rate limits as the app's code. `sudo mas user 2fa-reset` stays the last resort for root.
@@ -1066,6 +1074,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Robot skills**: the robot loads written know-how when a goal needs it (22-point SEO checklist, not vibecoded, design craft, copywriting, accessibility, performance, code quality, launch checklist); the SEO audit now checks structured data, breadcrumbs, heading order, broken links, orphan pages, thin and JavaScript-only pages, clean URLs, image sizes and blocking scripts and reports the 22 points; `polish_report` finds the signs of a generated, unfinished project; presets *Not vibecoded* and *Ready to launch*; the skills also go to Claude Code (`mas skills export`, MCP `get_skill`, the robot's `install_skills`).
 - [x] **SXN Mail**: a ready-made mail server built for Mas (Postfix, Dovecot, Rspamd) with its own webmail and admin: domains with the DNS records to create, mailboxes, aliases, mailboxes shared between people who each keep their own password, an activity log; plus a read-only inspection of an existing poste.io server and its import (domains, mailboxes with their current passwords, mail with flags and UIDs, DKIM keys with their selector, redirections, Sieve filters), poste.io itself left untouched (stop it, then *Do not start at boot* on its container so a reboot does not give it the mail ports back); a read-only comparison (messages and UIDVALIDITY per folder, password hashes) and a test message through Postfix, Rspamd and Sieve check the result. Its images are built on the server from the SXNMail repository through the GitHub App: no registry, no token to create.
 - [x] **Mail filters**: spam to Junk and folders by sender, recipient or subject for docker-mailserver mailboxes, from the API and MCP (`mail_filters`, `set_mail_filters`), applied without a restart, never over a script Mas did not write.
+- [x] **DNS without an app**: read and write A, AAAA, CNAME and TXT records on any connected zone from the API and MCP (`dns_zones`, `dns_records`, `set_dns_record`), including `_dmarc` / `_domainkey` names; TXT values kept side by side, one SPF / DMARC / DKIM per name, nothing deleted.
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 
 ## License

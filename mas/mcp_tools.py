@@ -50,6 +50,10 @@ Tools to operate a self-hosted Debian + nginx server through Mas (https://github
   repository allowed in Settings → Claude). Variables only a human may fill leave the app waiting: tell the
   user their names. Without a connected registrar, give the user the DNS records to create and check them
   with `domain_status`.
+- DNS without an app (a mail server name, a DKIM or SPF record, a verification TXT): `dns_zones` lists the
+  zones of the connected registrars and this server's IPs, `dns_records` reads one name, `set_dns_record`
+  writes A, AAAA, CNAME or TXT (never deletes). Read the name first and show the user the change; replacing
+  a record (`overwrite`) needs their yes.
 """
 
 
@@ -379,6 +383,38 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
         """Does each name of an app point to this server, and which DNS records to create if not."""
         async with mas(ctx) as m:
             return await _call(m.get(f"/api/apps/{app_id}/domains"))
+
+    @mcp.tool(annotations=READ)
+    async def dns_zones(ctx: Context) -> dict:
+        """The DNS zones Mas can write to (from the registrars connected in Settings → Domains) and this
+        server's public IPs. An empty list: no registrar connected, give the user the records to create."""
+        async with mas(ctx) as m:
+            status = await _call(m.get("/api/dns/status"))
+            zones = await _call(m.get("/api/dns/zones"))
+        return {"ipv4": status.get("ipv4"), "ipv6": status.get("ipv6"),
+                "registrars": [p["label"] for p in status.get("providers", [])],
+                "zones": [{"zone": z["zone"], "registrar": z["label"]} for z in zones]}
+
+    @mcp.tool(annotations=READ)
+    async def dns_records(ctx: Context, zone: str, subdomain: str = "") -> dict:
+        """The A, AAAA, CNAME and TXT records of `subdomain`.`zone` at its registrar (subdomain "" = the
+        zone itself). Works for any name of a connected zone, used by an app or not."""
+        async with mas(ctx) as m:
+            return await _call(m.get("/api/dns/records", params={"zone": zone, "subdomain": subdomain}))
+
+    @mcp.tool(annotations=ACT)
+    async def set_dns_record(ctx: Context, zone: str, type: Literal["A", "AAAA", "CNAME", "TXT"],
+                             subdomain: str = "", target: str | None = None, overwrite: bool = False) -> dict:
+        """Create or change one DNS record on a connected zone, with no app needed. `target`: the IP for A/AAAA
+        (empty = this server's IP), a host name for CNAME, the text for TXT. Nothing is ever deleted.
+        A, AAAA and CNAME hold one value per name: a different one is only replaced with `overwrite`.
+        TXT values are added beside the others, except one SPF / DMARC / DKIM (`v=…`) record per name,
+        replaced only with `overwrite`. Ask the user before using `overwrite`."""
+        body = {"zone": zone, "subdomain": subdomain, "type": type, "overwrite": overwrite}
+        if target:
+            body["target"] = target
+        async with mas(ctx) as m:
+            return await _call(m.post("/api/dns/record", json=body))
 
     @mcp.tool(annotations=ACT)
     async def apply_health_fix(ctx: Context, action: str, target: str) -> dict:

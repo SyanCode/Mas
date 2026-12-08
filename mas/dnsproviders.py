@@ -1,13 +1,14 @@
-"""DNS providers behind one interface: list zones, read and write A/AAAA records.
+"""DNS providers behind one interface: list zones, read and write A/AAAA/CNAME/TXT records.
 
-Each provider only needs to list zones, read the A/AAAA/CNAME records of one
-name, create a record and change its target. Mas never deletes records.
+Each provider only needs to list zones, read the records of one name, create a
+record and change its target. Mas never deletes records.
 Namecheap is not supported: its API needs a whitelisted IP and replaces the
 whole zone on every write.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import urllib.error
@@ -24,7 +25,10 @@ from mas.ovh import token_url as ovh_token_url
 Opener = Callable[[str, str, dict, bytes | None], tuple[int, Any]]
 ZONE_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
 LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-RECORD_TYPES = ("A", "AAAA", "CNAME")
+RECORD_LABEL_RE = re.compile(r"^(?:\*|_?[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?)$")  # _dmarc, s1._domainkey, *
+RECORD_TYPES = ("A", "AAAA", "CNAME")  # what pointing a name at this server looks at
+WRITABLE_TYPES = ("A", "AAAA", "CNAME", "TXT")  # what set_record can write
+TXT_MAX = 4096
 TTL = 300
 
 
@@ -78,6 +82,16 @@ def validate_subdomain(subdomain: str) -> str:
     return sub
 
 
+def validate_record_name(subdomain: str) -> str:
+    """A record name, which unlike a host name may hold ``_dmarc``, ``mail._domainkey`` or a leading ``*``."""
+    sub = subdomain.strip().lower().strip(".")
+    labels = sub.split(".") if sub else []
+    if (not all(RECORD_LABEL_RE.fullmatch(label) for label in labels) or "*" in labels[1:]
+            or len(sub) > 200):
+        raise DnsError("invalid record name: letters, digits, dashes and underscores, separated by dots")
+    return sub
+
+
 def fqdn(zone: str, subdomain: str) -> str:
     return f"{subdomain}.{zone}" if subdomain else zone
 
@@ -91,6 +105,24 @@ def _message(payload: Any) -> str:
         if isinstance(errors, list) and errors and isinstance(errors[0], dict):
             return str(errors[0].get("message", ""))
     return ""
+
+
+_TXT_CHUNK = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def _clean(rtype: str | None, target: str | None) -> str:
+    """A TXT value as the text itself: providers return it quoted, sometimes split in 255-byte chunks."""
+    target = target or ""
+    if rtype != "TXT" or not target.startswith('"'):
+        return target
+    chunks = _TXT_CHUNK.findall(target)
+    return "".join(c.replace('\\"', '"').replace("\\\\", "\\") for c in chunks) if chunks else target
+
+
+def _quote_txt(text: str) -> str:
+    """Zone-file form of a TXT value: quoted, in chunks of at most 255 characters."""
+    esc = text.replace("\\", "\\\\").replace('"', '\\"')
+    return " ".join(f'"{esc[i:i + 255]}"' for i in range(0, len(esc), 255)) or '""'
 
 
 class Provider:
@@ -126,7 +158,7 @@ class Provider:
     def zones(self) -> list[str]:
         raise NotImplementedError
 
-    def records(self, zone: str, sub: str) -> list[dict]:
+    def records(self, zone: str, sub: str, types: tuple[str, ...] = RECORD_TYPES) -> list[dict]:
         raise NotImplementedError
 
     def create(self, zone: str, sub: str, rtype: str, target: str) -> None:
@@ -173,9 +205,9 @@ class OvhProvider(Provider):
     def zones(self) -> list[str]:
         return self._ovh(self.client.zones)
 
-    def records(self, zone: str, sub: str) -> list[dict]:
-        return [{"id": r["id"], "type": r.get("fieldType"), "target": r.get("target")}
-                for r in self._ovh(self.client.records, zone, sub)]
+    def records(self, zone: str, sub: str, types: tuple[str, ...] = RECORD_TYPES) -> list[dict]:
+        return [{"id": r["id"], "type": r.get("fieldType"), "target": _clean(r.get("fieldType"), r.get("target"))}
+                for r in self._ovh(self.client.records, zone, sub, types)]
 
     def create(self, zone: str, sub: str, rtype: str, target: str) -> None:
         self._ovh(self.client.create_record, zone, sub, rtype, target)
@@ -228,12 +260,12 @@ class CloudflareProvider(Provider):
             raise DnsError(f"{zone} is not a zone of this Cloudflare token")
         return ids[zone]
 
-    def records(self, zone: str, sub: str) -> list[dict]:
+    def records(self, zone: str, sub: str, types: tuple[str, ...] = RECORD_TYPES) -> list[dict]:
         zid, name = self._zone_id(zone), fqdn(zone, sub)
         out = []
-        for rtype in RECORD_TYPES:
+        for rtype in types:
             data = self._cf("GET", f"/zones/{zid}/dns_records?type={rtype}&name={quote(name)}")
-            out += [{"id": r["id"], "type": r["type"], "target": r["content"], "zone_id": zid}
+            out += [{"id": r["id"], "type": r["type"], "target": _clean(r["type"], r["content"]), "zone_id": zid}
                     for r in data.get("result", [])]
         return out
 
@@ -267,26 +299,37 @@ class GandiProvider(Provider):
     def zones(self) -> list[str]:
         return sorted(d["fqdn"] for d in self._call("GET", f"{self.base}/domains", self._auth()) or [])
 
-    def records(self, zone: str, sub: str) -> list[dict]:
+    def records(self, zone: str, sub: str, types: tuple[str, ...] = RECORD_TYPES) -> list[dict]:
         name = sub or "@"
         out = []
-        for rtype in RECORD_TYPES:
+        for rtype in types:
             status, data = self.opener("GET", f"{self.base}/domains/{zone}/records/{quote(name)}/{rtype}",
                                        {"Accept": "application/json", **self._auth()}, None)
             if status == 404:
                 continue
             if status >= 400:
                 raise DnsError(f"Gandi API: HTTP {status} {_message(data)}".strip())
-            out += [{"id": f"{name}/{rtype}", "type": rtype, "target": v} for v in (data or {}).get("rrset_values", [])]
+            out += [{"id": f"{name}/{rtype}", "type": rtype, "target": _clean(rtype, v)}
+                    for v in (data or {}).get("rrset_values", [])]
         return out
 
+    def _put(self, zone: str, sub: str, rtype: str, values: list[str]) -> None:
+        self._call("PUT", f"{self.base}/domains/{zone}/records/{quote(sub or '@')}/{rtype}", self._auth(),
+                   {"rrset_values": values, "rrset_ttl": TTL})
+
     def create(self, zone: str, sub: str, rtype: str, target: str) -> None:
+        # Gandi keeps all the values of a name and type in one set: a second TXT joins the set.
+        current = [r["target"] for r in self.records(zone, sub, (rtype,))]
+        if current:
+            self._put(zone, sub, rtype, current + [target])
+            return
         self._call("POST", f"{self.base}/domains/{zone}/records", self._auth(),
                    {"rrset_name": sub or "@", "rrset_type": rtype, "rrset_values": [target], "rrset_ttl": TTL})
 
     def update(self, zone: str, sub: str, record: dict, target: str) -> None:
-        self._call("PUT", f"{self.base}/domains/{zone}/records/{quote(sub or '@')}/{record['type']}", self._auth(),
-                   {"rrset_values": [target], "rrset_ttl": TTL})
+        current = [r["target"] for r in self.records(zone, sub, (record["type"],))]
+        values = [target if v == record["target"] else v for v in current] if record["target"] in current else [target]
+        self._put(zone, sub, record["type"], values)
 
 
 # -- Hetzner DNS ---------------------------------------------------------------------
@@ -313,22 +356,27 @@ class HetznerProvider(Provider):
     def zones(self) -> list[str]:
         return sorted(self._zone_ids())
 
-    def records(self, zone: str, sub: str) -> list[dict]:
+    def records(self, zone: str, sub: str, types: tuple[str, ...] = RECORD_TYPES) -> list[dict]:
         zid = self._zone_ids().get(zone)
         if not zid:
             raise DnsError(f"{zone} is not a zone of this Hetzner account")
         name = sub or "@"
         data = self._h("GET", f"/records?zone_id={zid}") or {}
-        return [{"id": r["id"], "type": r["type"], "target": r["value"], "zone_id": zid}
-                for r in data.get("records", []) if r.get("name") == name and r.get("type") in RECORD_TYPES]
+        return [{"id": r["id"], "type": r["type"], "target": _clean(r["type"], r["value"]), "zone_id": zid}
+                for r in data.get("records", []) if r.get("name") == name and r.get("type") in types]
+
+    @staticmethod
+    def _value(rtype: str, target: str) -> str:
+        return _quote_txt(target) if rtype == "TXT" else target  # Hetzner wants TXT values in zone-file form
 
     def create(self, zone: str, sub: str, rtype: str, target: str) -> None:
         self._h("POST", "/records", {"zone_id": self._zone_ids()[zone], "type": rtype, "name": sub or "@",
-                                     "value": target, "ttl": TTL})
+                                     "value": self._value(rtype, target), "ttl": TTL})
 
     def update(self, zone: str, sub: str, record: dict, target: str) -> None:
         self._h("PUT", f"/records/{record['id']}", {"zone_id": record["zone_id"], "type": record["type"],
-                                                    "name": sub or "@", "value": target, "ttl": TTL})
+                                                    "name": sub or "@", "value": self._value(record["type"], target),
+                                                    "ttl": TTL})
 
 
 # -- DigitalOcean ----------------------------------------------------------------------
@@ -351,11 +399,12 @@ class DigitalOceanProvider(Provider):
     def zones(self) -> list[str]:
         return sorted(d["name"] for d in (self._do("GET", "/domains?per_page=200") or {}).get("domains", []))
 
-    def records(self, zone: str, sub: str) -> list[dict]:
+    def records(self, zone: str, sub: str, types: tuple[str, ...] = RECORD_TYPES) -> list[dict]:
         out = []
-        for rtype in RECORD_TYPES:
+        for rtype in types:
             data = self._do("GET", f"/domains/{zone}/records?type={rtype}&name={quote(fqdn(zone, sub))}") or {}
-            out += [{"id": r["id"], "type": r["type"], "target": r["data"]} for r in data.get("domain_records", [])]
+            out += [{"id": r["id"], "type": r["type"], "target": _clean(r["type"], r["data"])}
+                    for r in data.get("domain_records", [])]
         return out
 
     def create(self, zone: str, sub: str, rtype: str, target: str) -> None:
@@ -391,11 +440,12 @@ class PorkbunProvider(Provider):
     def zones(self) -> list[str]:
         return sorted(d["domain"] for d in self._p("/domain/listAll").get("domains", []))
 
-    def records(self, zone: str, sub: str) -> list[dict]:
+    def records(self, zone: str, sub: str, types: tuple[str, ...] = RECORD_TYPES) -> list[dict]:
         out = []
-        for rtype in RECORD_TYPES:
+        for rtype in types:
             data = self._p(f"/dns/retrieveByNameType/{zone}/{rtype}/{quote(sub)}")
-            out += [{"id": r["id"], "type": r["type"], "target": r["content"]} for r in data.get("records", [])]
+            out += [{"id": r["id"], "type": r["type"], "target": _clean(r["type"], r["content"])}
+                    for r in data.get("records", [])]
         return out
 
     def create(self, zone: str, sub: str, rtype: str, target: str) -> None:
@@ -461,3 +511,94 @@ def point_domain(provider: Provider, zone: str, subdomain: str, ipv4: str, ipv6:
     if any("already set" not in c for c in changes):
         provider.commit(zone)
     return {"domain": name, "changes": changes, "provider": provider.label}
+
+
+def _txt_family(text: str) -> str | None:
+    """``v=spf1`` / ``v=DMARC1`` / ``v=DKIM1``…: a name holds one record of each family."""
+    head = text.strip().split(";", 1)[0].split(" ", 1)[0].lower()
+    return head if head.startswith("v=") else None
+
+
+def validate_target(rtype: str, target: str) -> str:
+    target = (target or "").strip()
+    if rtype in ("A", "AAAA"):
+        version = 4 if rtype == "A" else 6
+        try:
+            ip = ipaddress.ip_address(target)
+        except ValueError:
+            raise DnsError(f"invalid IPv{version} address: {target or '(empty)'}") from None
+        if ip.version != version:
+            raise DnsError(f"{target} is not an IPv{version} address")
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            raise DnsError(f"{target} is not a public address")
+        return str(ip)
+    if rtype == "CNAME":
+        host = target.lower().rstrip(".")
+        if not ZONE_RE.fullmatch(host):
+            raise DnsError(f"invalid CNAME target: {target or '(empty)'}")
+        return host + "."
+    if rtype == "TXT":
+        if not target or len(target) > TXT_MAX:
+            raise DnsError(f"a TXT value has 1 to {TXT_MAX} characters")
+        if not target.isprintable() or '"' in target or "\\" in target:
+            raise DnsError("a TXT value is one line of printable text, without quotes or backslashes")
+        return target
+    raise DnsError(f"record type {rtype} is not supported; supported: {', '.join(WRITABLE_TYPES)}")
+
+
+def _same(rtype: str, a: str, b: str) -> bool:
+    if rtype == "CNAME":
+        return a.lower().rstrip(".") == b.lower().rstrip(".")
+    if rtype == "AAAA":
+        try:
+            return ipaddress.ip_address(a) == ipaddress.ip_address(b)
+        except ValueError:
+            return a == b
+    return a == b
+
+
+def set_record(provider: Provider, zone: str, subdomain: str, rtype: str, target: str,
+               overwrite: bool = False) -> dict:
+    """Create or change one record of ``subdomain.zone``, never deleting anything.
+
+    A, AAAA and CNAME hold one value per name: a different one is only replaced with ``overwrite``.
+    TXT records live side by side (site verifications, SPF, DKIM…): a new value is added, except
+    that a name keeps one record per ``v=`` family (SPF, DMARC, DKIM), replaced only with ``overwrite``.
+    A CNAME never shares its name with another record.
+    """
+    rtype = (rtype or "").strip().upper()
+    zone = validate_zone(zone)
+    sub = validate_record_name(subdomain)
+    target = validate_target(rtype, target)
+    if zone not in provider.zones():
+        raise DnsError(f"{zone} is not a zone of this {provider.label} account")
+    name = fqdn(zone, sub)
+    existing = provider.records(zone, sub, WRITABLE_TYPES)
+    cnames = [r for r in existing if r["type"] == "CNAME"]
+    others = [r for r in existing if r["type"] != "CNAME"]
+    if rtype != "CNAME" and cnames:
+        raise DnsConflict("cname", f"{name} is a CNAME to {cnames[0]['target']}; change it at {provider.label}",
+                          cnames)
+    if rtype == "CNAME" and others:
+        kinds = ", ".join(sorted({r["type"] for r in others}))
+        raise DnsConflict("occupied", f"{name} already has {kinds} records: a CNAME cannot sit beside them", others)
+
+    same_type = [r for r in existing if r["type"] == rtype]
+    if any(_same(rtype, r["target"], target) for r in same_type):
+        return {"domain": name, "type": rtype, "changes": [f"{rtype} {target} (already set)"],
+                "provider": provider.label}
+    if rtype == "TXT":
+        family = _txt_family(target)
+        rivals = [r for r in same_type if family and _txt_family(r["target"]) == family]
+    else:
+        rivals = same_type
+    if rivals and not overwrite:
+        raise DnsConflict("points-elsewhere", f"{name} already has {rtype} {rivals[0]['target']}", rivals)
+    if rivals:
+        provider.update(zone, sub, rivals[0], target)
+        change = f"{rtype} {rivals[0]['target']} → {target}"
+    else:
+        provider.create(zone, sub, rtype, target)
+        change = f"{rtype} {target} (created)"
+    provider.commit(zone)
+    return {"domain": name, "type": rtype, "changes": [change], "provider": provider.label}

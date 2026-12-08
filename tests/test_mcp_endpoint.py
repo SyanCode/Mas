@@ -240,3 +240,41 @@ def test_mcp_stack_tools(env):
     # an unknown service is a tool error, not a crash
     missing = call(anon, read, "stack_info", {"app_id": "nope"})
     assert missing["isError"] and "unknown service" in missing["content"][0]["text"]
+
+
+def test_mcp_dns_tools_need_no_app(tmp_path):
+    from test_dns import CREDS, FakeOvh
+
+    from mas.dns import IPV4_KEY
+
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    db = Database(tmp_path / "mas.db")
+    db.create_user("admin", auth.hash_password(PASSWORD))
+    fake = FakeOvh()
+    app = create_app(host, Config(cookie_secure=False, secret_key_path="/etc/mas/secret.key"), db,
+                     background=False, ovh_opener=fake)
+    with TestClient(app) as client:
+        csrf = login(client)
+        client.put("/api/mcp", headers=csrf, json={"enabled": True})
+        assert client.post("/api/dns/providers", headers=csrf,
+                           json={"type": "ovh", "credentials": CREDS}).status_code == 200
+        db.set_setting(IPV4_KEY, "93.184.216.34")
+        read, write = make_token(client, csrf), make_token(client, csrf, write=True)
+        anon = TestClient(app)
+
+        def data(res):
+            assert not res.get("isError"), res
+            return res["structuredContent"] if "structuredContent" in res else json.loads(res["content"][0]["text"])
+
+        zones = data(call(anon, read, "dns_zones"))
+        assert zones["ipv4"] == "93.184.216.34" and {z["zone"] for z in zones["zones"]} == {"example.com", "sxn.fr"}
+        assert "CK-secret" not in json.dumps(zones)
+        denied = call(anon, read, "set_dns_record", {"zone": "sxn.fr", "subdomain": "srv", "type": "A"})
+        assert denied["isError"] and "read-only" in denied["content"][0]["text"]
+        done = data(call(anon, write, "set_dns_record", {"zone": "sxn.fr", "subdomain": "srv", "type": "A"}))
+        assert done["domain"] == "srv.sxn.fr" and "created" in done["changes"][0]
+        listed = data(call(anon, read, "dns_records", {"zone": "sxn.fr", "subdomain": "srv"}))
+        assert listed["records"] == [{"type": "A", "target": "93.184.216.34"}]
+        args = {"zone": "sxn.fr", "subdomain": "srv", "type": "A", "target": "1.2.3.4"}
+        clash = call(anon, write, "set_dns_record", args)
+        assert clash["isError"] and "points-elsewhere" in clash["content"][0]["text"]
