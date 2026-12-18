@@ -286,6 +286,11 @@ Found by an internal review and fixed:
   everywhere, so whoever knew an administrator's name could keep them out by trying again every 15 minutes. The
   account-wide limit now applies only to devices the account never signed in from; a known device (the same /24
   or /48 network and the same browser) has its own count of five, and the limit of ten tries per address stays.
+- **A site backup reached the server's settings**: restoring a CMS backup deleted, then wrote back, every setting
+  whose name ended with the site's id. A backup made elsewhere (uploaded) could thus point the site's GitLab mirror
+  at another project, put the app to sleep or change its previews, and any restore wiped those settings. A backup
+  now carries and restores only the site's own settings: cookie banner, goals, legal pages, redirects and sitemap,
+  status page and the last SEO audit.
 - **Shared files could fill the disk**: free space was checked when a share was announced, not when its bytes came.
   Two large shares announced one after the other each passed, and their uploads together ate the 1 GB Mas keeps
   free; a full disk stops the database of Mas and the apps. The upload now checks the room again before writing and

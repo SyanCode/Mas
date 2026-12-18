@@ -23,7 +23,14 @@ FORMAT = 1
 TABLES = {"site_stats": False, "site_goals": False, "consent_stats": False, "consent_log": True,
           "consent_versions": False, "compliance_audits": True, "uptime_checks": False, "uptime_incidents": True,
           "cms_schedule": False}
-SKIP_SETTINGS = ("notify", "backup_auto")  # sealed with this server's key: useless (and unsafe) elsewhere
+# The settings of the site a backup carries, by prefix (<prefix>:<app id>). Only these: the others that end with the
+# app id belong to the server (GitLab mirror, maintenance, sleep, previews, dependency updates, notification secrets
+# sealed with this server's key) and a backup must neither wipe them nor bring them back from elsewhere.
+SITE_SETTINGS = ("cookies", "goals", "legal", "siterules", "status_page", "seo_audit")
+
+
+def _site_setting(key: object, app_id: str) -> bool:
+    return isinstance(key, str) and key in {f"{prefix}:{app_id}" for prefix in SITE_SETTINGS}
 NAME_RE = re.compile(r"^[0-9]{8}-[0-9]{6}(-[a-z0-9]{1,24})?\.zip$")
 MAX_TOTAL = 80 * 1024 * 1024
 KEEP = 14  # automatic backups kept per site
@@ -43,9 +50,9 @@ def _data(db: Database, app_id: str) -> dict:
     with db.tx() as c:
         for name in TABLES:
             tables[name] = [dict(r) for r in c.execute(f"SELECT * FROM {name} WHERE app_id = ?", (app_id,))]
+        keys = [f"{prefix}:{app_id}" for prefix in SITE_SETTINGS]
         settings = {r["key"]: r["value"] for r in c.execute(
-            "SELECT key, value FROM settings WHERE key LIKE ?", (f"%:{app_id}",))
-            if r["key"].split(":", 1)[0] not in SKIP_SETTINGS}
+            f"SELECT key, value FROM settings WHERE key IN ({', '.join('?' * len(keys))})", keys)}
     return {"tables": tables, "settings": settings}
 
 
@@ -118,13 +125,11 @@ def restore_data(db: Database, app_id: str, data: dict) -> dict[str, int]:
                 c.execute(f"INSERT OR REPLACE INTO {name} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", values)
                 n += 1
             counts[name] = n
-        for key in [r["key"] for r in c.execute("SELECT key FROM settings WHERE key LIKE ?", (f"%:{app_id}",))
-                    if r["key"].split(":", 1)[0] not in SKIP_SETTINGS]:
-            c.execute("DELETE FROM settings WHERE key = ?", (key,))
+        for prefix in SITE_SETTINGS:
+            c.execute("DELETE FROM settings WHERE key = ?", (f"{prefix}:{app_id}",))
         now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
         for key, value in settings.items():
-            if (not isinstance(key, str) or not key.endswith(f":{app_id}") or key.split(":", 1)[0] in SKIP_SETTINGS
-                    or not isinstance(value, str)):
+            if not _site_setting(key, app_id) or not isinstance(value, str):
                 continue
             c.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
                       "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",

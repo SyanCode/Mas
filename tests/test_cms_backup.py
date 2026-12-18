@@ -134,3 +134,27 @@ def test_backups_made_by_hand_are_capped_but_a_restore_safety_copy_always_goes_t
         cms_backup.save(tmp_path, "shop", b"zip")
     assert cms_backup.save(tmp_path, "shop", b"zip", safety=True)  # before a restore: never refused
     assert cms_backup.save(tmp_path, "shop", b"zip", auto=True)  # automatic ones rotate on their own
+
+
+def test_a_restore_keeps_and_never_brings_the_server_s_own_settings(env):
+    """Settings that end with the site's id but belong to the server (GitLab mirror, maintenance, sleep, previews)
+    are neither wiped by a restore nor written by a backup made elsewhere."""
+    from mas import cms_backup
+    client, db, gh = env
+    login(client)
+    seed(db)
+    db.set_setting("mirror:site", '{"project": "mine/site"}')
+    db.set_setting("asleep:site", None)
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w") as z:
+        z.writestr("manifest.json", json.dumps({"format": cms_backup.FORMAT, "app_id": "site"}))
+        z.writestr("data.json", json.dumps({"tables": {}, "settings": {
+            "goals:site": '{"paths": ["/ok"]}', "mirror:site": '{"project": "evil/site"}', "asleep:site": "1",
+            "maintenance:site": "{}", "goals:other": "x"}}))
+    _, data, _ = cms_backup.read(raw.getvalue())
+    cms_backup.restore_data(db, "site", data)
+    assert json.loads(db.get_setting("goals:site")) == {"paths": ["/ok"]}
+    assert db.get_setting("mirror:site") == '{"project": "mine/site"}'
+    assert db.get_setting("asleep:site") is None and db.get_setting("maintenance:site") is None
+    assert db.get_setting("goals:other") is None
+    assert "mirror:site" not in cms_backup._data(db, "site")["settings"]
