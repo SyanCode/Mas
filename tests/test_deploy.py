@@ -1003,7 +1003,7 @@ def test_releases_are_closed_to_the_other_apps(env):
     assert ok, deployer.log_path("web", rid).read_text()
     user = app_user("web")
     rel = host.real(f"/srv/mas/apps/web/releases/{SHA1}")
-    assert ["chown", f"{user}:www-data", str(rel)] in host.executed
+    assert ["chown", "-h", f"{user}:www-data", str(rel)] in host.executed
     assert ["chmod", "750", str(rel)] in host.executed
     assert ["chmod", "755", str(rel)] not in host.executed
 
@@ -1079,6 +1079,21 @@ def test_a_php_app_gets_its_own_pool(env):
     assert "include fastcgi_params;" in vhost and "$realpath_root$fastcgi_script_name" in vhost
     rel = host.real(f"/srv/mas/apps/web/releases/{SHA1}")
     assert ["chmod", "750", str(rel)] in host.executed  # its own pool: closed like every other app
+
+    # the app's user owns .home: a link it leaves there never makes root change something else
+    home = host.real("/srv/mas/apps/web/.home")
+    victim = host.real("/etc/victim")
+    victim.mkdir()
+    (home / "php-sessions").rmdir()
+    (home / "php-sessions").symlink_to(victim)
+    host.executed.clear()
+    rid, ok = deploy_once(env, SHA2)
+    assert ok, deployer.log_path("web", rid).read_text()
+    assert (home / "php-sessions").is_dir() and not (home / "php-sessions").is_symlink() and victim.is_dir()
+    chowns = [a for a in host.executed if a[0] == "chown"]
+    assert chowns and all(a[1] in ("-h", "-R") for a in chowns), chowns
+    assert ["chown", "-h", f"{user}:{user}", str(home / "php-sessions")] in chowns
+    assert ["chown", "-h", f"{user}:{user}", str(home / ".mas-env.php")] in chowns
 
     # PHP-FPM refuses a pool: the previous one stays, the deploy fails
     host._commands = {"php-fpm8.2 -t": {"returncode": 1, "stderr": "ERROR: bad"}, **host._commands}

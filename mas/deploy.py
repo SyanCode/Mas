@@ -643,7 +643,7 @@ class Deployer:
                 continue
             path = self._r(f"{paths.releases}/{rel}")
             if group:
-                self._system(rlog, ["chown", f"{user}:{group}", path])
+                self._system(rlog, ["chown", "-h", f"{user}:{group}", path])
                 self._system(rlog, ["chmod", "750", path])
             else:
                 self._system(rlog, ["chmod", "755", path])
@@ -886,12 +886,16 @@ class Deployer:
         if lay is None or not web_user or not web_group:
             rlog.line("PHP-FPM: shared pool of the server (its pool folder or nginx's user is unknown here)")
             return
+        # The app's user owns .home and can put a link there in place of anything: root never follows one
+        # (chown -h changes the link itself; a link left in place of the sessions folder is replaced by a folder).
         sessions = f"{paths.home}/php-sessions"
+        if self.host.is_symlink(sessions):
+            self.host.remove(sessions)
         self.host.makedirs(sessions, mode=0o700)
-        self._system(rlog, ["chown", f"{user}:{user}", self._r(sessions)])
+        self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(sessions)])
         env_file = f"{paths.home}/.mas-env.php"  # the app's variables, readable by its user only
         self.host.write_text(env_file, phpfpm.env_script(env or {}), mode=0o600)
-        self._system(rlog, ["chown", f"{user}:{user}", self._r(env_file)])
+        self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(env_file)])
         for problem in selinux.writable(self.host, self._r(paths.home)):  # PHP-FPM writes its sessions there
             rlog.line(f"SELinux: {problem}")
         content = phpfpm.pool_conf(app["id"], user, web_user, web_group, self._r(sessions),
@@ -1296,7 +1300,7 @@ class Deployer:
         for d in (self.config.apps_dir, paths.base, paths.releases):
             self._mkdir_public(d)
         self.host.makedirs(paths.home)
-        self._system(rlog, ["chown", f"{user}:{user}", self._r(paths.home)])
+        self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(paths.home)])
 
         first = not self.host.exists(paths.current)
         try:

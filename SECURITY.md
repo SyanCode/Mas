@@ -282,6 +282,11 @@ Found by an internal review and fixed:
   database. Two pushes to a branch delivered out of order no longer deploy the older one last either. GitLab signs
   nothing (a shared token): its deliveries are now remembered by body too, but whoever holds the token can forge any
   push, so keep it secret like a password.
+- **A PHP app could become root**: at each deploy, Mas (root) ran `chown <app>:<app>` on `.home/php-sessions` and
+  `.home/.mas-env.php`, in a folder the app's own user writes. `chown` follows links: an app (or whoever took
+  over its PHP code) that replaced `php-sessions` by a link to `/etc` got `/etc` given to its user at the next
+  deploy, then root. Every `chown` of Mas on an app's folders now changes a link itself (`-h`), never what it
+  points to, and a link left in place of the sessions folder is replaced by a real folder.
 - **Locking an administrator out**: five wrong passwords for a name blocked that account for 15 minutes from
   everywhere, so whoever knew an administrator's name could keep them out by trying again every 15 minutes. The
   account-wide limit now applies only to devices the account never signed in from; a known device (the same /24
