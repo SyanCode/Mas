@@ -58,6 +58,8 @@ class Ctx:
     web_port: int | None
     ports: dict[str, int]
     domain: str | None
+    # /etc/localtime is a file here (Alpine has none without tzdata: Docker would make it a directory on the host)
+    localtime: bool = True
 
 
 @dataclass
@@ -280,7 +282,7 @@ def _mail(ctx: Ctx) -> dict:
                                                   ("imaps", 993))],
         volumes=[f"{d}/mail-data:/var/mail", f"{d}/mail-state:/var/mail-state", f"{d}/mail-logs:/var/log/mail",
                  f"{d}/config:/tmp/docker-mailserver", "/etc/letsencrypt:/etc/letsencrypt:ro",
-                 "/etc/localtime:/etc/localtime:ro"])}}
+                 *(["/etc/localtime:/etc/localtime:ro"] if ctx.localtime else [])])}}
 
 
 # -- SXN Mail: Postfix + Dovecot + Rspamd and its webmail / admin, one database ----------------
@@ -989,7 +991,8 @@ class StackManager:
         env = decrypt_env(load_fernet(self.host, self.config.secret_key_path), app["env"])
         files = f"{self.dir(app['id'])}/data"
         return Ctx(app["id"], spec.get("options", {}), env, str(self.host.real(files)), files, app["port"],
-                   {k: int(v) for k, v in spec.get("ports", {}).items()}, app["domain"])
+                   {k: int(v) for k, v in spec.get("ports", {}).items()}, app["domain"],
+                   self.host.is_file("/etc/localtime"))
 
     def _cmd(self, app: dict, args: list[str]) -> list[str]:
         folder = self.dir(app["id"])

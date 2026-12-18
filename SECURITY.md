@@ -138,6 +138,9 @@ looked at). `GET /api/platform` is read-only and needs a signed-in session or a 
 
 Found by an internal review and fixed:
 
+- On a server without a time zone file (Alpine without `tzdata`), the mail server's mount of `/etc/localtime`
+  made Docker create a **folder** there on the host: the container failed to start and installing a time zone
+  failed after. The file is mounted only when it exists, and the Health page points out a folder left by Docker.
 - **Projects and write tokens**: `POST /api/projects` and `PUT /api/projects/<id>` were open to a write token. A
   project file sets the variables, build and start commands of its apps and pulls existing apps in, so a token
   could add `NODE_OPTIONS` to any app (running its own code with that app's secrets) or create an app with any

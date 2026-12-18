@@ -93,7 +93,8 @@ With SELinux (Fedora, RHEL) it lets nginx reach the apps and read `/srv/mas`; wi
 On a server without IPv6 (`ipv6.disable=1`, some containers) it comments out the `listen [::]` lines of the distribution's
 default server, which would stop nginx from starting at all (copies in `/var/backups/mas-nginx`).
 The mail server then gets a `dovecot.cf` with `listen = *` (Dovecot's default `[::]` fails the same way); Mas takes it
-back when IPv6 returns and never touches one you wrote.
+back when IPv6 returns and never touches one you wrote. The end-to-end tests of the ready-made services (any image, a website from the
+catalog, the mail server, Supabase) were run on real Docker, on Debian-like and Alpine (OpenRC) hosts.
 On OpenRC, Mas runs from `/etc/init.d/mas` (log in `/var/log/mas.log`) and drives services with `rc-service` /
 `rc-update`; apps run under `supervise-daemon`, without systemd's sandbox (see *Other systems*). Without a terminal,
 create the first account with `sudo mas user create admin` then run the installer again.

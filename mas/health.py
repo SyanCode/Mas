@@ -342,6 +342,11 @@ def check_platform(host: Host) -> list[Check]:
                          "private /tmp and other protections systemd adds.",
                          "Use a systemd distribution for apps you do not trust, or run them as a ready-made "
                          "service (container)."))
+    if host.is_dir("/etc/localtime"):
+        out.append(Check("warning", "platform", "/etc/localtime is a folder",
+                         "Docker made it one when a container mounted the time zone of a server that had none (Alpine "
+                         "without tzdata): containers that mount it fail to start, and installing a time zone fails.",
+                         "sudo rmdir /etc/localtime && sudo apk add tzdata && sudo setup-timezone -z UTC"))
     if host.exists("/sys/fs/cgroup") and not host.exists("/sys/fs/cgroup/cgroup.controllers") \
             and host.is_dir("/sys/fs/cgroup/memory"):
         out.append(Check("info", "platform", "cgroup v1: only Mas apps are measured",

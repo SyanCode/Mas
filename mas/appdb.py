@@ -335,8 +335,10 @@ class AppDatabases:
 
     @staticmethod
     def _env(url: str) -> dict[str, str]:
+        # Only what the docker client needs (and where its engine is: rootless Docker, a Podman socket), plus SRC.
+        keep = {k: v for k, v in os.environ.items() if k in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")}
         return {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/root"),
-                "SRC": url}
+                **keep, "SRC": url}
 
     def _psql_source(self, url: str, query: str) -> str:
         lines: list[str] = []

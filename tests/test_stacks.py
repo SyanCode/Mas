@@ -698,3 +698,21 @@ def test_mail_dovecot_listens_on_ipv4_only_without_ipv6(env, tmp_path):
     host.real("/proc/net/if_inet6").unlink()
     stacks._mail_ipv6(ctx, rlog)
     assert host.read_text(path) == "mail_max_userip_connections = 50\n"  # the administrator's file is left alone
+
+
+def test_mail_mounts_the_time_zone_only_when_the_server_has_one(env):
+    client, host, db, deployer, h = env
+    stacks = client.app.state.stacks
+    r = client.post("/api/stacks", json={"template": "mail", "id": "mx", "domain": "mx.example.com",
+                                         "options": {"mail_domain": "example.com", "mailbox": "contact"}}, headers=h)
+    assert r.status_code == 200, r.text
+    template = TEMPLATES["mail"]
+    host.write_text("/etc/localtime", "TZif2")
+    volumes = template.compose(stacks.ctx(db.get_app("mx")))["services"]["mailserver"]["volumes"]
+    assert "/etc/localtime:/etc/localtime:ro" in volumes
+    host.real("/etc/localtime").unlink()  # Alpine without tzdata: Docker would create a folder there
+    volumes = template.compose(stacks.ctx(db.get_app("mx")))["services"]["mailserver"]["volumes"]
+    assert not any(v.startswith("/etc/localtime") for v in volumes)
+    from mas.health import check_platform
+    host.real("/etc/localtime").mkdir()
+    assert any(c.title == "/etc/localtime is a folder" for c in check_platform(host))
