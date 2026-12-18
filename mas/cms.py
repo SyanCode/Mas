@@ -71,6 +71,8 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SLUG_MAX = 80
 MAX_UPLOAD_KB = 8192
 UPLOAD_TTL = 24 * 3600
+STAGED_PER_USER = 200  # images uploaded but not yet published, per person
+STAGED_TOTAL = 1024 * 1024 * 1024  # and for everyone together
 COMPAT_TTL = 600  # compatibility of a repository, cached 10 minutes
 FORBIDDEN_DIRS = (".git", ".github")
 IMAGE_MIME = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
@@ -863,6 +865,16 @@ class CmsManager:
             if old.stat().st_mtime < now - UPLOAD_TTL:
                 old.unlink(missing_ok=True)
                 old.with_suffix(".bin").unlink(missing_ok=True)
+        mine, total = 0, 0
+        for meta_path in self.staging.glob("*.json"):  # a loop of uploads never published would fill the disk
+            blob = meta_path.with_suffix(".bin")
+            total += blob.stat().st_size if blob.is_file() else 0
+            try:
+                mine += json.loads(meta_path.read_text(encoding="utf-8")).get("user_id") == user_id
+            except (OSError, ValueError):
+                continue
+        if mine >= STAGED_PER_USER or total + len(data) > STAGED_TOTAL:
+            raise CmsError("too many images waiting to be published: publish them, or upload again tomorrow")
         stem = re.sub(r"[^a-z0-9]+", "-", PurePosixPath(name or "image").stem.lower()).strip("-")[:40] or "image"
         token = secrets.token_hex(16)
         (self.staging / f"{token}.bin").write_bytes(data)

@@ -726,3 +726,17 @@ def test_options_from_must_point_to_a_page_list():
     raw = json.loads(json.dumps(CATEGORY_SCHEMA))
     del raw["collections"][0]["fields"][1]["options"]  # options_from alone is enough
     assert parse_schema(json.dumps(raw))["collections"][0]["fields"][1]["options"] == []
+
+
+def test_images_waiting_to_be_published_are_capped(env, monkeypatch):
+    from mas import cms as cms_mod
+    client, db, gh = env
+    csrf = login(client)
+    monkeypatch.setattr(cms_mod, "STAGED_PER_USER", 3)
+    send = lambda: client.post("/api/cms/sites/site/uploads?name=a.png", content=PNG,  # noqa: E731
+                               headers={"x-csrf-token": csrf, "content-type": "image/png"})
+    assert [send().status_code for _ in range(4)] == [200, 200, 200, 400]
+    assert "too many images waiting" in send().json()["detail"]
+    monkeypatch.setattr(cms_mod, "STAGED_PER_USER", 100)
+    monkeypatch.setattr(cms_mod, "STAGED_TOTAL", 3 * len(PNG))  # everyone together, too
+    assert send().status_code == 400
