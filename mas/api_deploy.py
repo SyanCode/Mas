@@ -746,6 +746,9 @@ def register(
         current = find_app(app_id)
         if current["mode"] != "managed" or current.get("environment") == "preview" or not current.get("domain"):
             raise HTTPException(400, "previews need an app deployed by Mas, with a domain")
+        if s.token_id is not None and body.get("env") and not previews.settings(app_id)["env"]:
+            # The code of a pull request would get the production variables: only a person decides that.
+            raise HTTPException(403, "copying the variables to previews is turned on in the dashboard (not with an API token)")
         try:
             result = await asyncio.to_thread(previews.configure, app_id, body)
         except DeployError as exc:

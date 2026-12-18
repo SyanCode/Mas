@@ -15,6 +15,7 @@
    `web/locales/{fr,es,de}.json` (`tests/test_i18n.py` checks it).
 3. A new route that returns or changes secrets, accounts or server settings is added to `API_TOKEN_FORBIDDEN`
    in `mas/auth.py` (API tokens and read-only accounts never reach it) and has a test saying so.
+   Any new mutating route open to tokens goes in `TOKEN_WRITABLE` (`tests/test_api_tokens.py`), on purpose.
 4. The README roadmap / CLI list and `SECURITY.md` mention the feature when users need to know about it.
 5. `git add -A && git commit` (one clear English subject line, no trailers) then `git push origin main`.
 6. Check: `git ls-remote --heads origin` shows `main` only, and `git log --format=%an | sort -u` shows `SyanCode` only.

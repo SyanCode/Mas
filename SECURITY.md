@@ -147,7 +147,11 @@ Found by an internal review and fixed:
 - Notification webhooks could reach this server's network or the cloud metadata address, also through a redirect:
   an address that resolves to a private, loopback or link-local address is refused when it is saved and again when it
   is called, and redirects are not followed.
-- Supabase Studio's access list refused only `0.0.0.0/0`: networks wider than /8 (IPv4) or /32 (IPv6) are refused.
+- A write token could change the public addresses DNS records are created with (`/api/dns/settings`), give an editor
+  access to a site (`/api/apps/<id>/cms/editors`) or have previews copy the production variables: all three are now
+  refused to tokens. Every route a write token can reach is listed in `tests/test_api_tokens.py`: a new one fails the
+  tests until it is classified.
+- Supabase Studio's access list refused only `0.0.0.0/0`: networks wider than /8 (IPv4) or /32 (IPv6) are refused (the allowed addresses of previews too).
 
 - A process on the server itself (an app, under its own user) could send `X-Real-IP` to `127.0.0.1:7070` and spread
   its login, token or share-password attempts over made-up addresses. The header is now believed only when the local

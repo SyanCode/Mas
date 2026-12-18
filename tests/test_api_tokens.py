@@ -142,3 +142,148 @@ def test_write_token_cannot_change_commands_or_create_apps_with_variables(env):
     r = client.post("/api/apps", headers=h, json={"id": "new", "repo": "evil/x", "branch": "main", "type": "static",
                                                      "env": "A=1"})
     assert r.status_code == 403 and "/api/agent/apps" in r.json()["detail"]
+
+
+def test_write_token_cannot_move_dns_grant_editors_or_copy_variables_to_previews(env):
+    client, db, uid = env
+    h = make(db, uid, "write")
+    for path in ("/api/dns/settings", "/api/apps/site/cms/editors"):
+        assert not auth.api_token_allowed(path)
+    assert client.put("/api/dns/settings", headers=h, json={"ipv4": "203.0.113.66", "ipv6": ""}).status_code == 403
+    db.create_app("site", name="site", repo="acme/site", branch="main", type="static", mode="managed",
+                  domain="site.example.com")
+    assert client.put("/api/apps/site/cms/editors", headers=h, json={"user_ids": []}).status_code == 403
+    r = client.put("/api/apps/site/previews", headers=h, json={"enabled": True, "env": True, "allow": ["203.0.113.4"]})
+    assert r.status_code == 403 and "dashboard" in r.json()["detail"]
+
+
+# -- every route a write token reaches, decided on purpose ----------------------------------------------------------
+
+# A new route that changes something must be added here (it is fine for an API token / an agent) or refused to tokens
+# in mas/auth.py (it touches secrets, accounts, server settings, or sends data where the caller says). The security
+# review of December 2026 found four holes that came from routes nobody had classified.
+TOKEN_WRITABLE = {
+    "DELETE /api/apps/{app_id}",
+    "DELETE /api/apps/{app_id}/maintenance",
+    "DELETE /api/cluster/copies/{app_id}",
+    "DELETE /api/cms/sites/{app_id}/backups/{name}",
+    "DELETE /api/cms/sites/{app_id}/collections/{cid}/entries/{slug}",
+    "DELETE /api/folders/{folder_id}",
+    "DELETE /api/maintenance/pages/{page_id}",
+    "DELETE /api/projects/{project_id}",
+    "DELETE /api/supabase",
+    "DELETE /api/wake/{app_id}",
+    "DELETE /api/{path:path}",
+    "PATCH /api/apps/{app_id}",
+    "PATCH /api/folders/{folder_id}",
+    "PATCH /api/services/{service_id}",
+    "PATCH /api/wake/{app_id}",
+    "PATCH /api/{path:path}",
+    "POST /api/agent/apps",
+    "POST /api/apps",
+    "POST /api/apps/adopt",
+    "POST /api/apps/adopt/preview",
+    "POST /api/apps/deploy-all",
+    "POST /api/apps/freeze",
+    "POST /api/apps/{app_id}/cms/collections/{cid}/table",
+    "POST /api/apps/{app_id}/cms/generate",
+    "POST /api/apps/{app_id}/database/import",
+    "POST /api/apps/{app_id}/deploy",
+    "POST /api/apps/{app_id}/domain",
+    "POST /api/apps/{app_id}/mirror/sync",
+    "POST /api/apps/{app_id}/move-to-gitlab",
+    "POST /api/apps/{app_id}/rollback",
+    "POST /api/apps/{app_id}/stack/actions/{action}",
+    "POST /api/apps/{app_id}/stack/backups",
+    "POST /api/apps/{app_id}/stack/backups/{name}/restore",
+    "POST /api/apps/{app_id}/stack/{op}",
+    "POST /api/apps/{app_id}/supabase",
+    "POST /api/cms/compatibility",
+    "POST /api/cms/geo/install",
+    "POST /api/cms/sites/{app_id}/backups",
+    "POST /api/cms/sites/{app_id}/changes/{change_id}/revert",
+    "POST /api/cms/sites/{app_id}/collections/{cid}/entries",
+    "POST /api/cms/sites/{app_id}/collections/{cid}/entries/{slug}/preview",
+    "POST /api/cms/sites/{app_id}/collections/{cid}/entries/{slug}/status",
+    "POST /api/cms/sites/{app_id}/compliance/run",
+    "POST /api/cms/sites/{app_id}/legal/publish",
+    "POST /api/cms/sites/{app_id}/media",
+    "POST /api/cms/sites/{app_id}/media/delete",
+    "POST /api/cms/sites/{app_id}/preview/revoke",
+    "POST /api/cms/sites/{app_id}/seo/audit",
+    "POST /api/cms/sites/{app_id}/seo/optimize",
+    "POST /api/cms/sites/{app_id}/uploads",
+    "POST /api/dependencies/scan",
+    "POST /api/dependencies/update",
+    "POST /api/dns/record",
+    "POST /api/dns/records",
+    "POST /api/folders",
+    "POST /api/folders/{folder_id}/sort",
+    "POST /api/github/webhook",
+    "POST /api/health/fix",
+    "POST /api/login",
+    "POST /api/maintenance/pages",
+    "POST /api/maintenance/pages/import",
+    "POST /api/nginx/reload",
+    "POST /api/projects",
+    "POST /api/projects/read",
+    "POST /api/projects/validate",
+    "POST /api/projects/{project_id}/deploy",
+    "POST /api/projects/{project_id}/export",
+    "POST /api/projects/{project_id}/sync",
+    "POST /api/restart-all",
+    "POST /api/scan",
+    "POST /api/services/{service_id}/actions/{action}",
+    "POST /api/services/{service_id}/remove-site",
+    "POST /api/stacks",
+    "POST /api/supabase",
+    "POST /api/supabase/actions/{action}",
+    "POST /api/supabase/backups",
+    "POST /api/supabase/backups/{name}/restore",
+    "POST /api/supabase/studio/{action}",
+    "POST /api/wake/{app_id}",
+    "POST /api/{path:path}",
+    "PUT /api/apps/{app_id}/cms/schema",
+    "PUT /api/apps/{app_id}/maintenance",
+    "PUT /api/apps/{app_id}/mirror",
+    "PUT /api/apps/{app_id}/previews",
+    "PUT /api/apps/{app_id}/resources",
+    "PUT /api/apps/{app_id}/scaling",
+    "PUT /api/apps/{app_id}/stack",
+    "PUT /api/cluster/copies/{app_id}",
+    "PUT /api/cluster/state",
+    "PUT /api/cms/sites/{app_id}/backups/auto",
+    "PUT /api/cms/sites/{app_id}/collections/{cid}/entries/{slug}",
+    "PUT /api/cms/sites/{app_id}/cookies",
+    "PUT /api/cms/sites/{app_id}/goals",
+    "PUT /api/cms/sites/{app_id}/legal",
+    "PUT /api/cms/sites/{app_id}/pages/{page_id}",
+    "PUT /api/cms/sites/{app_id}/seo/rules",
+    "PUT /api/cms/sites/{app_id}/uptime",
+    "PUT /api/containers/{name}/memory",
+    "PUT /api/deploy/freeze",
+    "PUT /api/folders/items",
+    "PUT /api/projects/{project_id}",
+    "PUT /api/services/{service_id}/mail-filters/{address}",
+    "PUT /api/supabase/components",
+    "PUT /api/supabase/studio-access",
+    "PUT /api/wake/{app_id}",
+    "PUT /api/{path:path}",
+}
+
+
+def _token_writable_routes(app) -> set[str]:
+    out = set()
+    for route in app.routes:
+        for method in (getattr(route, "methods", None) or set()) - {"GET", "HEAD", "OPTIONS"}:
+            path = route.path
+            if path.startswith("/api") and auth.api_token_allowed(path.replace("{", "x").replace("}", "x")):
+                out.add(f"{method} {path}")
+    return out
+
+
+def test_every_route_open_to_tokens_was_reviewed(env):
+    client, _db, _uid = env
+    found = _token_writable_routes(client.app)
+    new = sorted(found - TOKEN_WRITABLE)
+    assert not new, f"classify these routes (TOKEN_WRITABLE here, or API_TOKEN_FORBIDDEN in mas/auth.py): {new}"

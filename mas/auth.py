@@ -176,9 +176,10 @@ API_TOKEN_FORBIDDEN = (
     # a token must never choose where they go.
     "/api/cluster/servers", "/api/cluster/self",
     "/api/notify",  # SMTP server and its password
+    "/api/dns/settings",  # the server's public addresses: every new DNS record would point there
 )
 API_TOKEN_FORBIDDEN_RE = re.compile(
-    r"^/api/apps/[^/]+/(env|cluster)$"  # variables; the servers an app is copied to (they get its variables)
+    r"^/api/apps/[^/]+/(env|cluster|cms/editors)$"  # variables; servers an app is copied to; who edits a site
     r"|^/api/cms/sites/[^/]+/(notify|backups/upload|backups/[^/]+/restore)"  # webhook / mail targets, restores
 )
 
