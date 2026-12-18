@@ -1066,6 +1066,12 @@ def test_a_php_app_gets_its_own_pool(env):
     assert "pm = ondemand" in pool and "/srv/mas/apps/web/home/php-sessions" in pool.replace(str(host.real("/")), "/") \
         or "php-sessions" in pool
     assert ["php-fpm8.2", "-t"] in host.executed and ["systemctl", "reload", "php8.2-fpm"] in host.executed
+    # its variables reach getenv() through a file only its user reads (never the world-readable pool file)
+    assert "php_admin_value[auto_prepend_file] = " in pool and pool.rstrip().endswith("/.home/.mas-env.php")
+    assert "s3cr3t" not in pool
+    script = host.read_text("/srv/mas/apps/web/.home/.mas-env.php")
+    assert "'API_KEY' => 's3cr3t'," in script and "putenv(" in script
+    assert host.real("/srv/mas/apps/web/.home/.mas-env.php").stat().st_mode & 0o777 == 0o600
     vhost = host.read_text("/etc/nginx/sites-available/mas-app-web.conf")
     assert "fastcgi_pass unix:/run/mas-php-web.sock;" in vhost and "include snippets/fastcgi-php.conf" not in vhost
     assert "include fastcgi_params;" in vhost and "$realpath_root$fastcgi_script_name" in vhost

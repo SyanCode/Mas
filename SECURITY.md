@@ -182,6 +182,8 @@ Found by an internal review and fixed:
   PHP apps now get a PHP-FPM pool of their own, running as their user, so their releases are closed too; only
   where the pool folder or nginx's user is unknown do they keep the server's shared pool and `0755` releases.
   PHP apps deployed before keep the shared pool until their next deploy.
+  Their variables are not written in the pool file (every user can read it, and PHP-FPM expands `${...}` there)
+  but in a PHP file of the app's home, mode `0600`, owned by the app's user, loaded before each request.
 - **Public routes without an account**: each choice on a site's cookie banner (`/t/k`) added a proof to the
   consent log, kept 13 months, up to 120 a minute per address: a script could fill the database and drown the
   real proofs a regulator may ask for. An address now counts 30 choices a day at most, a site keeps 20,000 proofs

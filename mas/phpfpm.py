@@ -72,7 +72,27 @@ def pool_file(lay: Layout, app_id: str) -> str:
     return f"{lay.pool_dir}/mas-{app_id}.conf"
 
 
-def pool_conf(app_id: str, user: str, web_user: str, web_group: str, sessions: str, max_children: int = 5) -> str:
+def php_string(value: str) -> str:
+    """A PHP single-quoted string: nothing inside is interpreted but \\ and \\'."""
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def env_script(env: dict[str, str]) -> str:
+    """Loaded before every request of the app (auto_prepend_file): its variables, as getenv(), $_ENV and $_SERVER
+    see them with systemd's EnvironmentFile. Kept out of the pool file, which every user can read and where
+    PHP-FPM would expand ${...}."""
+    pairs = "".join(f"    {php_string(k)} => {php_string(v)},\n" for k, v in sorted(env.items()))
+    return ("<?php\n// Written by Mas: the app's variables. Changes are overwritten on the next deploy.\n"
+            f"foreach ([\n{pairs}] as $mas_k => $mas_v) {{\n"
+            "    putenv($mas_k . '=' . $mas_v);\n"
+            "    $_ENV[$mas_k] = $mas_v;\n"
+            "    $_SERVER[$mas_k] = $mas_v;\n"
+            "}\n"
+            "unset($mas_k, $mas_v);\n")
+
+
+def pool_conf(app_id: str, user: str, web_user: str, web_group: str, sessions: str, max_children: int = 5,
+              env_file: str | None = None) -> str:
     return (f"; Written by Mas for app {app_id}. Changes are overwritten on the next deploy.\n"
             f"[mas-{app_id}]\n"
             f"user = {user}\n"
@@ -89,7 +109,8 @@ def pool_conf(app_id: str, user: str, web_user: str, web_group: str, sessions: s
             "catch_workers_output = yes\n"
             f"php_value[session.save_path] = {sessions}\n"
             "php_admin_flag[allow_url_include] = off\n"
-            "php_admin_flag[expose_php] = off\n")
+            "php_admin_flag[expose_php] = off\n"
+            + (f"php_admin_value[auto_prepend_file] = {env_file}\n" if env_file else ""))
 
 
 def has_pool(host: Host, app_id: str) -> bool:

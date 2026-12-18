@@ -877,7 +877,7 @@ class Deployer:
                 self._system(rlog, ["systemctl", "daemon-reload"])
             return len(after)
 
-    def _php_pool(self, app: dict, paths: AppPaths, user: str, rlog: ReleaseLog) -> None:
+    def _php_pool(self, app: dict, paths: AppPaths, user: str, rlog: ReleaseLog, env: dict | None = None) -> None:
         """The app's own PHP-FPM pool, as its user (mas.phpfpm); the shared pool where the layout is unknown."""
         lay = phpfpm.layout(self.host)
         web_user, web_group = self.web_user(), self.web_group()
@@ -887,7 +887,11 @@ class Deployer:
         sessions = f"{paths.home}/php-sessions"
         self.host.makedirs(sessions, mode=0o700)
         self._system(rlog, ["chown", f"{user}:{user}", self._r(sessions)])
-        content = phpfpm.pool_conf(app["id"], user, web_user, web_group, self._r(sessions))
+        env_file = f"{paths.home}/.mas-env.php"  # the app's variables, readable by its user only
+        self.host.write_text(env_file, phpfpm.env_script(env or {}), mode=0o600)
+        self._system(rlog, ["chown", f"{user}:{user}", self._r(env_file)])
+        content = phpfpm.pool_conf(app["id"], user, web_user, web_group, self._r(sessions),
+                                   env_file=self._r(env_file))
         try:
             phpfpm.apply(self.host, app["id"], content)
         except phpfpm.FpmError as exc:
@@ -1353,7 +1357,7 @@ class Deployer:
             if app_type in PROXY_TYPES:
                 self._install_unit(app, app_type, paths, env_vars, rlog, workdir=rel)
             if app_type == ServiceType.PHP:
-                self._php_pool(app, paths, user, rlog)
+                self._php_pool(app, paths, user, rlog, env_vars)
             backends = copies() if copies else []
             if backends or app.get("cluster_backends"):
                 app = {**app, "cluster_backends": json.dumps(backends) if backends else None}
