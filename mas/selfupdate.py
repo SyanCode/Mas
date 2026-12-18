@@ -132,6 +132,28 @@ def refresh_unit(src: Path, log=print) -> None:
     log(f"mas.service updated (previous: {backup})")
 
 
+OPENRC_PATH = Path("/etc/init.d/mas")
+OPENRC_BACKUPS = Path("/etc/mas")
+
+
+def refresh_openrc(src: Path, log=print) -> None:
+    """OpenRC (Alpine…): install the /etc/init.d/mas of the new version when it changed (taken on the restart)."""
+    template = src / "deploy" / "mas.openrc"
+    if not OPENRC_PATH.is_file() or not template.is_file():
+        return
+    rendered = template.read_text(encoding="utf-8")
+    if rendered == OPENRC_PATH.read_text(encoding="utf-8"):
+        return
+    # Not next to it: every file of /etc/init.d is a service for OpenRC.
+    backup = OPENRC_BACKUPS / f"mas.openrc.mas-bak-{time.strftime('%Y%m%d%H%M%S')}"
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(OPENRC_PATH, backup)
+    backup.chmod(0o644)
+    OPENRC_PATH.write_text(rendered, encoding="utf-8")
+    OPENRC_PATH.chmod(0o755)
+    log(f"/etc/init.d/mas updated (previous: {backup})")
+
+
 CHECK_TTL = 6 * 3600
 CHECK_TIMEOUT = 2
 
@@ -243,5 +265,6 @@ def self_update(config: Config, tarball: Path | None = None, restart: bool = Tru
     build_web(src, log=log)
     refresh_dashboard_vhost(src, log=log)
     refresh_unit(src, log=log)
+    refresh_openrc(src, log=log)
     if restart:
         _run(["systemctl", "restart", "mas"], log=log)

@@ -332,8 +332,15 @@ if [ "$INIT" = systemd ]; then
 else
     log "Installing /etc/init.d/mas (OpenRC)"
     if [ -f /etc/init.d/mas ] && ! cmp -s "$SRC/deploy/mas.openrc" /etc/init.d/mas; then
-        cp /etc/init.d/mas "/etc/init.d/mas.mas-bak-$STAMP"
+        # kept out of /etc/init.d, where every file is a service
+        install -m 644 /etc/init.d/mas "$ETC/mas.openrc.mas-bak-$STAMP"
     fi
+    for old in /etc/init.d/mas.mas-bak-*; do  # left there by earlier installers
+        if [ -e "$old" ]; then
+            mv "$old" "$ETC/mas.openrc.${old#/etc/init.d/mas.}"
+            chmod 644 "$ETC/mas.openrc.${old#/etc/init.d/mas.}"
+        fi
+    done
     install -m 755 "$SRC/deploy/mas.openrc" /etc/init.d/mas
     rc-update add mas default >/dev/null
     rc-service mas restart >/dev/null 2>&1 || rc-service mas start

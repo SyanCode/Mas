@@ -89,3 +89,30 @@ def test_checkout_refuses_local_changes(repos):
     with pytest.raises(UpdateError, match="local changes"):
         update_checkout(src, log=lambda *_: None)
     assert (src / "a.txt").read_text() == "edited on the server"
+
+
+def test_openrc_script_is_refreshed_with_its_backup_outside_init_d(tmp_path, monkeypatch):
+    from mas import selfupdate
+    init_d, etc = tmp_path / "init.d", tmp_path / "etc-mas"
+    init_d.mkdir()
+    monkeypatch.setattr(selfupdate, "OPENRC_PATH", init_d / "mas")
+    monkeypatch.setattr(selfupdate, "OPENRC_BACKUPS", etc)
+    src = tmp_path / "src"
+    (src / "deploy").mkdir(parents=True)
+    (src / "deploy" / "mas.openrc").write_text("#!/sbin/openrc-run\nnew\n")
+    selfupdate.refresh_openrc(src, log=lambda _: None)  # not an OpenRC server: nothing written
+    assert not (init_d / "mas").exists()
+    (init_d / "mas").write_text("#!/sbin/openrc-run\nold\n")
+    selfupdate.refresh_openrc(src, log=lambda _: None)
+    assert (init_d / "mas").read_text().endswith("new\n") and (init_d / "mas").stat().st_mode & 0o777 == 0o755
+    assert [p.name for p in init_d.iterdir()] == ["mas"]  # every file of /etc/init.d would be a service
+    backups = list(etc.iterdir())
+    assert len(backups) == 1 and backups[0].read_text().endswith("old\n") and backups[0].stat().st_mode & 0o777 == 0o644
+    selfupdate.refresh_openrc(src, log=lambda _: None)  # unchanged: no new backup
+    assert len(list(etc.iterdir())) == 1
+
+
+def test_installer_keeps_openrc_backups_out_of_init_d():
+    from pathlib import Path
+    script = (Path(__file__).resolve().parents[1] / "deploy" / "install.sh").read_text()
+    assert '"/etc/init.d/mas.mas-bak-' not in script and '"$ETC/mas.openrc.mas-bak-$STAMP"' in script
