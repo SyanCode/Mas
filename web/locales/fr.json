@@ -225,7 +225,6 @@
   "Supabase removed.": "Supabase supprimé.",
   "Diagnostics": "Diagnostic",
   "Health": "Santé",
-  "Certificates, certbot renewal, nginx and DNS.": "Certificats, renouvellement certbot, nginx et DNS.",
   "Checked {when}.": "Vérifié {when}.",
   "Check again": "Vérifier à nouveau",
   "{n} error(s)": "{n} erreur(s)",
@@ -2325,5 +2324,7 @@
   "recovery key not noted": "clé de secours non notée",
   "The backups are encrypted on this server before they are sent: the storage never sees your secrets. Write the recovery key down outside this server (password manager, paper); a new server needs it to restore a copy.": "Les sauvegardes sont chiffrées sur ce serveur avant l'envoi : le stockage ne voit jamais vos secrets. Notez la clé de secours hors de ce serveur (gestionnaire de mots de passe, papier) ; un nouveau serveur en a besoin pour restaurer une copie.",
   "Key fingerprint": "Empreinte de la clé",
-  "Show the recovery key": "Afficher la clé de secours"
+  "Show the recovery key": "Afficher la clé de secours",
+  "Certificates, nginx, DNS, backups, memory and this server.": "Certificats, nginx, DNS, sauvegardes, mémoire et ce serveur.",
+  "{n} similar problems": "{n} problèmes semblables"
 }

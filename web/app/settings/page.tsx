@@ -757,7 +757,7 @@ function RemoteCopy() {
               <p className="text-zinc-600 dark:text-zinc-400">{t("The backups are encrypted on this server before they are sent: the storage never sees your secrets. Write the recovery key down outside this server (password manager, paper); a new server needs it to restore a copy.")}</p>
               <p className="text-zinc-500">{t("Key fingerprint")}: <code>{r.key_fingerprint}</code></p>
               {key
-                ? <p><code className="select-all break-all">{key}</code></p>
+                ? <CopyCode text={key} />
                 : <Button type="button" onClick={showKey}>{t("Show the recovery key")}</Button>}
             </div>
           )}

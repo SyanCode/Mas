@@ -72,12 +72,28 @@ function Health() {
   // Results stay visible once their problem is gone from the list.
   const solved = Object.entries(results).filter(([k, r]) => r.ok && !(checks ?? []).some((c) => key(c) === k));
 
+  // Problems that only differ by their name (six domains that do not resolve): one card, not six.
+  const buckets = new Map<string, Check[]>();
+  for (const c of checks ?? []) {
+    const k = c.action || c.fix ? "" : `${c.level}|${c.category}|${c.detail}`;
+    if (k) buckets.set(k, [...(buckets.get(k) ?? []), c]);
+  }
+  const similar = [...buckets.entries()].filter(([, items]) => items.length >= 3).map(([k, items]) => ({ key: k, items }));
+  const groupOf = new Map(similar.flatMap((g) => g.items.map((c) => [c, g] as const)));
+  // In the order of the API (errors first), each group where its first problem was.
+  type Group = { key: string; items: Check[] };
+  const rows = (checks ?? []).flatMap((c): { c: Check; g: Group | null }[] => {
+    const g = groupOf.get(c);
+    if (!g) return [{ c, g: null }];
+    return g.items[0] === c ? [{ c, g }] : [];
+  });
+
   return (
     <div className="space-y-4">
       <PageHeader
         eyebrow={t("Diagnostics")}
         title={t("Health")}
-        subtitle={<>{t("Certificates, certbot renewal, nginx and DNS.")}{" "}{checkedAt ? t("Checked {when}.", { when: timeAgo(new Date(checkedAt * 1000).toISOString()) }) : ""}</>}
+        subtitle={<>{t("Certificates, nginx, DNS, backups, memory and this server.")}{" "}{checkedAt ? t("Checked {when}.", { when: timeAgo(new Date(checkedAt * 1000).toISOString()) }) : ""}</>}
         actions={<Button variant="primary" onClick={() => load(true)} disabled={busy || !!running}>{busy ? <Spinner /> : null}{t("Check again")}</Button>}
       />
       <ErrorText>{error}</ErrorText>
@@ -105,7 +121,19 @@ function Health() {
         </p>
       )}
       <ul className="space-y-3">
-        {(checks ?? []).map((c) => {
+        {rows.map(({ c, g }) => g ? (
+          <li key={`group-${g.key}`} className={`glass animate-fade-up rounded-2xl border-l-2 p-5 ${g.items[0].level === "error" ? "border-l-rose-500" : g.items[0].level === "warning" ? "border-l-amber-400" : "border-l-sky-400"}`}>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={TONE[g.items[0].level]}>{g.items[0].level === "error" ? t("error") : g.items[0].level === "warning" ? t("warning") : t("info")}</Badge>
+              <span className="font-medium">{t("{n} similar problems", { n: g.items.length })}</span>
+              <span className="text-xs text-zinc-500">{g.items[0].category}</span>
+            </div>
+            <p className="mt-1.5 whitespace-pre-wrap text-sm text-zinc-600 dark:text-zinc-400">{g.items[0].detail}</p>
+            <ul className="mono mt-2 grid gap-x-6 gap-y-0.5 text-xs text-zinc-700 sm:grid-cols-2 dark:text-zinc-300">
+              {g.items.map((item) => <li key={key(item)}>{item.title}</li>)}
+            </ul>
+          </li>
+        ) : (() => {
           const result = results[key(c)];
           return (
             <li key={key(c)} className={`glass animate-fade-up rounded-2xl border-l-2 p-5 ${c.level === "error" ? "border-l-rose-500" : c.level === "warning" ? "border-l-amber-400" : "border-l-sky-400"}`}>
@@ -140,7 +168,7 @@ function Health() {
               ))}
             </li>
           );
-        })}
+        })())}
       </ul>
       {!checks && !error && <p className="text-sm text-zinc-500">{t("Running checks (DNS lookups can take a few seconds)…")}</p>}
 
