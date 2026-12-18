@@ -104,7 +104,7 @@ class Endpoint:
             return await _send_json(send, 429, {"detail": "too many attempts"})
         if not token.startswith(auth.API_TOKEN_PREFIX):
             return await _send_json(send, 401, {"detail": "a Mas API token is required"}, challenge)
-        row = await asyncio.to_thread(self.db.use_api_token, auth.hash_token(token))
+        row = await asyncio.to_thread(self.db.use_api_token, auth.hash_token(token), ip)
         if row is None:
             self.limiter.hit(ip)
             return await _send_json(send, 401, {"detail": "invalid API token"}, challenge)

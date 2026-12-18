@@ -2365,5 +2365,6 @@
   "Sign out": "Abmelden",
   "Sign out everywhere else?": "Überall sonst abmelden?",
   "Every other browser signed in to your account has to sign in again. This one stays signed in.": "Alle anderen Browser, die bei Ihrem Konto angemeldet sind, müssen sich neu anmelden. Dieser bleibt angemeldet.",
-  "Tell me when an administrator signs in from a new device": "Mich benachrichtigen, wenn sich ein Administrator von einem neuen Gerät anmeldet"
+  "Tell me when an administrator signs in from a new device": "Mich benachrichtigen, wenn sich ein Administrator von einem neuen Gerät anmeldet",
+  "from": "von"
 }

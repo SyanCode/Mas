@@ -547,7 +547,7 @@ def token_list(ctx: typer.Context) -> None:
     if not rows:
         console.print("no API token")
         return
-    table = Table("id", "name", "scope", "apps", "from", "user", "created", "expires", "last used")
+    table = Table("id", "name", "scope", "apps", "from", "user", "created", "expires", "last used", "last address")
     for r in rows:
         exp = datetime.fromtimestamp(r["expires_at"], timezone.utc).strftime("%Y-%m-%d") if r["expires_at"] else "never"
         try:
@@ -559,7 +559,7 @@ def token_list(ctx: typer.Context) -> None:
         except ValueError:
             where = "nowhere (unreadable)"
         table.add_row(str(r["id"]), r["name"], r["scope"], limited, where, r["username"], r["created_at"][:10], exp,
-                      (r["last_used"] or "never")[:16])
+                      (r["last_used"] or "never")[:16], r.get("last_ip") or "-")
     console.print(table)
 
 

@@ -483,3 +483,13 @@ def test_another_account_session_cannot_be_signed_out(env):
     for sid in mine:
         assert bob.delete(f"/api/account/sessions/{sid}", headers=bob_csrf).status_code == 404
     assert len(client.get("/api/account/sessions").json()) == len(mine)
+
+
+def test_last_address_of_a_token_is_shown(env):
+    client, db, uid = env
+    h = make(db, uid)
+    assert TestClient(client.app, client=("203.0.113.9", 1)).get("/api/services", headers=h).status_code == 200
+    _login(client)
+    assert client.get("/api/tokens").json()[0]["last_ip"] == "203.0.113.9"
+    TestClient(client.app, client=("198.51.100.3", 1)).get("/api/services", headers=h)
+    assert client.get("/api/tokens").json()[0]["last_ip"] == "198.51.100.3"

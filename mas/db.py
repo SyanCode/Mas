@@ -333,7 +333,8 @@ USER_COLS = ("id, username, password_hash, totp_secret, totp_pending, totp_last_
 MIGRATIONS = [
     ("api_tokens", "apps TEXT"),  # JSON list of app ids the token is limited to; NULL: every app
     ("api_tokens", "ips TEXT"),  # JSON list of networks the token may be used from; NULL: anywhere
-    ("sessions", "agent TEXT"),  # the browser's User-Agent at sign-in, shown in the list of signed-in devices
+    ("sessions", "agent TEXT"),
+    ("api_tokens", "last_ip TEXT"),  # the address of the latest use: a token used from somewhere unexpected shows  # the browser's User-Agent at sign-in, shown in the list of signed-in devices
     ("apps", "source TEXT"),  # where the code is: NULL / "github" (the GitHub App) or "gitlab" (mas.gitlab)
     ("robot_runs", "usage TEXT"),  # JSON {input, cache_write, cache_read, output, calls}: tokens of the run
     ("site_stats", "countries TEXT"),
@@ -768,7 +769,7 @@ class Database:
                                                     json.dumps(sorted(set(apps))) if apps else None,
                                                     json.dumps(ips) if ips else None)).lastrowid)
 
-    def use_api_token(self, token_hash: str) -> sqlite3.Row | None:
+    def use_api_token(self, token_hash: str, ip: str | None = None) -> sqlite3.Row | None:
         """The token with its user, or None if unknown or expired. Records the use."""
         with self.tx() as c:
             row = c.execute(
@@ -777,13 +778,14 @@ class Database:
                 (token_hash,)).fetchone()
             if row is None or (row["expires_at"] is not None and row["expires_at"] < time.time()):
                 return None
-            c.execute("UPDATE api_tokens SET last_used = ? WHERE id = ?", (_now(), row["id"]))
+            c.execute("UPDATE api_tokens SET last_used = ?, last_ip = COALESCE(?, last_ip) WHERE id = ?",
+                      (_now(), ip, row["id"]))
             return row
 
     def list_api_tokens(self) -> list[dict]:
         with self.tx() as c:
             return [dict(r) for r in c.execute(
-                "SELECT t.id, t.name, t.scope, t.created_at, t.expires_at, t.last_used, t.apps, t.ips, u.username "
+                "SELECT t.id, t.name, t.scope, t.created_at, t.expires_at, t.last_used, t.last_ip, t.apps, t.ips, u.username "
                 "FROM api_tokens t JOIN users u ON u.id = t.user_id ORDER BY t.id")]
 
     def delete_api_token(self, token_id: int) -> bool:

@@ -623,7 +623,7 @@ def create_app(
         ip = client_ip(request)
         if token_limiter.blocked(ip):
             raise HTTPException(429, "too many attempts")
-        row = db.use_api_token(auth.hash_token(token))
+        row = db.use_api_token(auth.hash_token(token), ip)
         if row is None:
             token_limiter.hit(ip)
             raise HTTPException(401, "invalid API token")

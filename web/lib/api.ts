@@ -637,6 +637,7 @@ export interface ApiToken {
   scope: "read" | "write" | "create";
   apps?: string[] | null;  // limited to these apps; null: every app and the whole server
   ips?: string[] | null;  // usable only from these addresses or networks; null: anywhere
+  last_ip?: string | null;  // address of the latest use
   username: string;
   created_at: string;
   expires_at: number | null;

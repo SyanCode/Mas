@@ -182,7 +182,8 @@ user, invite or token routes, nor environment variables and credentials. Their a
 the history as `admin (token claude)`. With `--app` (repeatable, or *Reach → Only some apps* in the
 dashboard) a token only reaches those apps: no other app, no service, no server setting. With `--ip`
 (an address or a CIDR network, repeatable) it only works from there, on the API and on `/mcp`.
-The Health page warns about tokens unused for 60 days (or never used) and revokes them in one click.
+The Health page warns about tokens unused for 60 days (or never used) and revokes them in one click. Each token shows
+the address it was last used from (Settings → Claude, `mas token list`): a use from somewhere unexpected stands out.
 
 **Signed-in devices** (Settings, and the account page of the CMS) lists every browser signed in to your
 account, with its address and when it was last seen: sign one out, or every one but this. The Health page

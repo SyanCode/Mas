@@ -699,7 +699,7 @@ function ClaudeCard({ totp }: { totp: boolean }) {
               {k.apps && <Badge tone="zinc">{t("only {apps}", { apps: k.apps.join(", ") })}</Badge>}
               {k.ips && <Badge tone="zinc">{t("from {ips}", { ips: k.ips.join(", ") })}</Badge>}
               <span className="text-xs text-zinc-500">
-                {k.last_used ? t("used {when}", { when: timeAgo(k.last_used) }) : t("never used")} · {expiry(k)}
+                {k.last_used ? t("used {when}", { when: timeAgo(k.last_used) }) : t("never used")}{k.last_ip ? <> · {t("from")} <span className="mono">{k.last_ip}</span></> : null} · {expiry(k)}
               </span>
               <Button variant="ghost" className="ml-auto" disabled={!!busy} onClick={() => setRevoking(k)}>{t("Revoke")}</Button>
             </li>

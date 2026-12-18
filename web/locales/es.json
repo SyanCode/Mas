@@ -2365,5 +2365,6 @@
   "Sign out": "Cerrar sesión",
   "Sign out everywhere else?": "¿Cerrar sesión en todos los demás?",
   "Every other browser signed in to your account has to sign in again. This one stays signed in.": "Todos los demás navegadores conectados a su cuenta tendrán que volver a iniciar sesión. Este sigue conectado.",
-  "Tell me when an administrator signs in from a new device": "Avisarme cuando un administrador inicie sesión desde un dispositivo nuevo"
+  "Tell me when an administrator signs in from a new device": "Avisarme cuando un administrador inicie sesión desde un dispositivo nuevo",
+  "from": "desde"
 }
