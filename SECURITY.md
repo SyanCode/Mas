@@ -259,6 +259,10 @@ Found by an internal review and fixed:
   app variables cannot be decrypted with the key that would be in place (an old backup without its
   `secret.key`, a key replaced since: every app would lose its secrets) and a backup made by a newer Mas.
   `--force` restores anyway.
+- Behind Caddy or Apache (`mas front`), the Health page only tested nginx: a Caddyfile or an Apache site broken by
+  hand, or the front server stopped, showed nowhere until every site was down. It now tests the front server's
+  configuration (`caddy validate`, `apachectl configtest`, checked against Caddy 2 and Apache 2.4), whether it
+  runs, and whether it still holds ports 80/443; each is an error, so the server alerts send it too.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.

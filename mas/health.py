@@ -207,6 +207,30 @@ def check_nginx(host: Host, sites: list[NginxSite], sockets: list[ListeningSocke
     return checks
 
 
+def check_front(host: Host, manager, front: dict, sockets: list[ListeningSocket]) -> list[Check]:
+    """Caddy or Apache in front of nginx (mas front): every site of the server goes through it, so a broken
+    configuration, a stopped service or a server that left the web ports takes them all down."""
+    name = front["server"].capitalize()
+    out: list[Check] = []
+    unit = "caddy" if front["server"] == "caddy" else ("apache2" if host.is_dir("/etc/apache2") else "httpd")
+    state = host.run(["systemctl", "is-active", unit])
+    if state is not None and not state.ok:
+        out.append(Check("error", "nginx", f"{name} is not running",
+                         f"Every site of this server goes through {name} ({unit}), which is "
+                         f"{(state.stdout or 'stopped').strip()}: they cannot be reached.",
+                         fix=f"sudo systemctl start {unit}   # then: sudo journalctl -u {unit} -n 50"))
+    processes = {"caddy": {"caddy"}, "apache": {"apache2", "httpd"}}[front["server"]]
+    if sockets and not any(s.port in (80, 443) and s.process in processes for s in sockets):
+        out.append(Check("error", "nginx", f"{name} does not listen on the web ports",
+                         f"Nothing of {name} listens on 80 or 443: visitors cannot reach the sites."))
+    ok, output = manager._test(front["server"])
+    if not ok and output not in ("caddy not found", "apachectl not found"):  # no binary to ask: say nothing
+        out.append(Check("error", "nginx", f"{name} configuration test fails",
+                         f"{output}\n\nIt keeps the configuration it loaded, but its next reload or restart fails "
+                         "and every site goes down."))
+    return out
+
+
 SWAP_FILE = "/swapfile"
 SWAP_BELOW_MB = 8192  # servers with less RAM than this get a swap file as a safety net
 
@@ -484,6 +508,8 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
         front = manager.get()
         outdated = outdated_files(manager) if front else []
     checks = check_nginx(host, sites, sockets, front) + check_certificates(host, sites, lineages) + check_memory(host)
+    if front:
+        checks += check_front(host, manager, front, sockets)
     if outdated:
         checks.append(Check(
             "error", "nginx", f"The sites of Mas on {front['server'].capitalize()} need rewriting (security update)",

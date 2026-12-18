@@ -146,3 +146,40 @@ def test_health_names_front_files_written_before_the_fix(tmp_path):
     host.write_text(f"{CADDY_DIR}/web.caddy", caddy_site(["web.example.com"], 8088))
     assert outdated_files(front) == []
     assert not [c for c in run_checks(host, dns=False, db=db) if "need rewriting" in c.title]
+
+
+def test_health_watches_the_front_server(tmp_path):
+    import server
+
+    from mas.collectors.ports import ListeningSocket
+    from mas.db import Database
+    from mas.front import SETTING
+    from mas.health import check_front
+    from mas.host import FixtureHost
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    db = Database(tmp_path / "mas.db")
+    db.set_setting(SETTING, '{"server": "caddy", "port": 8088, "target": 7070}')
+    front = Front(host, db)
+    listening = [ListeningSocket(443, "0.0.0.0", "caddy", [10]), ListeningSocket(8088, "127.0.0.1", "nginx", [11])]
+
+    host._commands = {"systemctl is-active caddy": {"returncode": 0, "output": "active\n"},
+                      "caddy validate *": {"returncode": 0}}
+    assert check_front(host, front, front.get(), listening) == []
+
+    host._commands = {"systemctl is-active caddy": {"returncode": 3, "output": "failed\n"},
+                      "caddy validate *": {"returncode": 1, "stderr": "Error: Caddyfile:12: import file not found"}}
+    titles = {c.title: c for c in check_front(host, front, front.get(), listening[1:])}
+    assert titles["Caddy is not running"].level == "error" and "failed" in titles["Caddy is not running"].detail
+    assert "Caddy does not listen on the web ports" in titles
+    assert "Caddyfile:12: import file not found" in titles["Caddy configuration test fails"].detail
+
+    host._commands = {}  # no systemctl, no caddy binary to ask: nothing claimed
+    assert [c.title for c in check_front(host, front, front.get(), listening)] == []
+
+    # Apache, as Debian names it
+    db.set_setting(SETTING, '{"server": "apache", "port": 8088, "target": 7070}')
+    host.makedirs("/etc/apache2")
+    host._commands = {"systemctl is-active apache2": {"returncode": 0}, "apachectl configtest": {"returncode": 1,
+                      "stderr": "AH00526: Syntax error on line 3"}}
+    titles = [c.title for c in check_front(host, front, front.get(), [ListeningSocket(80, "0.0.0.0", "apache2", [5])])]
+    assert titles == ["Apache configuration test fails"]

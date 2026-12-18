@@ -746,6 +746,9 @@ On a server where Caddy or Apache already holds ports 80 and 443, `sudo mas fron
   if refused; a name already served by a site of the front server that is not Mas's is refused;
 - it refuses while nginx still serves other sites on 80/443 (move them first). `sudo mas front off` gives nginx the
   web ports back (stop the front server, or move its own sites, so nginx can listen there).
+- the Health page watches the front server as it watches nginx: an error when it is stopped, when it no longer
+  listens on 80/443, or when its configuration test fails (someone edited the Caddyfile or an Apache site by hand:
+  it still runs, but its next reload or restart would take every site down).
 
 ### Other systems
 
