@@ -289,3 +289,47 @@ def test_a_firewall_that_blocks_the_web_ports_is_reported_and_opened(env):
     assert not _ufw_allows(status + "80/udp                     ALLOW       Anywhere\n", "80")
     assert not _ufw_allows(status + "8080/tcp                   ALLOW       Anywhere\n", "80")
     assert not _ufw_allows(status + "80/tcp                     DENY        Anywhere\n", "80")
+
+
+def test_restart_needed_and_automatic_security_updates(env):
+    from mas.health import reboot_needed
+    client, host, db, h = env
+    # a newer kernel of the same kind is installed; another kind (-cloud-) does not count
+    for k in ("6.1.0-28-amd64", "6.1.0-30-amd64", "6.12.0-1-cloud-amd64"):
+        host.makedirs(f"/lib/modules/{k}")
+    host._commands = {"uname -r": {"output": "6.1.0-28-amd64\n"}, **host._commands}
+    assert reboot_needed(host) == "kernel 6.1.0-30-amd64 is installed, 6.1.0-28-amd64 still runs"
+    host._commands["uname -r"] = {"output": "6.1.0-30-amd64\n"}
+    assert reboot_needed(host) is None
+    host.write_text("/run/reboot-required", "")
+    host.write_text("/run/reboot-required.pkgs", "libc6\nlinux-image-6.1.0-31-amd64\nlibc6\n")
+    assert reboot_needed(host) == "updated packages ask for it (libc6, linux-image-6.1.0-31-amd64)"
+    host.write_text("/.dockerenv", "")  # in a container, the kernel is not this system's
+    assert reboot_needed(host) is None
+
+    # Debian without unattended-upgrades: reported, and turned on through systemd-run
+    host.write_text("/etc/os-release", 'ID=debian\nVERSION_ID="13"\n')
+    host.makedirs("/run/systemd/system")
+    host._commands = {"apt-config dump *": {"output": ""}, "systemd-run *": {"returncode": 0, "output": "ok"},
+                      **host._commands}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    auto = next(c for c in checks if c["title"] == "Security updates are not installed automatically")
+    assert auto["action"]["id"] == "updates-auto" and "unattended-upgrades" in auto["fix"]
+    r = fix(client, h, "updates-auto", "debian")
+    assert r.status_code == 200 and r.json()["ok"], r.json()
+    run = next(a for a in host.executed if a[0] == "systemd-run")
+    assert "unattended-upgrades" in run[-1] and "20auto-upgrades" in run[-1]
+    host.write_text("/usr/bin/unattended-upgrade", "")
+    host._commands["apt-config dump *"] = {"output": 'APT::Periodic::Unattended-Upgrade "1";\n'}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    assert not any(c["title"] == "Security updates are not installed automatically" for c in checks)
+    assert fix(client, h, "updates-auto", "debian").status_code != 200
+
+    # Fedora: dnf5-automatic counts only when it applies the updates
+    from mas.health import auto_updates
+    host._commands = {"systemctl is-enabled dnf5-automatic.timer": {"output": "enabled\n"},
+                      "systemctl is-enabled *": {"output": "disabled\n", "returncode": 1}, **host._commands}
+    assert auto_updates(host, "rhel") is False
+    host.write_text("/etc/dnf/dnf5-plugins/automatic.conf", "[commands]\nupgrade_type = security\napply_updates = yes\n")
+    assert auto_updates(host, "rhel") is True
+    assert auto_updates(host, "arch") is None

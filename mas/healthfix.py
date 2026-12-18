@@ -47,6 +47,10 @@ ACTIONS: dict[str, dict] = {
                           "confirm": "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https "
                                      "services of the default zone, kept after a reboot; ufw: allow 80/tcp and "
                                      "443/tcp). Nothing else is opened."},
+    "updates-auto": {"label": "Install security updates automatically", "danger": False,
+                     "confirm": "Debian and Ubuntu: unattended-upgrades is installed and turned on (security updates "
+                                "only, every day). Fedora, RHEL and Amazon Linux: dnf-automatic is installed, set to "
+                                "apply security updates, and its timer turned on. The server is never restarted by it."},
     "apps-redeploy": {"label": "Deploy these apps again", "danger": False,
                       "confirm": "Each app is deployed again from its branch, one after the other, as with Deploy: "
                                  "its variables are rewritten in the new format."},
@@ -78,6 +82,30 @@ echo 'vm.swappiness = 10' > /etc/sysctl.d/99-mas-swap.conf
 sysctl -q -w vm.swappiness=10 || true
 swapon --show
 """
+AUTO_UPDATES_SCRIPTS = {
+    "debian": """set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get install -y -qq unattended-upgrades >/dev/null
+printf 'APT::Periodic::Update-Package-Lists "1";\\nAPT::Periodic::Unattended-Upgrade "1";\\n' > /etc/apt/apt.conf.d/20auto-upgrades
+apt-config dump APT::Periodic::Unattended-Upgrade
+""",
+    "rhel": """set -e
+if command -v dnf5 >/dev/null; then
+    dnf install -y -q dnf5-plugin-automatic
+    conf=/etc/dnf/dnf5-plugins/automatic.conf timer=dnf5-automatic.timer
+    mkdir -p /etc/dnf/dnf5-plugins
+else
+    dnf install -y -q dnf-automatic
+    conf=/etc/dnf/automatic.conf timer=dnf-automatic.timer
+fi
+touch "$conf"
+grep -q '^\\[commands\\]' "$conf" || printf '[commands]\\n' >> "$conf"
+sed -i -e '/^[[:space:]]*apply_updates[[:space:]]*=/d' -e '/^[[:space:]]*upgrade_type[[:space:]]*=/d' "$conf"
+sed -i 's/^\\[commands\\]$/[commands]\\nupgrade_type = security\\napply_updates = yes/' "$conf"
+systemctl enable --now "$timer"
+echo "$timer: $(systemctl is-enabled "$timer")"
+""",
+}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._*-]{0,252}$")
 RETIRED_DIR = "/root/letsencrypt-retired"
 # Folders searched for programs that still use a certificate (docker compose files, other servers…).
@@ -141,6 +169,14 @@ class HealthFixer:
             if not ok:
                 return {"ok": False, "output": "\n".join(outputs)}
         return {"ok": True, "output": "\n".join(o for o in outputs if o) or "ports 80 and 443 are open"}
+
+    def _updates_auto(self, target: str) -> dict:
+        script = AUTO_UPDATES_SCRIPTS.get(target)
+        if script is None:
+            raise FixError("not available on this system")
+        # through systemd-run: mas.service cannot write /etc
+        ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c", script], timeout=600)
+        return {"ok": ok, "output": tail(out) or ("security updates are now automatic" if ok else "failed")}
 
     def _tokens_revoke_idle(self, _target: str) -> dict:
         from mas.health import idle_tokens

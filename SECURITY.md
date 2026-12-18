@@ -282,6 +282,10 @@ Found by an internal review and fixed:
   database. Two pushes to a branch delivered out of order no longer deploy the older one last either. GitLab signs
   nothing (a shared token): its deliveries are now remembered by body too, but whoever holds the token can forge any
   push, so keep it secret like a password.
+- **Security updates nobody installs**: Mas kept the apps up to date but said nothing about the system under them.
+  Health now reports a server whose security updates are not automatic (and turns on unattended-upgrades or
+  dnf-automatic, security updates only, in one click) and a server that still runs an older kernel than the one
+  installed. Mas never restarts the server by itself.
 - **A PHP app could become root**: at each deploy, Mas (root) ran `chown <app>:<app>` on `.home/php-sessions` and
   `.home/.mas-env.php`, in a folder the app's own user writes. `chown` follows links: an app (or whoever took
   over its PHP code) that replaced `php-sessions` by a link to `/etc` got `/etc` given to its user at the next

@@ -578,6 +578,75 @@ def check_firewall(host: Host) -> list[Check]:
                   fix, action="firewall-open-web", target=firewall)]
 
 
+def _kernel_key(release: str) -> list:
+    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", release)]
+
+
+def reboot_needed(host: Host) -> str | None:
+    """Why the server runs older code than installed (a new kernel), or None. Not in a container: its kernel is
+    the host's, and /lib/modules there says nothing about it."""
+    if any(host.exists(p) for p in ("/run/systemd/container", "/.dockerenv", "/run/.containerenv")):
+        return None
+    if host.exists("/run/reboot-required") or host.exists("/var/run/reboot-required"):  # Debian, Ubuntu
+        pkgs = (host.read_text("/run/reboot-required.pkgs") or host.read_text("/var/run/reboot-required.pkgs") or "")
+        names = sorted({line.strip() for line in pkgs.splitlines() if line.strip()})
+        return "updated packages ask for it" + (f" ({', '.join(names[:5])})" if names else "")
+    res = host.run(["uname", "-r"], timeout=5)
+    running = res.stdout.strip() if res is not None and res.ok else ""
+    if not running or not re.fullmatch(r"[A-Za-z0-9._+~-]{1,100}", running):
+        return None
+    shape = re.sub(r"\d+", "#", running)  # 6.1.0-28-amd64: only kernels of the same kind (not -cloud-, -lts)
+    installed = [k for k in host.listdir("/lib/modules") if re.sub(r"\d+", "#", k) == shape]
+    newer = [k for k in installed if _kernel_key(k) > _kernel_key(running)]
+    if newer:
+        return f"kernel {max(newer, key=_kernel_key)} is installed, {running} still runs"
+    return None
+
+
+def auto_updates(host: Host, family: str) -> bool | None:
+    """Are security updates installed by themselves? None: not known for this system."""
+    if family == "debian":
+        res = host.run(["apt-config", "dump", "APT::Periodic::Unattended-Upgrade"], timeout=10)
+        if res is None or not res.ok:
+            return None
+        return '"1"' in res.stdout and host.exists("/usr/bin/unattended-upgrade")
+    if family == "rhel":
+        def enabled(timer: str) -> bool:
+            r = host.run(["systemctl", "is-enabled", timer], timeout=10)
+            return r is not None and r.stdout.strip() == "enabled"
+        if enabled("dnf-automatic-install.timer"):
+            return True
+        conf = "\n".join(host.read_text(p) or "" for p in AUTO_DNF_CONFS)
+        applies = re.search(r"(?m)^\s*apply_updates\s*=\s*(yes|true|1|on)\s*$", conf) is not None
+        return applies and (enabled("dnf5-automatic.timer") or enabled("dnf-automatic.timer"))
+    return None
+
+
+AUTO_DNF_CONFS = ("/etc/dnf/dnf5-plugins/automatic.conf", "/etc/dnf/automatic.conf")
+
+
+def check_updates(host: Host) -> list[Check]:
+    from mas.platform import detect_init, family_of, parse_os_release
+    out = []
+    if why := reboot_needed(host):
+        out.append(Check("warning", "platform", "The server needs a restart",
+                         f"{why}: security fixes of the kernel only apply once it restarts. The sites are down for "
+                         "the minute it takes; Mas and the apps start again by themselves.",
+                         "sudo reboot   # at a quiet hour"))
+    if detect_init(host) != "systemd":
+        return out
+    family = family_of(parse_os_release(host.read_text("/etc/os-release") or host.read_text("/usr/lib/os-release") or ""))
+    if auto_updates(host, family) is False:
+        tool = "unattended-upgrades" if family == "debian" else "dnf-automatic"
+        fix = ("sudo apt-get install unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades"
+               if family == "debian" else
+               "sudo dnf install dnf-automatic && sudo systemctl enable --now dnf-automatic-install.timer")
+        out.append(Check("warning", "platform", "Security updates are not installed automatically",
+                         f"Without {tool}, a fixed security hole (OpenSSL, nginx, the kernel…) stays open until "
+                         "someone updates the server by hand.", fix, action="updates-auto", target=family))
+    return out
+
+
 def run_checks(host: Host, config: Config | None = None, dns: bool = True, public_ip: str | None = None,
                db=None) -> list[Check]:
     ctx = ScanContext(host, config or Config())
@@ -601,7 +670,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             "on the address a visitor claims (X-Real-IP), so the limits on sign-in attempts per address can be "
             "dodged. Writing them again takes a few seconds and changes nothing else.",
             fix=f"sudo mas front {front['server']}"))
-    checks += check_platform(host) + check_firewall(host)
+    checks += check_platform(host) + check_firewall(host) + check_updates(host)
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db)

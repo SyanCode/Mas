@@ -2372,5 +2372,7 @@
   "Tell me when an administrator signs in from a new device": "Me prévenir quand un administrateur se connecte depuis un nouvel appareil",
   "from": "depuis",
   "Open ports 80 and 443": "Ouvrir les ports 80 et 443",
-  "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https services of the default zone, kept after a reboot; ufw: allow 80/tcp and 443/tcp). Nothing else is opened.": "Mas laisse passer HTTP et HTTPS dans le pare-feu (firewalld : les services http et https de la zone par défaut, gardés après un redémarrage ; ufw : allow 80/tcp et 443/tcp). Rien d'autre n'est ouvert."
+  "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https services of the default zone, kept after a reboot; ufw: allow 80/tcp and 443/tcp). Nothing else is opened.": "Mas laisse passer HTTP et HTTPS dans le pare-feu (firewalld : les services http et https de la zone par défaut, gardés après un redémarrage ; ufw : allow 80/tcp et 443/tcp). Rien d'autre n'est ouvert.",
+  "Install security updates automatically": "Installer les mises à jour de sécurité automatiquement",
+  "Debian and Ubuntu: unattended-upgrades is installed and turned on (security updates only, every day). Fedora, RHEL and Amazon Linux: dnf-automatic is installed, set to apply security updates, and its timer turned on. The server is never restarted by it.": "Debian et Ubuntu : unattended-upgrades est installé et activé (mises à jour de sécurité seulement, chaque jour). Fedora, RHEL et Amazon Linux : dnf-automatic est installé, réglé pour appliquer les mises à jour de sécurité, et son minuteur activé. Le serveur n'est jamais redémarré par lui."
 }

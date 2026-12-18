@@ -903,7 +903,10 @@ applies these fixes by itself: the Health page has a button for the ones it can 
 `sudo mas doctor --fix` applies all the safe ones at once after a confirmation (`--yes` to skip it, for a
 script), then checks again. The risky ones (deleting a certificate, restarting nginx) are only listed:
 a person decides on the Health page. The fixes cover certificates and their renewal, nginx under systemd, a swap file on a small
-server, `/etc/localtime` left as a folder by Docker, and apps to deploy again after a security update.
+server, `/etc/localtime` left as a folder by Docker, apps to deploy again after a security update, a firewall
+(firewalld, ufw) that blocks ports 80 or 443, and security updates that are not automatic (unattended-upgrades on
+Debian and Ubuntu, dnf-automatic on Fedora, RHEL and Amazon Linux). Health also says when the server runs an older
+kernel than the one installed (a restart is needed); it never restarts the server itself.
 
 ## Several servers (cluster)
 
