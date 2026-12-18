@@ -1041,7 +1041,8 @@ def test_php_fpm_layouts_of_every_distribution(tmp_path):
              ("/etc/php/php-fpm.d", ("php-fpm", "php-fpm")),                 # Arch
              ("/etc/php-fpm.d", ("php-fpm", "php-fpm")),                     # Fedora / RHEL
              ("/etc/php8/fpm/php-fpm.d", ("php-fpm", "php-fpm")),            # openSUSE
-             ("/etc/php83/php-fpm.d", ("php-fpm83", "php-fpm83"))]           # Alpine
+             ("/etc/php83/php-fpm.d", ("php-fpm83", "php-fpm83")),           # Alpine
+             ("/etc/opt/remi/php83/php-fpm.d", ("php83-php-fpm", "/opt/remi/php83/root/usr/sbin/php-fpm"))]  # Remi
     for i, (folder, (service, binary)) in enumerate(cases):
         host = FixtureHost(server.build(tmp_path / f"s{i}"))
         assert phpfpm.layout(host) is None
@@ -1053,6 +1054,22 @@ def test_php_fpm_layouts_of_every_distribution(tmp_path):
     host.makedirs("/etc/php/8.2/fpm/pool.d")
     host.makedirs("/etc/php/8.10/fpm/pool.d")
     assert phpfpm.layout(host).service == "php8.10-fpm"  # the newest, compared as numbers
+
+
+def test_php_sites_left_in_the_shared_pool_are_reported(tmp_path):
+    from mas.health import check_php_pools
+    host = FixtureHost(server.build(tmp_path / "s"))
+    db = Database(tmp_path / "m.db")
+    db.create_app("blog", name="blog", repo="a/blog", branch="main", type="php", mode="managed")
+    assert check_php_pools(host, db) == []  # never deployed: nothing runs yet
+    db.update_app("blog", current_release=1)
+    [c] = check_php_pools(host, db)
+    assert "blog" in c.detail and "php-fpm" in c.fix  # no known layout: install the packaged one
+    host.makedirs("/etc/php-fpm.d")
+    [c] = check_php_pools(host, db)
+    assert "Deploy them again" in c.fix
+    host.write_text("/etc/php-fpm.d/mas-blog.conf", "[mas-blog]\n")
+    assert check_php_pools(host, db) == []
 
 
 def test_a_php_app_gets_its_own_pool(env):

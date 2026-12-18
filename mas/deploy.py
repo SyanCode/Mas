@@ -893,7 +893,8 @@ class Deployer:
         lay = phpfpm.layout(self.host)
         web_user, web_group = self.web_user(), self.web_group()
         if lay is None or not web_user or not web_group:
-            rlog.line("PHP-FPM: shared pool of the server (its pool folder or nginx's user is unknown here)")
+            rlog.line("warning: PHP-FPM: shared pool of the server (its pool folder or nginx's user is unknown here): "
+                      "this site's PHP runs as the server's PHP user, which can read the files of the other sites")
             return
         # The app's user owns .home and can put a link there in place of anything: root never follows one
         # (chown -h changes the link itself; a link left in place of the sessions folder is replaced by a folder).
@@ -923,7 +924,8 @@ class Deployer:
     def _fpm_socket(self) -> str:
         # Debian/Ubuntu: /run/php/php8.2-fpm.sock; Fedora/RHEL: /run/php-fpm/www.sock; openSUSE, Arch: php-fpm.sock
         sockets = sorted(self.host.glob("/run/php/php*-fpm.sock")) or sorted(
-            self.host.glob("/run/php-fpm/*.sock") + self.host.glob("/run/php-fpm.sock") + self.host.glob("/run/php*-fpm/*.sock"))
+            self.host.glob("/run/php-fpm/*.sock") + self.host.glob("/run/php-fpm.sock") + self.host.glob("/run/php*-fpm/*.sock")
+            + self.host.glob("/var/opt/remi/php*/run/php-fpm/*.sock"))
         if not sockets:
             raise DeployError("no PHP-FPM socket found (install php-fpm and start it)")
         return sockets[-1]

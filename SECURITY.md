@@ -438,3 +438,6 @@ Found by an internal review and fixed:
   - Build logs hide every value of a variable named like a secret (`*PASSWORD*`, `*TOKEN*`, `*KEY*`…), however short.
   - Health: root signing in over SSH with a password is reported; the one-click fix (only offered when root has an
     SSH key) writes `PermitRootLogin prohibit-password` in `sshd_config.d`, checked by `sshd -t` and `sshd -T`.
+- PHP sites left in the server's shared PHP-FPM pool run as the user (www-data, apache…) whose group reads every
+  other site's release: the Health page now reports them (deploy again, or install a packaged php-fpm), the release
+  log says so, and Remi's PHP (`/etc/opt/remi/php*/`) is now a known layout, so its sites get a pool of their own.

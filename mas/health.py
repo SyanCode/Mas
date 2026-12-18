@@ -716,6 +716,26 @@ def check_ssh(host: Host, sockets: list[ListeningSocket]) -> list[Check]:
                   "and: sudo systemctl reload sshd")]
 
 
+def check_php_pools(host: Host, db) -> list[Check]:
+    """PHP sites left in the server's shared pool: their code runs as the server's PHP user (www-data, apache…),
+    the group that can read every other site's release."""
+    from mas import phpfpm
+    shared = [a["id"] for a in db.list_apps() if a.get("type") == "php" and a.get("mode") == "managed" and a.get("current_release")
+              and not phpfpm.has_pool(host, a["id"])]
+    if not shared:
+        return []
+    names = ", ".join(shared[:5]) + (" …" if len(shared) > 5 else "")
+    if phpfpm.layout(host) is None:
+        return [Check("warning", "platform", "PHP sites share the server's PHP user",
+                      f"{names}: Mas does not know where this PHP-FPM keeps its pools, so these sites run in its shared "
+                      "pool, as the user that can read the files of every other site (a hole in one PHP site exposes "
+                      "the others).", "Install php-fpm from the distribution's packages (or Remi's), then deploy "
+                      "these sites again: each gets a pool of its own")]
+    return [Check("warning", "platform", "PHP sites share the server's PHP user",
+                  f"{names}: deployed before Mas gave each PHP site a pool of its own, they still run as the server's "
+                  "PHP user, which can read the files of every other site.", "Deploy them again (Apps → Deploy)")]
+
+
 def run_checks(host: Host, config: Config | None = None, dns: bool = True, public_ip: str | None = None,
                db=None) -> list[Check]:
     ctx = ScanContext(host, config or Config())
@@ -743,7 +763,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     checks += check_ssh(host, sockets)
     if db is not None:
         from mas.depaudit import checks_from
-        checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db)
+        checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)
     if dns:
         names = {n for s in sites for n in s.names} | {d for lin in lineages for d in lin.domains}
         checks += check_dns(names, public_ip or ctx.config.public_ip)

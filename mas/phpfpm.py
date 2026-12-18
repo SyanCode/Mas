@@ -12,6 +12,7 @@ Where pools live and what the service is called depends on the distribution:
 - Fedora / RHEL / Rocky / Alma: ``/etc/php-fpm.d``, ``php-fpm``
 - openSUSE: ``/etc/php8/fpm/php-fpm.d``, ``php-fpm``
 - Alpine: ``/etc/php83/php-fpm.d``, ``php-fpm83`` (OpenRC)
+- Remi's PHP (RHEL family): ``/etc/opt/remi/php83/php-fpm.d``, ``php83-php-fpm``
 
 Every change is checked with ``php-fpm -t`` before the reload, and the previous file is put back if it fails.
 Without a known layout, apps keep the shared pool (as before). openSUSE ships ``php-fpm.conf`` only as
@@ -64,6 +65,11 @@ def layout(host: Host) -> Layout | None:
         d = max(alpine, key=lambda p: _version_key(p, 2))
         suffix = PurePosixPath(d).parts[2][len("php"):]
         return Layout(d, f"php-fpm{suffix}", f"php-fpm{suffix}")
+    remi = [d for d in host.glob("/etc/opt/remi/php*/php-fpm.d") if re.fullmatch(r"php\d+", PurePosixPath(d).parts[4])]
+    if remi:  # Remi's PHP on RHEL / Rocky / Alma, beside (or instead of) the system's
+        d = max(remi, key=lambda p: _version_key(p, 4))
+        name = PurePosixPath(d).parts[4]
+        return Layout(d, f"{name}-php-fpm", f"/opt/remi/{name}/root/usr/sbin/php-fpm")
     return None
 
 
