@@ -382,6 +382,42 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
     return out
 
 
+TOKEN_IDLE_DAYS = 60
+
+
+def idle_tokens(db, now: float | None = None) -> list[dict]:
+    """API tokens still valid but unused (or never used) for TOKEN_IDLE_DAYS days: forgotten keys to the server."""
+    now = time.time() if now is None else now
+    out = []
+    for t in db.list_api_tokens():
+        if t["expires_at"] is not None and t["expires_at"] < now:
+            continue  # refused already
+        try:
+            seen = datetime.fromisoformat(t["last_used"] or t["created_at"]).timestamp()
+        except (TypeError, ValueError):
+            continue
+        days = int((now - seen) // 86400)
+        if days >= TOKEN_IDLE_DAYS:
+            out.append({**t, "idle_days": days})
+    return out
+
+
+def check_tokens(db, now: float | None = None) -> list[Check]:
+    idle = idle_tokens(db, now)
+    if not idle:
+        return []
+
+    def label(t: dict) -> str:
+        when = f"{t['idle_days']} days" if t["last_used"] else "never used"
+        return f"{t['name']} (#{t['id']}, {when})"
+    names = ", ".join(label(t) for t in idle[:8])
+    return [Check(
+        "warning", "security", f"API tokens unused for {TOKEN_IDLE_DAYS} days",
+        f"{names}{' …' if len(idle) > 8 else ''}. A forgotten token still opens the server to whoever copied it "
+        "(an old CI, a laptop): revoke what nothing uses anymore.",
+        fix="Settings → Claude → Revoke, or: sudo mas token revoke <id>", action="tokens-revoke-idle", target="idle")]
+
+
 def openrc_old_env(host: Host) -> list[str]:
     """Apps whose OpenRC variables file predates the _masenv_ prefix (written by root's shell as is)."""
     return sorted(p.rsplit("/", 1)[-1][:-len(".env.sh")] for p in host.glob("/etc/mas/apps/*.env.sh")
@@ -446,7 +482,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     checks += check_platform(host)
     if db is not None:
         from mas.depaudit import checks_from
-        checks += check_backups(db) + checks_from(db)
+        checks += check_backups(db) + checks_from(db) + check_tokens(db)
     if dns:
         names = {n for s in sites for n in s.names} | {d for lin in lineages for d in lin.domains}
         checks += check_dns(names, public_ip or ctx.config.public_ip)

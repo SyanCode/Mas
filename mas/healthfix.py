@@ -40,6 +40,9 @@ ACTIONS: dict[str, dict] = {
     "localtime-fix": {"label": "Repair /etc/localtime", "danger": False,
                       "confirm": "Mas removes the folder (only if it is empty, as Docker leaves it) and, when time "
                                  "zones are installed, points /etc/localtime to UTC."},
+    "tokens-revoke-idle": {"label": "Revoke these tokens", "danger": True,
+                           "confirm": "The API tokens listed are revoked now: whatever still uses one of them loses "
+                                      "access. The others are kept."},
     "apps-redeploy": {"label": "Deploy these apps again", "danger": False,
                       "confirm": "Each app is deployed again from its branch, one after the other, as with Deploy: "
                                  "its variables are rewritten in the new format."},
@@ -88,8 +91,8 @@ def tail(text: str, size: int = 3000) -> str:
 
 class HealthFixer:
     def __init__(self, host: Host, config: Config, backups_dir: Path,
-                 redeploy: Callable[[list[str]], str] | None = None) -> None:
-        self.host, self.config = host, config
+                 redeploy: Callable[[list[str]], str] | None = None, db=None) -> None:
+        self.host, self.config, self.db = host, config, db
         self.redeploy = redeploy  # deploys apps again (the API queues them, the CLI runs them)
         self.backups = backups_dir / "certbot"
 
@@ -97,6 +100,8 @@ class HealthFixer:
         """{ok, output}; FixError when the fix does not apply (anymore)."""
         if action not in ACTIONS or not NAME_RE.fullmatch(target or ""):
             raise FixError("unknown fix")
+        if action == "tokens-revoke-idle":  # a check on the database, not on the server
+            return self._tokens_revoke_idle(target)
         current = run_checks(self.host, self.config, dns=False)
         if not any(c.action == action and c.target == target for c in current):
             raise FixError("this problem is not reported anymore: check again")
@@ -112,6 +117,17 @@ class HealthFixer:
         # through systemd-run: mas.service cannot write /etc (on OpenRC, run as is)
         ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c", LOCALTIME_SCRIPT])
         return {"ok": ok, "output": out or ("/etc/localtime repaired" if ok else "failed")}
+
+    def _tokens_revoke_idle(self, _target: str) -> dict:
+        from mas.health import idle_tokens
+        if self.db is None:
+            raise FixError("run: sudo mas token list, then sudo mas token revoke <id>")
+        idle = idle_tokens(self.db)
+        if not idle:
+            raise FixError("this problem is not reported anymore: check again")
+        for t in idle:
+            self.db.delete_api_token(t["id"])
+        return {"ok": True, "output": "Revoked: " + ", ".join(f"{t['name']} (#{t['id']})" for t in idle)}
 
     def _apps_redeploy(self, target: str) -> dict:
         from mas.health import openrc_old_env

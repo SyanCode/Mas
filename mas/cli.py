@@ -636,7 +636,7 @@ def _doctor_fix(env: "Env", checks: list, yes: bool, dns: bool) -> list:
             done.append(f"{app_id} {'deployed' if ok else f'failed (#{rid})'}")
         return ", ".join(done)
 
-    fixer = HealthFixer(env.host, env.config, Path(env.db.path).parent / "backups", redeploy_now)
+    fixer = HealthFixer(env.host, env.config, Path(env.db.path).parent / "backups", redeploy_now, env.db)
     for c in safe:
         try:
             result = fixer.apply(c.action, c.target)

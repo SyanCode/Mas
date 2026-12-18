@@ -198,3 +198,36 @@ def test_localtime_folder_and_old_openrc_variables_have_their_fix(env):
     r = fix(client, h, "apps-redeploy", "openrc-env")
     assert r.status_code == 200 and "shop" in r.json()["output"], r.json()
     assert db.list_releases("shop", 1)[0]["actor"] == "health"
+
+
+def test_idle_api_tokens_are_reported_and_revoked(env):
+    import time
+
+    client, host, db, h = env
+    uid = db.get_user("admin")["id"]
+    old = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat(timespec="seconds")
+    for name in ("old-ci", "never", "fresh", "expired"):
+        db.create_api_token(name, auth.hash_token(auth.new_api_token()), uid, "read",
+                            time.time() - 10 if name == "expired" else None)
+    tid = {t["name"]: t["id"] for t in db.list_api_tokens()}
+    with db.tx() as c:
+        c.execute("UPDATE api_tokens SET created_at = ? WHERE name != 'fresh'", (old,))
+        c.execute("UPDATE api_tokens SET last_used = ? WHERE name = 'old-ci'", (old,))
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    idle = next(c for c in checks if c["title"] == "API tokens unused for 60 days")
+    assert idle["action"]["id"] == "tokens-revoke-idle" and idle["action"]["danger"]
+    assert "old-ci" in idle["detail"] and "never used" in idle["detail"]
+    assert "fresh" not in idle["detail"] and "expired" not in idle["detail"]
+
+    # an API token cannot revoke tokens through the Health page
+    tok = auth.new_api_token()
+    db.create_api_token("agent", auth.hash_token(tok), uid, "write")
+    r = TestClient(client.app).post("/api/health/fix", json={"action": "tokens-revoke-idle", "target": "idle"},
+                                    headers={"Authorization": f"Bearer {tok}"})
+    assert r.status_code == 403
+
+    r = fix(client, h, "tokens-revoke-idle", "idle")
+    assert r.status_code == 200 and r.json()["ok"], r.text
+    left = {t["name"] for t in db.list_api_tokens()}
+    assert left == {"fresh", "expired", "agent"} and str(tid["old-ci"]) in r.json()["output"]
+    assert fix(client, h, "tokens-revoke-idle", "idle").status_code == 400  # nothing left to revoke

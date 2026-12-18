@@ -2353,5 +2353,7 @@
   "only {apps}": "solo {apps}",
   "Only from these addresses": "Solo desde estas direcciones",
   "Optional. Addresses or networks, for example 203.0.113.4 or 10.0.0.0/8: a stolen token is useless anywhere else. Empty: from anywhere.": "Opcional. Direcciones o redes, por ejemplo 203.0.113.4 o 10.0.0.0/8: un token robado no sirve en ningún otro sitio. Vacío: desde cualquier lugar.",
-  "from {ips}": "desde {ips}"
+  "from {ips}": "desde {ips}",
+  "Revoke these tokens": "Revocar estos tokens",
+  "The API tokens listed are revoked now: whatever still uses one of them loses access. The others are kept.": "Los tokens API listados se revocan ahora: lo que aún use uno de ellos pierde el acceso. Los demás se conservan."
 }

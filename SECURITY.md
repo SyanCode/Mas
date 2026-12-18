@@ -234,6 +234,10 @@ Found by an internal review and fixed:
   these addresses* in the dashboard): from anywhere else the API and `/mcp` answer 403. The address is the one Mas
   already trusts for its rate limits (`X-Real-IP` only from the web server's own connection), and a list that cannot
   be read refuses every address.
+- **Forgotten API tokens**: a token made for a test or an old CI stayed valid for 90 days, or forever, with nobody
+  using it. The Health page now names every valid token unused (or never used) for 60 days, and *Revoke these
+  tokens* revokes them after a confirmation. Only an administrator signed in can do it: an API token cannot revoke
+  tokens, there either.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.

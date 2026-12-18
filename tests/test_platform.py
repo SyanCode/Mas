@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 import server
 from fastapi.testclient import TestClient
 
@@ -380,3 +381,23 @@ def test_health_asks_to_redeploy_apps_whose_openrc_variables_are_in_the_old_form
     host.write_text("/etc/mas/apps/empty.env.sh", "")
     (c,) = [c for c in check_platform(host) if c.category == "security"]
     assert c.level == "error" and c.detail.startswith("shop:")
+
+
+def test_code_parses_on_the_oldest_supported_python():
+    """The installer accepts Python 3.11 (Debian 12): no syntax of later versions (PEP 701 f-strings...)."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    py = shutil.which("python3.11")
+    if py is None:
+        pytest.skip("python3.11 not installed")
+    root = Path(__file__).resolve().parent.parent / "mas"
+    script = ("import ast, pathlib, sys\n"
+              "bad = []\n"
+              "for p in pathlib.Path(sys.argv[1]).rglob('*.py'):\n"
+              "    try:\n        ast.parse(p.read_text(), str(p))\n"
+              "    except SyntaxError as e:\n        bad.append(f'{p}:{e.lineno}: {e.msg}')\n"
+              "print('\\n'.join(bad)); sys.exit(1 if bad else 0)\n")
+    r = subprocess.run([py, "-I", "-c", script, str(root)], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr

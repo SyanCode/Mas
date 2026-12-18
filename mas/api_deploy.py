@@ -262,11 +262,13 @@ def register(
                 queued.append(f"{app_id} (not queued: {exc})")
         return "Deploying again: " + ", ".join(queued) + ". Follow them on each app's page."
 
-    fixer = HealthFixer(host, config, Path(db.path).parent / "backups", redeploy_queued)
+    fixer = HealthFixer(host, config, Path(db.path).parent / "backups", redeploy_queued, db)
 
     @app.post("/api/health/fix")
     async def health_fix(body: HealthFix, s=Depends(current_session)) -> dict:
         """Apply the fix of a reported problem (never a command sent by the browser)."""
+        if body.action == "tokens-revoke-idle" and s.token_id is not None:
+            raise HTTPException(403, "not available with an API token")  # tokens never manage tokens
         try:
             result = await asyncio.to_thread(fixer.apply, body.action, body.target)
         except FixError as exc:
