@@ -98,7 +98,11 @@ case "$FAMILY" in
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
         # shellcheck disable=SC2086
-        apt-get install -y -qq --no-install-recommends python3-venv git certbot python3-certbot-nginx $NEED >/dev/null ;;
+        apt-get install -y -qq --no-install-recommends python3-venv git certbot python3-certbot-nginx $NEED >/dev/null
+        # Ubuntu 22.04 has Python 3.10 by default, and 3.11 as a package of its own
+        python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null \
+            || apt-get install -y -qq --no-install-recommends python3.11 python3.11-venv >/dev/null \
+            || apt-get install -y -qq --no-install-recommends python3.12 python3.12-venv >/dev/null || true ;;
     rhel)
         if [ "$ID" != fedora ]; then  # certbot comes from EPEL on RHEL and its rebuilds
             dnf install -y -q epel-release >/dev/null 2>&1 || dnf install -y -q \
@@ -121,6 +125,52 @@ case "$FAMILY" in
         # shellcheck disable=SC2086
         apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar shadow runuser $NEED >/dev/null ;;
 esac
+# -- Node.js 18.18+ (the dashboard's Next.js and most apps need it) ----------------------------------------
+# RHEL 9 and its rebuilds ship Node 16 by default and Ubuntu 22.04 Node 12: take a newer distribution stream
+# when there is one, else the official build from nodejs.org (checked against its SHA-256 list) in /usr/local.
+node_ok() {
+    command -v node >/dev/null && node -e 'const [a, b] = process.versions.node.split(".").map(Number);
+        process.exit(a > 18 || (a === 18 && b >= 18) ? 0 : 1)' 2>/dev/null
+}
+if ! node_ok && [ "$FAMILY" = rhel ] && dnf module list nodejs >/dev/null 2>&1; then
+    for stream in 22 20; do
+        log "Node.js $(node -v 2>/dev/null || echo missing) is too old: switching to the nodejs:$stream stream"
+        dnf -y -q module reset nodejs >/dev/null 2>&1 || true
+        if dnf -y -q module enable "nodejs:$stream" >/dev/null 2>&1 && dnf -y -q distro-sync nodejs npm >/dev/null 2>&1 \
+                && node_ok; then
+            break
+        fi
+    done
+fi
+if ! node_ok; then
+    case "$(uname -m)" in
+        x86_64) NODE_ARCH=x64 ;; aarch64|arm64) NODE_ARCH=arm64 ;; *) NODE_ARCH="" ;;
+    esac
+    [ -n "$NODE_ARCH" ] || die "Node.js 18.18+ is needed and none is packaged for $(uname -m): install it, then run this again"
+    log "Node.js $(node -v 2>/dev/null || echo missing) is too old: installing the official Node.js 22 in /usr/local"
+    case "$FAMILY" in
+        debian) apt-get install -y -qq --no-install-recommends curl xz-utils ca-certificates >/dev/null ;;
+        rhel) dnf install -y -q curl xz >/dev/null ;;
+        suse) zypper --non-interactive --quiet install -y curl xz >/dev/null ;;
+        arch) pacman -S --needed --noconfirm curl xz >/dev/null ;;
+        alpine) die "Node.js 18.18+ is needed: upgrade Alpine (the official build does not run on musl)" ;;
+    esac
+    NODE_TMP=$(mktemp -d)
+    NODE_BASE=https://nodejs.org/dist/latest-v22.x
+    curl -fsSL --proto '=https' "$NODE_BASE/SHASUMS256.txt" -o "$NODE_TMP/SHASUMS256.txt" \
+        || die "could not reach nodejs.org to install Node.js"
+    NODE_FILE=$(awk -v a="-linux-$NODE_ARCH.tar.xz" '$2 ~ a"$" {print $2; exit}' "$NODE_TMP/SHASUMS256.txt")
+    [ -n "$NODE_FILE" ] || die "no Node.js build for linux-$NODE_ARCH on nodejs.org"
+    curl -fsSL --proto '=https' "$NODE_BASE/$NODE_FILE" -o "$NODE_TMP/$NODE_FILE" || die "Node.js download failed"
+    (cd "$NODE_TMP" && grep " $NODE_FILE\$" SHASUMS256.txt | sha256sum -c --quiet -) \
+        || die "the Node.js download does not match its published SHA-256"
+    tar -xJf "$NODE_TMP/$NODE_FILE" -C /usr/local --strip-components=1 --no-same-owner \
+        --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'
+    rm -rf "$NODE_TMP"
+    hash -r
+    node_ok || die "Node.js 18.18+ could not be installed"
+fi
+
 PYTHON=""
 for candidate in python3.13 python3.12 python3.11 python3; do
     if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
@@ -160,7 +210,9 @@ fi
 # No IPv6 on this server (ipv6.disable=1, some containers): the distribution's default server listens on [::]:80
 # (Fedora, RHEL, Debian's default site), and nginx then refuses to start at all. Comment those lines out.
 NGINX_TEST=$(nginx -t 2>&1 || true)   # pipefail: a failing nginx -t piped into grep would read as no match
-if [ ! -e /proc/net/if_inet6 ] && [[ "$NGINX_TEST" == *"Address family not supported"* ]]; then
+# errno 97 (EAFNOSUPPORT) is spelled "Address family not supported" by glibc, "Unknown error" by Ubuntu's nginx
+if [ ! -e /proc/net/if_inet6 ] && [[ "$NGINX_TEST" == *"Address family not supported"* \
+        || "$NGINX_TEST" == *"[::]"*"failed (97:"* ]]; then
     for f in /etc/nginx/nginx.conf /etc/nginx/sites-enabled/* /etc/nginx/http.d/*.conf /etc/nginx/conf.d/*.conf; do
         [ -f "$f" ] && grep -Eq '^[[:space:]]*listen[[:space:]]+\[::\]' "$f" || continue
         f=$(readlink -f "$f")   # sites-enabled holds links: edit their target, keep the link

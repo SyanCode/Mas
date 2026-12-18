@@ -86,7 +86,7 @@ and the Docker socket. No AI model is involved in discovery, which needs no exte
 
 On the server, as root: Debian 12+ / Ubuntu 22.04+, Fedora, RHEL / Rocky / AlmaLinux 9+, Arch or openSUSE with
 systemd, or Alpine 3.19+ with OpenRC (`apk add bash` first). The installer finds the distribution and the init system
-and uses its package manager (apt, dnf with EPEL on RHEL, pacman, zypper, apk), a Python 3.11+ (installed when the system one is older), and its nginx layout: `sites-available` /
+and uses its package manager (apt, dnf with EPEL on RHEL, pacman, zypper, apk), a Python 3.11+ (installed when the system one is older, as on Ubuntu 22.04), a Node.js 18.18+ (the nodejs:22 or :20 stream on RHEL 9 and its rebuilds, else the official build from nodejs.org checked against its SHA-256 list, as on Ubuntu 22.04), and its nginx layout: `sites-available` /
 `sites-enabled` on Debian and Ubuntu, `conf.d` elsewhere (added to `nginx.conf` when it is not included, as on Arch; on Alpine, whose `conf.d` is included
 outside `http`, that top-level include moves to `/etc/nginx/main.d`).
 With SELinux (Fedora, RHEL) it lets nginx reach the apps and read `/srv/mas`; with firewalld it opens HTTP and HTTPS.
@@ -1108,7 +1108,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 
 - [x] **File hosting** (Files page): upload a big file, get a link `https://<mas domain>/d/<id>` anyone can open without an account, with an optional password (argon2, rate limited; `curl -u :PASSWORD` works), an expiry date and a download limit; the file is streamed to disk (any size, up to the free space minus 1 GB), served only as a download with resume, and deleted when the link ends. Administrators only, never through an API token. Files are not part of `mas backup`.
 - [x] **nginx behind Caddy or Apache** (`mas front`): the front server keeps 80/443 and HTTPS, every site of Mas gets its own small site there, checked and reverted on refusal.
-- [x] **More distributions, Apache and Caddy**: Fedora, RHEL/Rocky/Alma, Arch and openSUSE besides Debian/Ubuntu (packages, Python, nginx `conf.d` layout, PHP-FPM sockets, SELinux, firewalld); sites of Apache and Caddy detected and reloaded safely; Health warns when they hold the web ports.
+- [x] **More distributions, Apache and Caddy**: Fedora, RHEL/Rocky/Alma, Arch and openSUSE besides Debian/Ubuntu, installed and deployed end to end on Fedora 41, Rocky Linux 9 and Ubuntu 22.04 (packages, Python, nginx `conf.d` layout, PHP-FPM sockets, SELinux, firewalld); sites of Apache and Caddy detected and reloaded safely; Health warns when they hold the web ports.
 - [x] **Sleep that works, lighter Mas**: the uptime checks no longer keep sleeping apps awake (they never fell asleep before), database connections reused per thread, fewer threads, advice cached.
 - [x] **GitLab Runner, backups and moving apps**: a runner from the catalog registered by itself, nightly GitLab backups (catalog or package) sent off the server in parts, vulnerable dependencies of GitLab apps upgraded, and an app moved from GitHub to GitLab without a rebuild.
 - [x] **GitLab CMS and deploy statuses**: the CMS edits sites deployed from GitLab; each release reports *Mas deploy* (live address or the error) on its commit, in GitLab merge requests and GitHub checks.

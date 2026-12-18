@@ -351,3 +351,21 @@ def test_restart_hint_names_the_init_system(monkeypatch):
     assert cli.restart_hint() == "sudo rc-service mas restart"
     monkeypatch.setattr(Host, "init_system", property(lambda self: "systemd"))
     assert cli.restart_hint() == "sudo systemctl restart mas"
+
+
+def test_installer_handles_old_node_old_python_and_ubuntus_ipv6_message():
+    import re
+    import subprocess
+    from pathlib import Path
+    script = (Path(__file__).resolve().parent.parent / "deploy" / "install.sh").read_text()
+    # Rocky/RHEL 9 ship Node 16, Ubuntu 22.04 Node 12 and Python 3.10
+    assert "module enable \"nodejs:$stream\"" in script and "sha256sum -c" in script
+    assert "python3.11 python3.11-venv" in script
+    # the IPv6 test of nginx -t, run as bash with each spelling of errno 97
+    cond = re.search(r'\nif (\[ ! -e /proc/net/if_inet6 \].*?\]\]); then', script, re.S).group(1)
+    cond = cond.replace("[ ! -e /proc/net/if_inet6 ] && ", "")
+    for message, expected in (("socket() [::]:80 failed (97: Address family not supported by protocol)", 0),
+                              ("nginx: [emerg] socket() [::]:80 failed (97: Unknown error)", 0),
+                              ("nginx: [emerg] bind() to 0.0.0.0:80 failed (98: Address in use)", 1)):
+        run = subprocess.run(["bash", "-c", f"NGINX_TEST=\"$1\"; {cond}", "x", message])
+        assert run.returncode == expected, message
