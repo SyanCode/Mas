@@ -2354,5 +2354,8 @@
   "The token only sees these apps: no other app, service or server setting.": "Le jeton ne voit que ces apps : aucune autre app, aucun service, aucun réglage du serveur.",
   "The whole server": "Tout le serveur",
   "Only some apps": "Seulement certaines apps",
-  "only {apps}": "seulement {apps}"
+  "only {apps}": "seulement {apps}",
+  "Only from these addresses": "Seulement depuis ces adresses",
+  "Optional. Addresses or networks, for example 203.0.113.4 or 10.0.0.0/8: a stolen token is useless anywhere else. Empty: from anywhere.": "Facultatif. Adresses ou réseaux, par exemple 203.0.113.4 ou 10.0.0.0/8 : un jeton volé ne sert à rien ailleurs. Vide : depuis n'importe où.",
+  "from {ips}": "depuis {ips}"
 }

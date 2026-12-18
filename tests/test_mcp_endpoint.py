@@ -295,3 +295,15 @@ def test_mcp_token_limited_to_an_app(env):
     denied = call(anon, token, "get_app", {"app_id": "shop"})
     assert denied["isError"] and "limited to: site" in denied["content"][0]["text"]
     assert not call(anon, token, "get_app", {"app_id": "site"}).get("isError")
+
+
+def test_mcp_token_limited_to_an_address(env):
+    client, db, _, app = env
+    csrf = login(client)
+    client.put("/api/mcp", headers=csrf, json={"enabled": True})
+    token = make_token(client, csrf, ips=["203.0.113.0/24"])
+    r = initialize(TestClient(app, client=("198.51.100.7", 4000)), token)
+    assert r.status_code == 403 and "cannot be used from" in r.text
+    inside = TestClient(app, client=("203.0.113.9", 4000))
+    assert initialize(inside, token).status_code == 200
+    assert not call(inside, token, "list_apps").get("isError")

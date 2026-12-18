@@ -157,7 +157,7 @@ $ sudo mas user 2fa-reset [name]  # lost phone: disable 2FA (root only)
 $ sudo mas user passwd [name]
 $ sudo mas user profile [name] --name "Jane Doe" --nickname jane   # full name, nickname, about
 
-$ sudo mas token create claude [--write|--create] [--days 90] [--app shop]  # API token for scripts / AI agents (shown once)
+$ sudo mas token create claude [--write|--create] [--days 90] [--app shop] [--ip 203.0.113.4]  # API token for scripts / AI agents (shown once)
 $ sudo mas token list
 $ sudo mas token revoke <id>
 
@@ -180,7 +180,8 @@ API tokens (`Authorization: Bearer mas_pat_…`) are read-only unless created wi
 expire after 90 days by default, and act as the account they belong to. They never reach account,
 user, invite or token routes, nor environment variables and credentials. Their actions appear in
 the history as `admin (token claude)`. With `--app` (repeatable, or *Reach → Only some apps* in the
-dashboard) a token only reaches those apps: no other app, no service, no server setting.
+dashboard) a token only reaches those apps: no other app, no service, no server setting. With `--ip`
+(an address or a CIDR network, repeatable) it only works from there, on the API and on `/mcp`.
 
 ### Claude (MCP)
 

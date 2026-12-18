@@ -113,6 +113,7 @@ class TokenBody(BaseModel):
     scope: Literal["read", "write", "create"] | None = None  # wins over ``write``
     days: int = Field(default=90, ge=0, le=3650)  # 0: never expires
     apps: list[str] | None = Field(default=None, max_length=100)  # limited to these apps; empty/None: every app
+    ips: list[str] | None = Field(default=None, max_length=50)  # usable only from these addresses/networks
     password: str = Field(max_length=1024)
     code: str | None = Field(default=None, max_length=16)
 
@@ -624,6 +625,8 @@ def create_app(
         if row is None:
             token_limiter.hit(ip)
             raise HTTPException(401, "invalid API token")
+        if not auth.token_ip_allowed(ip, row["ips"]):
+            raise HTTPException(403, f"this API token cannot be used from {ip}")
         if not auth.api_token_allowed(request.url.path):
             raise HTTPException(403, "not available with an API token")
         if row["scope"] not in ("write", "create") and request.method not in SAFE_METHODS:
@@ -1215,7 +1218,12 @@ def create_app(
 
     @app.get("/api/tokens")
     def list_tokens(_: SessionInfo = Depends(current_session)) -> list[dict]:
-        return [{**t, "apps": json.loads(t["apps"]) if t.get("apps") else None} for t in db.list_api_tokens()]
+        def decode(v: str | None) -> list | None:
+            try:
+                return json.loads(v) if v else None
+            except ValueError:
+                return []
+        return [{**t, "apps": decode(t.get("apps")), "ips": decode(t.get("ips"))} for t in db.list_api_tokens()]
 
     @app.post("/api/tokens")
     def create_token(body: TokenBody, s: SessionInfo = Depends(current_session)) -> dict:
@@ -1234,11 +1242,17 @@ def create_app(
             raise HTTPException(400, f"unknown apps: {', '.join(unknown[:5])}")
         if apps and scope == "create":
             raise HTTPException(400, "a token limited to some apps cannot create new ones")
-        token_id = db.create_api_token(name, auth.hash_token(token), user["id"], scope, expires, apps or None)
+        try:
+            ips = auth.token_networks(body.ips or [])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        token_id = db.create_api_token(name, auth.hash_token(token), user["id"], scope, expires, apps or None,
+                                       ips or None)
         db.audit(s.username, "api-token-create", True,
-                 detail=f"{name} ({scope}{'; apps: ' + ', '.join(apps) if apps else ''})")
+                 detail=f"{name} ({scope}{'; apps: ' + ', '.join(apps) if apps else ''}"
+                        f"{'; from: ' + ', '.join(ips) if ips else ''})")
         return {"id": token_id, "name": name, "scope": scope, "expires_at": expires, "apps": apps or None,
-                "token": token}
+                "ips": ips or None, "token": token}
 
     @app.delete("/api/tokens/{token_id}")
     def revoke_token(token_id: int, s: SessionInfo = Depends(current_session)) -> dict:

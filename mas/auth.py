@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
+import json
 import re
 import secrets
 import threading
@@ -258,3 +260,39 @@ def token_app_allowed(path: str, method: str, apps: list[str]) -> bool:
         return True
     m = TOKEN_APP_RE.match(path)
     return bool(m and m.group(1) in apps)
+
+
+MAX_TOKEN_NETWORKS = 20
+
+
+def token_networks(values: list[str]) -> list[str]:
+    """Addresses or networks (CIDR) a token may be used from, normalized; ValueError names a wrong one."""
+    out: list[str] = []
+    for v in values:
+        v = v.strip()
+        if not v:
+            continue
+        try:
+            net = ipaddress.ip_network(v, strict=False)
+        except ValueError:
+            raise ValueError(f"not an address or a network: {v[:60]}") from None
+        text = str(net.network_address) if net.prefixlen == net.max_prefixlen else str(net)
+        if text not in out:
+            out.append(text)
+    if len(out) > MAX_TOKEN_NETWORKS:
+        raise ValueError(f"at most {MAX_TOKEN_NETWORKS} addresses or networks")
+    return out
+
+
+def token_ip_allowed(ip: str, stored: str | None) -> bool:
+    """True when the token has no address limit or ``ip`` is in one of its networks. Unreadable: refused."""
+    if not stored:
+        return True
+    try:
+        nets = [ipaddress.ip_network(n) for n in json.loads(stored)]
+        addr = ipaddress.ip_address(ip)
+    except (ValueError, TypeError):
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    return any(addr.version == n.version and addr in n for n in nets)

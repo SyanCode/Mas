@@ -391,3 +391,51 @@ def test_cli_token_limited_to_an_app(tmp_path):
     assert r.exit_code == 0, r.output
     r = CliRunner().invoke(cli, [*base, "list"], env={"COLUMNS": "200"})
     assert "site" in r.output and "shop" not in r.output
+
+
+def test_token_limited_to_some_addresses(env):
+    client, db, uid = env
+    app = client.app
+    csrf = _login(client)
+    body = {"name": "ci", "scope": "write", "password": "correct horse battery"}
+    r = client.post("/api/tokens", headers=csrf, json={**body, "ips": ["not an ip"]})
+    assert r.status_code == 400 and "not an address" in r.json()["detail"]
+    r = client.post("/api/tokens", headers=csrf, json={**body, "ips": [" 203.0.113.0/24 ", "2001:db8::1", ""]})
+    assert r.status_code == 200, r.text
+    assert r.json()["ips"] == ["203.0.113.0/24", "2001:db8::1"]
+    h = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert client.get("/api/tokens").json()[0]["ips"] == ["203.0.113.0/24", "2001:db8::1"]
+    inside = TestClient(app, client=("203.0.113.9", 4000))
+    assert inside.get("/api/services", headers=h).status_code == 200
+    v6 = TestClient(app, client=("2001:db8::1", 4000))
+    assert v6.get("/api/services", headers=h).status_code == 200
+    outside = TestClient(app, client=("198.51.100.7", 4000))
+    r = outside.get("/api/services", headers=h)
+    assert r.status_code == 403 and "cannot be used from 198.51.100.7" in r.json()["detail"]
+    with db.tx() as c:
+        c.execute("UPDATE api_tokens SET ips = 'garbage'")
+    assert inside.get("/api/services", headers=h).status_code == 403  # unreadable: refused
+
+
+def test_token_networks_and_mapped_addresses():
+    assert auth.token_networks(["10.1.2.3/8", "10.0.0.0/8"]) == ["10.0.0.0/8"]
+    with pytest.raises(ValueError):
+        auth.token_networks([f"10.0.0.{i}" for i in range(21)])
+    assert auth.token_ip_allowed("::ffff:10.0.0.5", '["10.0.0.0/8"]')
+    assert not auth.token_ip_allowed("unknown", '["10.0.0.0/8"]')
+    assert auth.token_ip_allowed("whatever", None)
+
+
+def test_cli_token_limited_to_an_address(tmp_path):
+    from typer.testing import CliRunner
+
+    from mas.cli import app as cli
+    fx = server.build(tmp_path / "srv")
+    db = Database(tmp_path / "mas.db")
+    db.create_user("admin", auth.hash_password("correct horse battery"))
+    base = ["--fixture", str(fx), "--db", str(tmp_path / "mas.db"), "token"]
+    r = CliRunner().invoke(cli, [*base, "create", "ci", "--ip", "nope"])
+    assert r.exit_code != 0 and "not an address" in r.output
+    r = CliRunner().invoke(cli, [*base, "create", "ci", "--ip", "198.51.100.7", "--ip", "10.0.0.0/8"])
+    assert r.exit_code == 0, r.output
+    assert db.list_api_tokens()[0]["ips"] == '["198.51.100.7", "10.0.0.0/8"]'

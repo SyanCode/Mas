@@ -108,6 +108,8 @@ class Endpoint:
         if row is None:
             self.limiter.hit(ip)
             return await _send_json(send, 401, {"detail": "invalid API token"}, challenge)
+        if not auth.token_ip_allowed(ip, row["ips"]):
+            return await _send_json(send, 403, {"detail": f"this API token cannot be used from {ip}"})
         if row["role"] != "admin":
             return await _send_json(send, 403, {"detail": "administrators only"})
         scope = dict(scope, headers=[*headers, (CLIENT_IP_HEADER, ip.encode())])

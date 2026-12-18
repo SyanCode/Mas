@@ -2350,5 +2350,8 @@
   "The token only sees these apps: no other app, service or server setting.": "Das Token sieht nur diese Apps: keine andere App, keinen Dienst, keine Servereinstellung.",
   "The whole server": "Der ganze Server",
   "Only some apps": "Nur einige Apps",
-  "only {apps}": "nur {apps}"
+  "only {apps}": "nur {apps}",
+  "Only from these addresses": "Nur von diesen Adressen",
+  "Optional. Addresses or networks, for example 203.0.113.4 or 10.0.0.0/8: a stolen token is useless anywhere else. Empty: from anywhere.": "Optional. Adressen oder Netze, zum Beispiel 203.0.113.4 oder 10.0.0.0/8: ein gestohlenes Token nützt anderswo nichts. Leer: von überall.",
+  "from {ips}": "von {ips}"
 }

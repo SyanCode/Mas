@@ -331,7 +331,8 @@ USER_COLS = ("id, username, password_hash, totp_secret, totp_pending, totp_last_
              "display_name, nickname, bio, avatar_v, avatar_type IS NOT NULL AS has_avatar")  # not the picture itself
 
 MIGRATIONS = [
-    ("api_tokens", "apps TEXT"),  # JSON list of app ids the token is limited to; NULL: every app
+    ("api_tokens", "apps TEXT"),
+    ("api_tokens", "ips TEXT"),  # JSON list of networks the token may be used from; NULL: anywhere  # JSON list of app ids the token is limited to; NULL: every app
     ("apps", "source TEXT"),  # where the code is: NULL / "github" (the GitHub App) or "gitlab" (mas.gitlab)
     ("robot_runs", "usage TEXT"),  # JSON {input, cache_write, cache_read, output, calls}: tokens of the run
     ("site_stats", "countries TEXT"),
@@ -742,14 +743,16 @@ class Database:
     # -- API tokens ------------------------------------------------------
 
     def create_api_token(self, name: str, token_hash: str, user_id: int, scope: str,
-                         expires_at: float | None = None, apps: list[str] | None = None) -> int:
+                         expires_at: float | None = None, apps: list[str] | None = None,
+                         ips: list[str] | None = None) -> int:
         if scope not in API_TOKEN_SCOPES:
             raise ValueError(f"invalid scope {scope}")
         with self.tx() as c:
             return int(c.execute(
-                "INSERT INTO api_tokens (name, token_hash, user_id, scope, created_at, expires_at, apps) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)", (name, token_hash, user_id, scope, _now(), expires_at,
-                                                 json.dumps(sorted(set(apps))) if apps else None)).lastrowid)
+                "INSERT INTO api_tokens (name, token_hash, user_id, scope, created_at, expires_at, apps, ips) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (name, token_hash, user_id, scope, _now(), expires_at,
+                                                    json.dumps(sorted(set(apps))) if apps else None,
+                                                    json.dumps(ips) if ips else None)).lastrowid)
 
     def use_api_token(self, token_hash: str) -> sqlite3.Row | None:
         """The token with its user, or None if unknown or expired. Records the use."""
@@ -766,7 +769,7 @@ class Database:
     def list_api_tokens(self) -> list[dict]:
         with self.tx() as c:
             return [dict(r) for r in c.execute(
-                "SELECT t.id, t.name, t.scope, t.created_at, t.expires_at, t.last_used, t.apps, u.username "
+                "SELECT t.id, t.name, t.scope, t.created_at, t.expires_at, t.last_used, t.apps, t.ips, u.username "
                 "FROM api_tokens t JOIN users u ON u.id = t.user_id ORDER BY t.id")]
 
     def delete_api_token(self, token_id: int) -> bool:

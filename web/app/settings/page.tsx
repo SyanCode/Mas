@@ -550,6 +550,7 @@ function ClaudeCard({ totp }: { totp: boolean }) {
   const [allApps, setAllApps] = useState<string[]>([]);
   const [limit, setLimit] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  const [ips, setIps] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [created, setCreated] = useState<string | null>(null);
@@ -591,11 +592,11 @@ function ClaudeCard({ totp }: { totp: boolean }) {
     if (apps && apps.length === 0) { setError(t("Pick at least one app.")); return; }
     run("create", async () => {
       const r = await api<{ token: string }>("/tokens", {
-        method: "POST", body: { name, scope, days, apps, password, code: totp ? code : undefined },
+        method: "POST", body: { name, scope, days, apps, ips: ips.split(/[\s,]+/).filter(Boolean), password, code: totp ? code : undefined },
       });
       if (!enabled) await api("/mcp", { method: "PUT", body: { enabled: true } });
       setCreated(r.token);
-      setOpen(false); setPassword(""); setCode(""); setLimit(false); setPicked([]);
+      setOpen(false); setPassword(""); setCode(""); setLimit(false); setPicked([]); setIps("");
     });
   };
 
@@ -659,6 +660,9 @@ function ClaudeCard({ totp }: { totp: boolean }) {
                     ))}
                   </div>
             )}
+            <Label title={t("Only from these addresses")} hint={t("Optional. Addresses or networks, for example 203.0.113.4 or 10.0.0.0/8: a stolen token is useless anywhere else. Empty: from anywhere.")}>
+              <Input value={ips} onChange={(e) => setIps(e.target.value)} placeholder="203.0.113.4, 2001:db8::/32" className="mono" />
+            </Label>
             <Label title={t("Expires")}>
               <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
                 <option value={30}>{t("in 30 days")}</option>
@@ -693,6 +697,7 @@ function ClaudeCard({ totp }: { totp: boolean }) {
                 {k.scope === "create" ? t("creates apps") : k.scope === "write" ? t("read and act") : t("read only")}
               </Badge>
               {k.apps && <Badge tone="zinc">{t("only {apps}", { apps: k.apps.join(", ") })}</Badge>}
+              {k.ips && <Badge tone="zinc">{t("from {ips}", { ips: k.ips.join(", ") })}</Badge>}
               <span className="text-xs text-zinc-500">
                 {k.last_used ? t("used {when}", { when: timeAgo(k.last_used) }) : t("never used")} · {expiry(k)}
               </span>

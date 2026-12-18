@@ -229,6 +229,11 @@ Found by an internal review and fixed:
   a list of apps cut down to its own; every other route answers 403, and the MCP tools follow (`overview` shows only
   those apps). A limited token cannot have the create scope, and a limit that cannot be read closes everything
   rather than opening it. Unknown apps are refused when the token is created.
+- **API tokens bound to addresses**: a token copied out of a CI log or a laptop worked from anywhere until it expired.
+  A token can now be bound to up to 20 addresses or networks (`--ip 203.0.113.4`, `--ip 10.0.0.0/8`, or *Only from
+  these addresses* in the dashboard): from anywhere else the API and `/mcp` answer 403. The address is the one Mas
+  already trusts for its rate limits (`X-Real-IP` only from the web server's own connection), and a list that cannot
+  be read refuses every address.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.
