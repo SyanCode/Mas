@@ -2336,5 +2336,7 @@
   "Repair /etc/localtime": "Réparer /etc/localtime",
   "Mas removes the folder (only if it is empty, as Docker leaves it) and, when time zones are installed, points /etc/localtime to UTC.": "Mas supprime le dossier (seulement s'il est vide, comme Docker le laisse) et, si les fuseaux horaires sont installés, fait pointer /etc/localtime vers UTC.",
   "Deploy these apps again": "Redéployer ces applis",
-  "Each app is deployed again from its branch, one after the other, as with Deploy: its variables are rewritten in the new format.": "Chaque appli est redéployée depuis sa branche, l'une après l'autre, comme avec Déployer : ses variables sont réécrites dans le nouveau format."
+  "Each app is deployed again from its branch, one after the other, as with Deploy: its variables are rewritten in the new format.": "Chaque appli est redéployée depuis sa branche, l'une après l'autre, comme avec Déployer : ses variables sont réécrites dans le nouveau format.",
+  "Where to fix it:": "Où le corriger :",
+  "Or on the server:": "Ou sur le serveur :"
 }

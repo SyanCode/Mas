@@ -9,6 +9,16 @@ import { msg, useT } from "@/lib/i18n";
 
 const TONE = { error: "red", warning: "amber", info: "sky" } as const;
 
+// A fix that is a place in the dashboard ("Settings → Backup of Mas → …"), not a command: shown as such, with the
+// command that follows "# or:" (if any) to copy.
+function uiPath(fix: string): { path: string; note: string; command: string | null } | null {
+  const [head, ...rest] = fix.split("#");
+  if (!/^[A-Z][^→]* → /.test(head)) return null;
+  const tail = rest.join("#").trim();
+  const or = tail.match(/^or:?\s+(sudo .*)$/);
+  return { path: head.trim(), note: or ? "" : tail, command: or ? or[1] : null };
+}
+
 // Fix labels and confirmations come from the API in English.
 const FIX_TEXTS = [
   msg("Delete the certificate"), msg("Mas checks that no configuration uses it, keeps a copy in /var/lib/mas/backups/certbot, then runs certbot delete."),
@@ -161,6 +171,12 @@ function Health() {
                     {showCommand[key(c)] ? t("Hide the command") : t("Or by hand, on the server")}
                   </button>
                   {showCommand[key(c)] && <div className="mt-1"><CopyCode text={c.fix} /></div>}
+                </div>
+              ) : uiPath(c.fix) ? (
+                <div className="mt-2 space-y-1 text-sm">
+                  <p className="text-xs text-zinc-500">{t("Where to fix it:")}</p>
+                  <p className="text-zinc-700 dark:text-zinc-300">{uiPath(c.fix)!.path}{uiPath(c.fix)!.note && <span className="text-zinc-500"> — {uiPath(c.fix)!.note}</span>}</p>
+                  {uiPath(c.fix)!.command && <><p className="text-xs text-zinc-500">{t("Or on the server:")}</p><CopyCode text={uiPath(c.fix)!.command!} /></>}
                 </div>
               ) : (
                 <div className="mt-2 space-y-1">

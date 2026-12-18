@@ -336,7 +336,7 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
                      if remote.get("enabled") and c.get("size", 0) > SAMPLE_MAX and db.get_app(app_id) is not None)
     if too_big:
         out.append(Check("info", "backup", "Some remote service copies are too large to be read back",
-                         f"{', '.join(too_big)}: over {SAMPLE_MAX // (1024 * 1024)} MB, the weekly check skips them. "
+                         f"{', '.join(too_big)}: over {SAMPLE_MAX / 1024 ** 3:g} GB, the weekly check skips them. "
                          "Restore one on a test server now and then to be sure it works.",
                          "Apps → the service → Backups → Restore (on a test server)"))
     if remote.get("enabled") and not remote.get("key_seen"):
