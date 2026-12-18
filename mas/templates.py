@@ -403,13 +403,19 @@ start_pre() {
 \tNODE_ENV=production
 \t_MAS_PATH=@@PATH@@
 \tMALLOC_ARENA_MAX=2
-@@NODE_OPTIONS@@\t# The app's variables win, as with systemd's EnvironmentFile (single-quoted: nothing is expanded).
+@@NODE_OPTIONS@@\t# The app's variables: single-quoted (nothing is expanded) and each prefixed with _masenv_, so that none can
+\t# change this root shell's own variables (command_user, command...). The app's shell, already running as the
+\t# app's user, takes the prefix off (UNPREFIX), and they win there, as with systemd's EnvironmentFile.
 \tif [ -r @@ENV_FILE@@ ]; then . @@ENV_FILE@@; fi
 \tset +a
-\tif [ "$PATH" != "$_mas_sys_path" ]; then _MAS_PATH=$PATH; fi
 \tPATH=$_mas_sys_path
 }
 """
+
+# Run by the app's shell (its user, not root): every _masenv_NAME becomes NAME. Names are plain shell names
+# (envcrypt.SHELL_KEY_RE) and values hold no newline, so `env` reads one variable per line.
+UNPREFIX = ("for _mas_v in $(env | sed -n 's/^_masenv_\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p'); do "
+            'eval "export $_mas_v=\\"\\$_masenv_$_mas_v\\"; unset _masenv_$_mas_v"; done; unset _mas_v; ')
 
 
 def openrc_unit(app_id: str, repo: str, user: str, current: str, env_file: str, port: int, path: str,
@@ -424,7 +430,7 @@ def openrc_unit(app_id: str, repo: str, user: str, current: str, env_file: str, 
             node_options = f"\tNODE_OPTIONS=--max-old-space-size={max(64, memory_mb * 3 // 4)}\n"
     q = sh_quote
     return fill(OPENRC_UNIT, app=app_id, repo=repo, description=q(f"Mas app {app_id} ({repo})"),
-                exec=q(f"PATH=$_MAS_PATH; export PATH; unset _MAS_PATH; exec {exec_start}"), owner=q(f"{user}:{user}"), current=q(current), log=q(log),
+                exec=q("PATH=$_MAS_PATH; export PATH; unset _MAS_PATH; " + UNPREFIX + f"exec {exec_start}"), owner=q(f"{user}:{user}"), current=q(current), log=q(log),
                 port=port, bind=q(bind), path=q(path), env_file=q(env_file), limits=limits,
                 node_options=node_options)
 

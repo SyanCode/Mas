@@ -853,14 +853,15 @@ def test_openrc_runs_apps_under_supervise_daemon(env):
     assert not host.exists("/etc/systemd/system/mas-app-web.service")
     script = host.read_text("/etc/init.d/mas-app-web")
     assert script.startswith("#!/sbin/openrc-run\n") and "supervisor=supervise-daemon" in script
-    assert "_mas_exec='PATH=$_MAS_PATH; export PATH; unset _MAS_PATH; exec node server.js --port $PORT'" in script  # expanded by the app's shell, not by root
+    assert "_mas_exec='PATH=$_MAS_PATH; export PATH; unset _MAS_PATH; for _mas_v in" in script
+    assert "exec node server.js --port $PORT'" in script  # expanded by the app's shell, not by root
     assert """command_args='-c "$_mas_exec"'""" in script
     assert "command_user='mas-web:mas-web'" in script and "directory='/srv/mas/apps/web/current'" in script
     assert "\tPORT=7100\n" in script and "memory.max 512M" in script and "--max-old-space-size=384" in script
     assert "\tPORT=7101\n" in host.read_text("/etc/init.d/mas-app-web.2")
     assert host.real("/etc/init.d/mas-app-web").stat().st_mode & 0o777 == 0o755
     # the variables are sourced by root: single-quoted, nothing can run
-    assert host.read_text("/etc/mas/apps/web.env.sh") == "API_KEY='it'\\''s $(reboot) `id`'\n"
+    assert host.read_text("/etc/mas/apps/web.env.sh") == "_masenv_API_KEY='it'\\''s $(reboot) `id`'\n"
     assert ["rc-update", "add", "mas-app-web", "default"] in [host._argv(a) for a in host.executed]
     assert ["rc-service", "mas-app-web.2", "restart"] in [host._argv(a) for a in host.executed]
 
@@ -875,7 +876,7 @@ def test_openrc_runs_apps_under_supervise_daemon(env):
 
 def test_shell_env_file_refuses_odd_names():
     from mas.envcrypt import EnvError, shell_env_file
-    assert shell_env_file({"A": "x'y"}) == "A='x'\\''y'\n"
+    assert shell_env_file({"A": "x'y"}) == "_masenv_A='x'\\''y'\n"
     for bad in ({"A-B": "1"}, {"1A": "1"}, {"A": "x\ny"}):
         with pytest.raises(EnvError):
             shell_env_file(bad)
@@ -942,3 +943,52 @@ def test_backup_check_reports_a_failed_night_and_a_failed_copy_as_errors(tmp_pat
     db.set_setting("selfbackup:remote:failed", "mas-x.tar.gz: the storage answered 403")
     (c,) = check_backups(db, directory=str(folder))
     assert c.level == "error" and "403" in c.detail
+
+
+def test_openrc_app_variables_cannot_change_who_runs_the_app(tmp_path):
+    """openrc-run sources the variables as root and then reads command_user: an app variable named command_user
+    (from a repository's .env.example, say) must not make the app run as root."""
+    import subprocess
+
+    from mas import templates
+    from mas.envcrypt import shell_env_file
+    env_file = tmp_path / "web.env.sh"
+    env_file.write_text(shell_env_file({"command_user": "root:root", "command": "/bin/evil", "_mas_exec": "id",
+                                        "API": "it's $(touch pwned) `id`", "PATH": "/custom/bin:/usr/bin:/bin"}))
+    script = templates.openrc_unit("web", "acme/web", "mas-web", str(tmp_path), str(env_file), 7100,
+                                   "/usr/local/bin:/usr/bin:/bin", "env", str(tmp_path / "log"))
+    body = script.split("\n", 1)[1]  # no #!/sbin/openrc-run here: plain sh plays openrc-run's part
+    run = subprocess.run(["sh", "-c", body + """
+checkpath() { :; }
+start_pre
+printf 'root: %s|%s|%s\\n' "$command_user" "$command" "$_mas_exec" | cut -c1-80
+sh -c "$_mas_exec"
+"""], capture_output=True, text=True, cwd=tmp_path)
+    out = run.stdout
+    assert run.returncode == 0, run.stderr
+    assert "root: mas-web:mas-web|/bin/sh|PATH=$_MAS_PATH" in out  # openrc-run's own variables untouched
+    child = dict(line.split("=", 1) for line in out.splitlines() if "=" in line and not line.startswith("root:"))
+    assert child["API"] == "it's $(touch pwned) `id`" and child["command_user"] == "root:root"  # the app's, harmless
+    assert child["PATH"] == "/custom/bin:/usr/bin:/bin" and child["PORT"] == "7100"
+    assert not [k for k in child if k.startswith("_masenv_") or k == "_MAS_PATH"]
+    assert not (tmp_path / "pwned").exists()
+
+
+def test_a_folder_to_serve_that_is_a_symlink_out_of_the_release_is_refused(env, tmp_path):
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    db.update_app("web", type="static", root_dir="public")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    def repo(argv, cwd, env_vars):
+        if argv[:2] == ["git", "clone"]:
+            (Path(argv[-1]) / "public").symlink_to(outside)  # committed in the repository: public -> elsewhere
+
+    host.stream_hooks.append(repo)
+    rid, ok = deploy_once(env, SHA1)
+    assert not ok and "leads outside the release" in db.get_release(rid)["error"]
+
+    host.stream_hooks[-1] = lambda argv, cwd, env_vars: argv[:2] == ["git", "clone"] and \
+        (Path(argv[-1]) / "public").mkdir()
+    rid, ok = deploy_once(env, SHA2)
+    assert ok, deployer.log_path("web", rid).read_text()

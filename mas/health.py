@@ -370,6 +370,15 @@ def check_platform(host: Host) -> list[Check]:
                          "private /tmp and other protections systemd adds.",
                          "Use a systemd distribution for apps you do not trust, or run them as a ready-made "
                          "service (container)."))
+        # Before the _masenv_ prefix, an app variable such as command_user reached openrc-run's root shell:
+        # those files stay as they were until the app is deployed again.
+        old = sorted(p.rsplit("/", 1)[-1][:-len(".env.sh")] for p in host.glob("/etc/mas/apps/*.env.sh")
+                     if (host.read_text(p) or "").strip() and not (host.read_text(p) or "").startswith("_masenv_"))
+        if old:
+            out.append(Check("error", "security", "Deploy these apps again (security update)",
+                             f"{', '.join(old)}: their variables are still in the old format, which let a variable "
+                             "named like an OpenRC setting (command_user...) change who runs the app.",
+                             "sudo mas deploy --all   # or Apps → each one → Deploy"))
     if host.is_dir("/etc/localtime"):
         out.append(Check("warning", "platform", "/etc/localtime is a folder",
                          "Docker made it one when a container mounted the time zone of a server that had none (Alpine "

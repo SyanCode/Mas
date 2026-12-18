@@ -369,3 +369,14 @@ def test_installer_handles_old_node_old_python_and_ubuntus_ipv6_message():
                               ("nginx: [emerg] bind() to 0.0.0.0:80 failed (98: Address in use)", 1)):
         run = subprocess.run(["bash", "-c", f"NGINX_TEST=\"$1\"; {cond}", "x", message])
         assert run.returncode == expected, message
+
+
+def test_health_asks_to_redeploy_apps_whose_openrc_variables_are_in_the_old_format(tmp_path):
+    from mas.health import check_platform
+    host = _alpine(tmp_path)
+    host.makedirs("/etc/mas/apps")
+    host.write_text("/etc/mas/apps/shop.env.sh", "API='1'\n")  # written before the _masenv_ prefix
+    host.write_text("/etc/mas/apps/blog.env.sh", "_masenv_API='1'\n")
+    host.write_text("/etc/mas/apps/empty.env.sh", "")
+    (c,) = [c for c in check_platform(host) if c.category == "security"]
+    assert c.level == "error" and c.detail.startswith("shop:")

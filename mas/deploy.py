@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import queue
 import re
 import shutil
@@ -1269,6 +1270,12 @@ class Deployer:
         if export:
             rlog.line("Next.js static export (output: 'export'): serving out/ with nginx")
             app, app_type = export, ServiceType.STATIC
+        if app.get("root_dir") and app_type not in PROXY_TYPES:
+            # the folder comes from the repository: a symlink there (public -> /) would have nginx serve the server
+            inside = os.path.realpath(self.host.real(rel))
+            served = os.path.realpath(self.host.real(f"{rel}/{app['root_dir'].strip('/')}"))
+            if served != inside and not served.startswith(inside + os.sep):
+                raise DeployError(f"the folder to serve ({app['root_dir']}) leads outside the release (a symlink?)")
 
         rlog.step(f"Switching current → {PurePosixPath(rel).name}")
         self.host.symlink_atomic(rel, paths.current)

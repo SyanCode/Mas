@@ -138,6 +138,19 @@ looked at). `GET /api/platform` is read-only and needs a signed-in session or a 
 
 Found by an internal review and fixed:
 
+- **On OpenRC (Alpine), an app variable could make the app run as root.** openrc-run sources the app's
+  variables in its root shell, then reads its own settings from that same shell: a variable named
+  `command_user=root:root` (for instance in a repository's `.env.example`, which Mas fills in by itself for an
+  agent's API token with the "create" scope) replaced the app's user. The variables are now written as
+  `_masenv_NAME` and only renamed inside the app's own shell, after it has dropped to the app's user. Apps
+  deployed before this change keep the old file until their next deploy: the Health page names them
+  (`sudo mas deploy --all`). A test runs the generated script in a real shell to check it.
+- The Minecraft console passed a command starting with `-` to `rcon-cli` as an option (`--host=elsewhere`
+  would send it the RCON password): refused.
+- `docker compose` expanded `$VARIABLE` written in a value of a ready-made service (Mas's own environment could
+  leak into a container): every `$` is now literal.
+- A repository could make its "folder to serve" a symlink out of the release (`public -> /`): the deploy now
+  refuses a folder that leads outside the release.
 - Backups were rotated by count only (the 7 newest kept): a burst of manual backups, for instance by an agent
   with a write API token, pushed out every backup of the previous nights within minutes. Rotation of service,
   GitLab, Supabase and Mas backups now keeps the newest ones **and** the newest of each of the last days, so a burst

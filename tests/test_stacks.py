@@ -716,3 +716,18 @@ def test_mail_mounts_the_time_zone_only_when_the_server_has_one(env):
     from mas.health import check_platform
     host.real("/etc/localtime").mkdir()
     assert any(c.title == "/etc/localtime is a folder" for c in check_platform(host))
+
+
+def test_compose_values_are_never_interpolated_and_console_takes_no_options():
+    import pytest
+
+    from mas.stacks import StackError, _mc_console, literal_dollars
+    assert literal_dollars({"environment": {"X": "${HOME}", "N": 3}, "command": ["a$b"]}) == \
+        {"environment": {"X": "$${HOME}", "N": 3}, "command": ["a$$b"]}
+
+    class Mgr:
+        def exec(self, app, service, argv):
+            return " ".join(argv)
+    assert _mc_console(Mgr(), {}, None, {"command": "/say hi"}) == "rcon-cli say hi"
+    with pytest.raises(StackError):
+        _mc_console(Mgr(), {}, None, {"command": "--host=attacker.example"})
