@@ -2330,5 +2330,7 @@
   "The last copy was downloaded, decrypted and checked.": "La dernière copie a été téléchargée, déchiffrée et vérifiée.",
   "Last copy read back and checked {when}.": "Dernière copie relue et vérifiée {when}.",
   "The last copy could not be read back ({when}): {error}": "La dernière copie n'a pas pu être relue ({when}) : {error}",
-  "Check the last copy": "Vérifier la dernière copie"
+  "Check the last copy": "Vérifier la dernière copie",
+  "A copy of {app} was also read back {when}.": "Une copie de {app} a aussi été relue {when}.",
+  "The copy of {app} could not be read back ({when}): {error}": "La copie de {app} n'a pas pu être relue ({when}) : {error}"
 }

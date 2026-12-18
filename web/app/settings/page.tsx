@@ -690,7 +690,8 @@ function ClaudeCard({ totp }: { totp: boolean }) {
 }
 
 interface Remote { enabled: boolean; endpoint: string; region: string; bucket: string; prefix: string; access_key: string; has_secret: boolean; key_fingerprint: string; key_seen: boolean;
-  verified?: { at: number; name: string; ok: boolean; error: string } | null }
+  verified?: { at: number; name: string; ok: boolean; error: string } | null;
+  sample?: { at: number; name: string; app_id: string; ok: boolean; error: string } | null }
 
 function RemoteCopy() {
   const t = useT();
@@ -780,6 +781,13 @@ function RemoteCopy() {
               {r.verified.ok
                 ? t("Last copy read back and checked {when}.", { when: timeAgo(new Date(r.verified.at * 1000).toISOString()) })
                 : t("The last copy could not be read back ({when}): {error}", { when: timeAgo(new Date(r.verified.at * 1000).toISOString()), error: r.verified.error })}
+            </p>
+          )}
+          {r.sample && (
+            <p className={r.sample.ok ? "text-zinc-500" : "text-rose-600 dark:text-rose-400"}>
+              {r.sample.ok
+                ? t("A copy of {app} was also read back {when}.", { app: r.sample.app_id, when: timeAgo(new Date(r.sample.at * 1000).toISOString()) })
+                : t("The copy of {app} could not be read back ({when}): {error}", { app: r.sample.app_id, when: timeAgo(new Date(r.sample.at * 1000).toISOString()), error: r.sample.error })}
             </p>
           )}
           <ErrorText>{error}</ErrorText>

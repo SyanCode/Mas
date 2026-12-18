@@ -319,6 +319,14 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
         out.append(Check("error", "backup", "The last remote copy could not be read back",
                          f"{verified.get('name', '')}: {verified.get('error', '')}",
                          "Settings → Backup of Mas → Check the last copy (storage keys, recovery key)"))
+    try:
+        sample = json.loads(db.get_setting("selfbackup:remote:sample") or "null") or {}
+    except ValueError:
+        sample = {}
+    if remote.get("enabled") and sample and not sample.get("ok"):
+        out.append(Check("error", "backup", "A remote copy of a service could not be read back",
+                         f"{sample.get('app_id', '')} — {sample.get('name', '')}: {sample.get('error', '')}",
+                         "Settings → Backup of Mas → Check the last copy   # then make a new backup of that service"))
     if remote.get("enabled") and not remote.get("key_seen"):
         out.append(Check("warning", "backup", "Write down the recovery key of the remote copies",
                          "The copies sent to the storage are encrypted with it: if this server is lost, they cannot "

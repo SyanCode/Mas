@@ -246,3 +246,72 @@ def test_the_last_copy_is_read_back_decrypted_and_checked(tmp_path, monkeypatch)
     assert c.title == "The last remote copy could not be read back"
     seven_days_later = json.loads(db.get_setting("selfbackup:remote:verified"))["at"] + 7 * 86400 + 1
     assert off.verify_tick(seven_days_later)  # tried again a week later
+
+
+def test_a_service_backup_is_sampled_and_read_back(tmp_path):
+    import io
+    import json
+    import tarfile
+
+    from mas.health import check_backups
+    client, db, sent, h = setup(tmp_path)
+    store: dict[str, bytes] = {}
+
+    class Resp:
+        status = 200
+        headers: dict = {}
+
+        def __init__(self, body=b""):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return self.body
+
+    def opener(req, timeout=0):
+        if req.get_method() == "PUT":
+            store[req.full_url] = req.data
+            return Resp()
+        return Resp(store[req.full_url])
+    off = client.app.state.offsite
+    off.opener = opener
+    client.put("/api/self-backup/remote", headers=h, json=BODY)
+    assert off.verify_sample() is None  # nothing sent yet
+
+    def archive(app_id, stamp, names):
+        path = tmp_path / f"{app_id}-{stamp}.tar.gz"
+        with tarfile.open(path, "w:gz") as tar:
+            for n in names:
+                info = tarfile.TarInfo(n)
+                info.size = 5
+                tar.addfile(info, io.BytesIO(b"hello"))
+        return path
+    for app_id in ("mail", "game", "gone"):
+        db.create_app(app_id, name=app_id, repo="", branch="main", type="stack")
+    off.upload(archive("mail", "20261201-030000", ["data/a.txt"]))
+    off.upload(archive("game", "20261201-030000", ["etc/passwd"]))  # no data/ folder
+    off.upload(archive("gone", "20261201-030000", ["data/x"]))
+    db.delete_app("gone")  # a removed service is not sampled
+
+    first = off.verify_sample(1000)
+    second = off.verify_sample(2000)
+    assert {first["app_id"], second["app_id"]} == {"game", "mail"}  # the one checked longest ago goes next
+    bad = first if first["app_id"] == "game" else second
+    assert not bad["ok"] and "data/" in bad["error"]
+    assert off.verify_sample(3000)["app_id"] == first["app_id"]
+
+    (url,) = [u for u in store if "/mail-" in u]
+    store[url] = store[url][:-40]  # the storage lost the end of the mail copy
+    while (r := off.verify_sample())["app_id"] != "mail":
+        pass
+    assert not r["ok"]
+    assert json.loads(db.get_setting("selfbackup:remote:sample"))["app_id"] == "mail"
+    (c,) = [c for c in check_backups(db, directory=str(tmp_path / "none"))
+            if c.title == "A remote copy of a service could not be read back"]
+    assert c.level == "error" and "mail" in c.detail
+    assert client.get("/api/self-backup/remote").json()["sample"]["app_id"] == "mail"

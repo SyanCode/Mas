@@ -32,6 +32,9 @@ log = logging.getLogger(__name__)
 SETTING = "selfbackup:remote"
 LAST = "selfbackup:remote:last"  # storage key of the last backup of Mas sent
 VERIFIED = "selfbackup:remote:verified"  # {"at", "name", "ok", "error"}: the last time a copy was read back
+COPIES = "selfbackup:remote:copies"  # service backups sent: {app_id: {"key", "size", "at", "checked"}}
+SAMPLE = "selfbackup:remote:sample"  # the last service copy read back, like VERIFIED
+SAMPLE_MAX = 128 * 1024 * 1024  # a weekly sample never downloads more than this
 VERIFY_EVERY = 7 * 86400
 MAX_DOWNLOAD = 512 * 1024 * 1024
 FAILED = "selfbackup:remote:failed"  # the last copy that did not reach the storage ("" once one does)
@@ -230,8 +233,16 @@ class Offsite:
         self.db.audit("offsite", "mas-backup-offsite", True, detail=f"{archive.name} → {cfg['bucket']}/{key}")
         self.db.set_setting(FAILED, "")
         from mas.selfbackup import NAME_RE
+        from mas.stack_backups import NAME_RE as STACK_RE
         if NAME_RE.match(archive.name):
             self.db.set_setting(LAST, key)
+        elif STACK_RE.match(archive.name):
+            import time
+            copies = self._copies()
+            app_id = archive.name.rsplit("-", 2)[0]
+            copies[app_id] = {"key": key, "size": archive.stat().st_size, "at": time.time(),
+                              "checked": (copies.get(app_id) or {}).get("checked", 0)}
+            self.db.set_setting(COPIES, json.dumps(copies))
         return key
 
     # -- reading a copy back -------------------------------------------------------------------------------
@@ -271,6 +282,59 @@ class Offsite:
         self.db.audit("offsite", "mas-backup-verify", True, detail=f"{name} read back and checked")
         return result
 
+    def _copies(self) -> dict:
+        try:
+            return json.loads(self.db.get_setting(COPIES) or "{}") or {}
+        except ValueError:
+            return {}
+
+    def verify_sample(self, now: float | None = None) -> dict | None:
+        """Read back one service backup (under SAMPLE_MAX, the one checked longest ago): decrypted, its whole
+        tar.gz read (gzip checks every byte) and its data/ folder present. None when there is none to check."""
+        import tarfile
+        import time
+        now = now or time.time()
+        copies = self._copies()
+        eligible = [(c.get("checked", 0), app_id, c) for app_id, c in copies.items()
+                    if c.get("size", 0) <= SAMPLE_MAX and self.db.get_app(app_id) is not None]
+        if not eligible:
+            return None
+        _, app_id, copy = min(eligible, key=lambda e: (e[0], e[1]))
+        name = copy["key"].rsplit("/", 1)[-1]
+        try:
+            cfg = self._ready(None)
+            _, body = self._send("GET", self._url(cfg, copy["key"]), b"", cfg)
+            if len(body) > SAMPLE_MAX + 2 * 1024 * 1024:
+                raise OffsiteError("the copy is larger than when it was sent")
+            with tempfile.TemporaryDirectory(prefix="mas-verify-") as tmp:
+                sealed, plain = Path(tmp) / "copy.enc", Path(tmp) / "copy.tar.gz"
+                sealed.write_bytes(body)
+                try:
+                    sealedfile.decrypt_file(sealed, plain, self._key())
+                    with tarfile.open(plain, "r:gz") as tar:
+                        names = [m.name for m in tar]  # reads to the end: a damaged archive fails here
+                except (sealedfile.SealError, tarfile.TarError, EOFError) as exc:
+                    raise OffsiteError(f"not readable: {exc}") from None
+                if not any(n == "data" or n.startswith("data/") for n in names):
+                    raise OffsiteError("the archive holds no data/ folder")
+        except (OffsiteError, EnvError, OSError) as exc:
+            result = {"at": now, "name": name, "app_id": app_id, "ok": False, "error": str(exc)[:300]}
+            self.db.audit("offsite", "stack-backup-verify", False, service_id=app_id, detail=f"{name}: {exc}"[:300])
+        else:
+            result = {"at": now, "name": name, "app_id": app_id, "ok": True, "error": ""}
+            self.db.audit("offsite", "stack-backup-verify", True, service_id=app_id, detail=f"{name} read back")
+        copies[app_id]["checked"] = now
+        self.db.set_setting(COPIES, json.dumps(copies))
+        self.db.set_setting(SAMPLE, json.dumps(result))
+        return result
+
+    def sample(self) -> dict | None:
+        """The last service backup read back by verify_sample."""
+        try:
+            return json.loads(self.db.get_setting(SAMPLE) or "null")
+        except ValueError:
+            return None
+
     def verified(self) -> dict | None:
         try:
             return json.loads(self.db.get_setting(VERIFIED) or "null")
@@ -290,6 +354,10 @@ class Offsite:
             self.verify(now)
         except OffsiteError as exc:
             log.warning("remote copy check failed: %s", exc)
+        try:
+            self.verify_sample(now)
+        except Exception:  # noqa: BLE001 - never stops the loop
+            log.exception("remote service copy check failed")
         return True
 
     def test(self) -> str:
