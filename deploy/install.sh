@@ -157,6 +157,20 @@ if [ ! -d /etc/nginx/sites-enabled ]; then
         rm -f /etc/nginx/nginx.conf.mas-new
     fi
 fi
+# No IPv6 on this server (ipv6.disable=1, some containers): the distribution's default server listens on [::]:80
+# (Fedora, RHEL, Debian's default site), and nginx then refuses to start at all. Comment those lines out.
+NGINX_TEST=$(nginx -t 2>&1 || true)   # pipefail: a failing nginx -t piped into grep would read as no match
+if [ ! -e /proc/net/if_inet6 ] && [[ "$NGINX_TEST" == *"Address family not supported"* ]]; then
+    for f in /etc/nginx/nginx.conf /etc/nginx/sites-enabled/* /etc/nginx/http.d/*.conf /etc/nginx/conf.d/*.conf; do
+        [ -f "$f" ] && grep -Eq '^[[:space:]]*listen[[:space:]]+\[::\]' "$f" || continue
+        f=$(readlink -f "$f")   # sites-enabled holds links: edit their target, keep the link
+        log "No IPv6 here: commenting out the [::] listen lines of $f"
+        # Backups outside the included folders: nginx would load a copy left in sites-enabled.
+        install -d -m 700 /var/backups/mas-nginx
+        cp "$f" "/var/backups/mas-nginx/$(basename "$f").$STAMP"
+        sed -i 's/^\([[:space:]]*\)\(listen[[:space:]]\+\[::\]\)/\1# \2/' "$f"
+    done
+fi
 svc enable nginx 2>/dev/null || true
 
 # SELinux (Fedora, RHEL…): nginx may then talk to the apps on 127.0.0.1 and serve the files under /srv/mas.
@@ -336,7 +350,7 @@ if [ -n "$URL" ]; then
     echo "    Dashboard: $URL"
 else
     echo "    Dashboard (no domain): from your PC run"
-    echo "      ssh -L 7070:127.0.0.1:7070 $(logname 2>/dev/null || echo user)@$( (hostname -I 2>/dev/null || hostname -i) | awk '{print $1}')"
+    echo "      ssh -L 7070:127.0.0.1:7070 $(logname 2>/dev/null || echo user)@$( (hostname -I 2>/dev/null || hostname -i 2>/dev/null || uname -n) | awk '{print $1}')"
     echo "    then open http://localhost:7070"
 fi
 echo "    CLI: mas --help   (mas scan, mas logs <service>, mas restart <service>, mas history…)"

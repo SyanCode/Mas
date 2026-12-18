@@ -342,3 +342,12 @@ def test_dashboard_update_runs_detached_on_openrc(tmp_path, monkeypatch):
     (tmp_path / "root/proc/4242/cmdline").write_text("/opt/mas/venv/bin/mas\0self-update\0")
     assert up._unit_state() == "active"
     assert not any(a[0] == "systemd-run" for a in host.executed)
+
+
+def test_restart_hint_names_the_init_system(monkeypatch):
+    from mas import cli
+    from mas.host import Host
+    monkeypatch.setattr(Host, "init_system", property(lambda self: "openrc"))
+    assert cli.restart_hint() == "sudo rc-service mas restart"
+    monkeypatch.setattr(Host, "init_system", property(lambda self: "systemd"))
+    assert cli.restart_hint() == "sudo systemctl restart mas"

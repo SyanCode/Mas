@@ -76,6 +76,14 @@ class Env:
         return self._db
 
 
+def restart_hint() -> str:
+    """The command that restarts Mas on this init system."""
+    from .host import Host
+    if Host().init_system == "openrc":
+        return "sudo rc-service mas restart"
+    return "sudo systemctl restart mas"
+
+
 def fail(message: str, code: int = 1) -> None:
     err_console.print(f"[red]error:[/] {message}")
     raise typer.Exit(code)
@@ -724,7 +732,7 @@ def github_setup(ctx: typer.Context) -> None:
                                       "webhook_secret": secret})
     env.db.audit(actor(), "github-app-setup", True, detail=f"app {slug} ({app_id})")
     console.print(f"[green]✓[/] saved. Webhook secret to paste in the App settings: [bold]{secret}[/]")
-    console.print("Restart Mas to apply: sudo systemctl restart mas")
+    console.print(f"Restart Mas to apply: {restart_hint()}")
 
 
 @github_app.command("status")
@@ -1277,7 +1285,7 @@ def backup_restore(
         fail(str(exc))
     for path in done:
         console.print(f"[green]✓[/] {path}")
-    console.print("Restart Mas to use it: [bold]sudo systemctl restart mas[/]")
+    console.print(f"Restart Mas to use it: [bold]{restart_hint()}[/]")
 
 
 @app.command("self-update")

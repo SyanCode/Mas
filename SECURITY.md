@@ -138,6 +138,11 @@ looked at). `GET /api/platform` is read-only and needs a signed-in session or a 
 
 Found by an internal review and fixed:
 
+- On a server without IPv6 the installer comments out the `listen [::]` lines of nginx's default server; it keeps
+  its copies in `/var/backups/mas-nginx` (mode 700), never next to the file, since nginx loads every file of
+  `sites-enabled` and would serve a backup copy.
+- `mas backup restore` and `mas github-app setup` give the restart command of the server's init system
+  (`rc-service mas restart` on OpenRC).
 - A **write** API token could join an address it chose to the cluster (`POST /api/cluster/servers`) or copy an app to
   servers (`PUT /api/apps/<id>/cluster`); the state sent to cluster servers holds the app variables, the GitHub App
   key, password hashes and 2FA secrets. These routes, and `PUT /api/cluster/self`, now refuse API tokens.
