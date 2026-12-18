@@ -104,7 +104,7 @@ Sieve script it did not write, backs up the previous one, and records every chan
 ## Other distributions and web servers
 
 On SELinux systems the installer turns on `httpd_can_network_connect` (nginx may connect to local ports, the apps)
-and labels `/srv/mas` as web content; on firewalld systems it opens the `http` and `https` services. Apache and
+and labels `/srv/mas` as web content; on firewalld systems it opens the `http` and `https` services, and with ufw on, ports 80 and 443 (nothing else). Health's "Open ports 80 and 443" does the same later and opens nothing else either. Apache and
 Caddy configurations are only read; their reload runs their own configuration test first (`apachectl configtest`,
 `caddy validate`) and nothing is reloaded if it fails.
 

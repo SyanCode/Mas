@@ -2366,5 +2366,7 @@
   "Sign out everywhere else?": "¿Cerrar sesión en todos los demás?",
   "Every other browser signed in to your account has to sign in again. This one stays signed in.": "Todos los demás navegadores conectados a su cuenta tendrán que volver a iniciar sesión. Este sigue conectado.",
   "Tell me when an administrator signs in from a new device": "Avisarme cuando un administrador inicie sesión desde un dispositivo nuevo",
-  "from": "desde"
+  "from": "desde",
+  "Open ports 80 and 443": "Abrir los puertos 80 y 443",
+  "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https services of the default zone, kept after a reboot; ufw: allow 80/tcp and 443/tcp). Nothing else is opened.": "Mas deja pasar HTTP y HTTPS por el cortafuegos (firewalld: los servicios http y https de la zona por defecto, conservados tras un reinicio; ufw: allow 80/tcp y 443/tcp). No se abre nada más."
 }

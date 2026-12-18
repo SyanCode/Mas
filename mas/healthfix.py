@@ -43,6 +43,10 @@ ACTIONS: dict[str, dict] = {
     "tokens-revoke-idle": {"label": "Revoke these tokens", "danger": True,
                            "confirm": "The API tokens listed are revoked now: whatever still uses one of them loses "
                                       "access. The others are kept."},
+    "firewall-open-web": {"label": "Open ports 80 and 443", "danger": False,
+                          "confirm": "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https "
+                                     "services of the default zone, kept after a reboot; ufw: allow 80/tcp and "
+                                     "443/tcp). Nothing else is opened."},
     "apps-redeploy": {"label": "Deploy these apps again", "danger": False,
                       "confirm": "Each app is deployed again from its branch, one after the other, as with Deploy: "
                                  "its variables are rewritten in the new format."},
@@ -117,6 +121,23 @@ class HealthFixer:
         # through systemd-run: mas.service cannot write /etc (on OpenRC, run as is)
         ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c", LOCALTIME_SCRIPT])
         return {"ok": ok, "output": out or ("/etc/localtime repaired" if ok else "failed")}
+
+    def _firewall_open_web(self, target: str) -> dict:
+        if target == "firewalld":
+            steps = [["firewall-cmd", "--permanent", "--add-service=http", "--add-service=https"],
+                     ["firewall-cmd", "--reload"]]
+        elif target == "ufw":  # ufw writes /etc/ufw, which mas.service cannot: through systemd-run
+            steps = [["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", port]
+                     for port in ("80/tcp", "443/tcp")]
+        else:
+            raise FixError("unknown firewall")
+        outputs = []
+        for argv in steps:
+            ok, out = self._run(argv, timeout=60)
+            outputs.append(out)
+            if not ok:
+                return {"ok": False, "output": "\n".join(outputs)}
+        return {"ok": True, "output": "\n".join(o for o in outputs if o) or "ports 80 and 443 are open"}
 
     def _tokens_revoke_idle(self, _target: str) -> dict:
         from mas.health import idle_tokens

@@ -243,6 +243,11 @@ fi
 if command -v firewall-cmd >/dev/null && svc active firewalld; then
     firewall-cmd --quiet --permanent --add-service=http --add-service=https && firewall-cmd --quiet --reload || true
 fi
+# ufw (Ubuntu, when turned on): the same. Nothing is changed while ufw is off.
+if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    log "ufw: allowing HTTP and HTTPS"
+    ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null || warn "ufw allow failed: open ports 80 and 443"
+fi
 
 # -- source -------------------------------------------------------------------
 if [ -f "$MAS_HOME/pyvenv.cfg" ]; then

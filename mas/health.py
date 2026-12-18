@@ -494,6 +494,74 @@ def check_platform(host: Host) -> list[Check]:
     return out
 
 
+UFW_WEB_PROFILES = {"80": ("nginx http", "nginx full", "apache", "apache full", "www", "www full"),
+                    "443": ("nginx https", "nginx full", "apache secure", "apache full", "www secure", "www full")}
+
+
+def _ufw_allows(status: str, port: str) -> bool:
+    """`ufw status` lists e.g. "80/tcp  ALLOW  Anywhere", "80,443/tcp ALLOW ...", "Nginx Full  ALLOW ..."."""
+    for line in status.splitlines():
+        to, sep, rest = line.partition(" ALLOW")
+        if not sep or rest.lstrip().upper().startswith("OUT"):
+            continue
+        to = to.strip().lower().removesuffix(" (v6)")
+        if to in UFW_WEB_PROFILES[port]:
+            return True
+        ports, _, proto = to.partition("/")
+        if proto in ("", "tcp") and port in [p.strip() for p in ports.split(",")]:
+            return True
+        for span in ports.split(","):
+            low, colon, high = span.partition(":")
+            if colon and low.isdigit() and high.isdigit() and int(low) <= int(port) <= int(high):
+                return True
+    return False
+
+
+def web_ports_closed(host: Host) -> tuple[str, list[str]] | None:
+    """(firewall, ports it blocks among 80 and 443) for an active firewalld or ufw that blocks one of them."""
+    from mas.platform import _firewall
+    firewall = _firewall(host)
+    if firewall == "firewalld":
+        state = host.run(["firewall-cmd", "--state"], timeout=10)
+        if state is None or state.stdout.strip() != "running":
+            return None
+        listing = host.run(["firewall-cmd", "--list-all"], timeout=10)
+        if listing is None or not listing.ok:
+            return None
+        fields = {}
+        for line in listing.stdout.splitlines():
+            key, sep, value = line.strip().partition(":")
+            if sep:
+                fields[key.strip()] = value.split()
+        services, ports = set(fields.get("services", [])), set(fields.get("ports", []))
+        closed = [p for p, name in (("80", "http"), ("443", "https"))
+                  if name not in services and f"{p}/tcp" not in ports]
+    elif firewall == "ufw":
+        status = host.run(["ufw", "status"], timeout=10)
+        if status is None or not status.ok or "Status: active" not in status.stdout:
+            return None
+        closed = [p for p in ("80", "443") if not _ufw_allows(status.stdout, p)]
+    else:
+        return None
+    return (firewall, closed) if closed else None
+
+
+def check_firewall(host: Host) -> list[Check]:
+    found = web_ports_closed(host)
+    if found is None:
+        return []
+    firewall, closed = found
+    if firewall == "firewalld":
+        fix = ("sudo firewall-cmd --permanent --add-service=http --add-service=https && sudo firewall-cmd --reload")
+    else:
+        fix = "sudo ufw allow 80/tcp && sudo ufw allow 443/tcp"
+    return [Check("error", "platform", f"The firewall blocks the web port{'s' if len(closed) > 1 else ''} "
+                  f"{' and '.join(closed)}",
+                  f"{firewall} is on and does not let visitors reach port {' and '.join(closed)}: the sites, and "
+                  "Let's Encrypt's checks for new certificates, cannot get through.",
+                  fix, action="firewall-open-web", target=firewall)]
+
+
 def run_checks(host: Host, config: Config | None = None, dns: bool = True, public_ip: str | None = None,
                db=None) -> list[Check]:
     ctx = ScanContext(host, config or Config())
@@ -517,7 +585,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             "on the address a visitor claims (X-Real-IP), so the limits on sign-in attempts per address can be "
             "dodged. Writing them again takes a few seconds and changes nothing else.",
             fix=f"sudo mas front {front['server']}"))
-    checks += check_platform(host)
+    checks += check_platform(host) + check_firewall(host)
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db)

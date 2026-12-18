@@ -244,3 +244,38 @@ def test_administrators_without_two_factor_are_reported(env):
     db.update_user(db.get_user("admin")["id"], totp_secret=auth.new_totp_secret())
     checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
     assert not any(c["title"] == "Administrator accounts without two-factor authentication" for c in checks)
+
+
+def test_a_firewall_that_blocks_the_web_ports_is_reported_and_opened(env):
+    from mas.health import _ufw_allows
+    client, host, db, h = env
+    host.write_text("/usr/bin/firewall-cmd", "")
+    host.makedirs("/run/firewalld")
+    host.write_text("/run/firewalld/firewalld.pid", "1")
+    zone = "public (active)\n  interfaces: eth0\n  services: ssh dhcpv6-client\n  ports: 443/tcp\n"
+    host._commands = {"firewall-cmd --state": {"output": "running\n"}, "firewall-cmd --list-all": {"output": zone},
+                      "firewall-cmd --permanent *": {"output": "success"}, "firewall-cmd --reload": {"output": "success"},
+                      **host._commands}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    fw = next(c for c in checks if c["title"].startswith("The firewall blocks"))
+    assert fw["title"] == "The firewall blocks the web port 80" and fw["action"]["id"] == "firewall-open-web"
+    r = fix(client, h, "firewall-open-web", "firewalld")
+    assert r.status_code == 200 and r.json()["ok"], r.json()
+    assert ["firewall-cmd", "--permanent", "--add-service=http", "--add-service=https"] in host.executed
+    assert ["firewall-cmd", "--reload"] in host.executed
+    # once open, nothing is reported (and the fix is refused)
+    host._commands["firewall-cmd --list-all"] = {"output": zone.replace("ssh", "ssh http https")}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    assert not any(c["title"].startswith("The firewall blocks") for c in checks)
+    assert fix(client, h, "firewall-open-web", "firewalld").status_code != 200
+
+    # ufw: the usual ways of allowing the web ports
+    status = "Status: active\n\nTo                         Action      From\n--                         ------      ----\n"
+    assert _ufw_allows(status + "Nginx Full                 ALLOW       Anywhere\n", "443")
+    assert _ufw_allows(status + "80,443/tcp                 ALLOW       Anywhere\n", "80")
+    assert _ufw_allows(status + "80/tcp (v6)                ALLOW       Anywhere (v6)\n", "80")
+    assert _ufw_allows(status + "1:1000/tcp                 ALLOW       Anywhere\n", "443")
+    assert not _ufw_allows(status + "22/tcp                     ALLOW       Anywhere\n", "80")
+    assert not _ufw_allows(status + "80/udp                     ALLOW       Anywhere\n", "80")
+    assert not _ufw_allows(status + "8080/tcp                   ALLOW       Anywhere\n", "80")
+    assert not _ufw_allows(status + "80/tcp                     DENY        Anywhere\n", "80")
