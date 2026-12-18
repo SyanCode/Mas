@@ -672,8 +672,10 @@ class SupabaseManager:
             if res is None or not res.ok:
                 raise SupabaseError(f"`{' '.join(argv[:4])}` failed: {(res.stderr if res else 'docker missing').strip()}")
         self.db.save_supabase(INSTANCE_ID, last_backup=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-        for old in sorted(target_dir.glob("supabase-*.dump"))[:-self.config.supabase_keep_backups]:
-            old.unlink(missing_ok=True)
+        from mas.rotation import to_prune  # one per day kept too: a burst of manual dumps cannot erase past nights
+        names = [p.name for p in target_dir.glob("supabase-*.dump")]
+        for name in to_prune(names, self.config.supabase_keep_backups):
+            (target_dir / name).unlink(missing_ok=True)
         return target
 
     def list_backups(self) -> list[dict]:

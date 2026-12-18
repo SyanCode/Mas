@@ -730,7 +730,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     async def backup_create(app_id: str, s=Depends(current_session)) -> dict:
         app_exists(app_id)
         raw = await asyncio.to_thread(call, cms_backup.build, db, manager, app_id, f"by {s.username}")
-        name = await asyncio.to_thread(cms_backup.save, backups_dir, app_id, raw)
+        name = await asyncio.to_thread(call, cms_backup.save, backups_dir, app_id, raw)
         db.audit(s.username, "cms-backup", True, service_id=app_id, detail=name)
         return {"name": name, "size": len(raw)}
 
@@ -753,7 +753,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         manifest, _, _ = await asyncio.to_thread(call, cms_backup.read, bytes(data))
         if manifest.get("app_id") != app_id:
             raise HTTPException(400, f"this backup is of another site ({manifest.get('app_id')})")
-        name = await asyncio.to_thread(cms_backup.save, backups_dir, app_id, bytes(data))
+        name = await asyncio.to_thread(call, cms_backup.save, backups_dir, app_id, bytes(data))
         db.audit(s.username, "cms-backup-upload", True, service_id=app_id, detail=name)
         return {"name": name}
 
@@ -782,7 +782,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
             raise HTTPException(400, f"this backup is of another site ({manifest.get('app_id')})")
         files = call(cms_backup.checked_files, files)
         safety = await asyncio.to_thread(call, cms_backup.build, db, manager, app_id, "before a restore")
-        kept = await asyncio.to_thread(cms_backup.save, backups_dir, app_id, safety)
+        kept = await asyncio.to_thread(cms_backup.save, backups_dir, app_id, safety, False, True)
         result: dict = {"safety": kept, "rows": None, "commit": None, "files": 0}
         if body.content and files:
             restored = await asyncio.to_thread(call, manager.restore_files, app_id, files, s.username, name)

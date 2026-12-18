@@ -27,6 +27,7 @@ SKIP_SETTINGS = ("notify", "backup_auto")  # sealed with this server's key: usel
 NAME_RE = re.compile(r"^[0-9]{8}-[0-9]{6}(-[a-z0-9]{1,24})?\.zip$")
 MAX_TOTAL = 80 * 1024 * 1024
 KEEP = 14  # automatic backups kept per site
+MAX_KEPT = 60  # backups made by hand (or uploaded) per site: past this, delete some first (never deleted for you)
 
 
 class BackupError(CmsError):
@@ -141,9 +142,13 @@ def checked_files(files: dict[str, bytes]) -> dict[str, bytes]:
 
 # -- stored backups -----------------------------------------------------------
 
-def save(data_dir: str | Path, app_id: str, raw: bytes, auto: bool = False) -> str:
+def save(data_dir: str | Path, app_id: str, raw: bytes, auto: bool = False, safety: bool = False) -> str:
+    """Store a backup. Those made by hand are capped at MAX_KEPT (a script in a loop would fill the disk);
+    the automatic ones rotate, and the copy taken before a restore always goes through."""
     d = folder(data_dir, app_id)
     d.mkdir(parents=True, exist_ok=True)
+    if not auto and not safety and sum(1 for p in d.glob("*.zip") if "-auto" not in p.name) >= MAX_KEPT:
+        raise BackupError(f"{MAX_KEPT} backups are kept for this site already: delete old ones first")
     name = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + ("-auto" if auto else "") + ".zip"
     n = 1
     while (d / name).exists():

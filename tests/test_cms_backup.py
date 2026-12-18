@@ -121,3 +121,16 @@ def test_automatic_backup_runs_once_a_day(env):
     assert cms_backup.tick(db, cms) == []  # done today
     items = client.get(f"{BASE}/backups", headers=h).json()
     assert items["auto"] and [i["auto"] for i in items["items"]] == [True]
+
+
+def test_backups_made_by_hand_are_capped_but_a_restore_safety_copy_always_goes_through(tmp_path, monkeypatch):
+    import pytest
+
+    from mas import cms_backup
+    monkeypatch.setattr(cms_backup, "MAX_KEPT", 3)
+    for _ in range(3):
+        cms_backup.save(tmp_path, "shop", b"zip")
+    with pytest.raises(cms_backup.BackupError, match="delete old ones first"):
+        cms_backup.save(tmp_path, "shop", b"zip")
+    assert cms_backup.save(tmp_path, "shop", b"zip", safety=True)  # before a restore: never refused
+    assert cms_backup.save(tmp_path, "shop", b"zip", auto=True)  # automatic ones rotate on their own

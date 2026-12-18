@@ -140,8 +140,10 @@ Found by an internal review and fixed:
 
 - Backups were rotated by count only (the 7 newest kept): a burst of manual backups, for instance by an agent
   with a write API token, pushed out every backup of the previous nights within minutes. Rotation of service,
-  GitLab and Mas backups now keeps the newest ones **and** the newest of each of the last days, so a burst
-  cannot erase last week. Rescan requests that arrive together now share one scan instead of queuing one each.
+  GitLab, Supabase and Mas backups now keeps the newest ones **and** the newest of each of the last days, so a burst
+  cannot erase last week (Supabase dumps too). Backups of a CMS site made by hand were not limited at all
+  (up to 80 MB each): past 60 per site, a new one is refused until old ones are deleted; the copy taken before
+  a restore always goes through. Rescan requests that arrive together now share one scan instead of queuing one each.
 - A remote copy was never read back: a storage that lost or truncated it, a changed access key or a lost
   recovery key showed only on the day of a restore. Every week Mas downloads the last copy of its own backup,
   decrypts it and checks it as a restore would; a failure is an error on the Health page (and so a host alert).
