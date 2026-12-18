@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or upgrade Mas (idempotent) on Debian/Ubuntu, Fedora, RHEL/Rocky/AlmaLinux 9+, Arch, openSUSE
+# Install or upgrade Mas (idempotent) on Debian/Ubuntu, Fedora, RHEL/Rocky/AlmaLinux 9+, Amazon Linux 2023, Arch, openSUSE
 # (systemd) or Alpine (OpenRC; run `apk add bash` first), with nginx.
 #
 #   sudo ./deploy/install.sh                       # asks for the dashboard domain
@@ -83,7 +83,7 @@ for id in $ID ${ID_LIKE:-}; do
         alpine) FAMILY=alpine; break ;;
     esac
 done
-[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Arch, openSUSE or Alpine)"
+[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Amazon Linux, Arch, openSUSE or Alpine)"
 log "Distribution: ${PRETTY_NAME:-$ID} ($FAMILY, $INIT)"
 [ "$INIT" = systemd ] || warn "OpenRC: every feature works, but apps (and Mas) run without systemd's sandbox \
 (see 'mas platform')"
@@ -104,12 +104,13 @@ case "$FAMILY" in
             || apt-get install -y -qq --no-install-recommends python3.11 python3.11-venv >/dev/null \
             || apt-get install -y -qq --no-install-recommends python3.12 python3.12-venv >/dev/null || true ;;
     rhel)
-        if [ "$ID" != fedora ]; then  # certbot comes from EPEL on RHEL and its rebuilds
+        # certbot comes from EPEL on RHEL and its rebuilds; Fedora and Amazon Linux 2023 (no EPEL) have it
+        if [ "$ID" != fedora ] && [ "$ID" != amzn ]; then
             dnf install -y -q epel-release >/dev/null 2>&1 || dnf install -y -q \
                 "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${VERSION_ID%%.*}.noarch.rpm" >/dev/null
         fi
         # shellcheck disable=SC2086
-        dnf install -y -q git certbot python3-certbot-nginx tar $NEED >/dev/null
+        dnf install -y -q git certbot python3-certbot-nginx tar findutils $NEED >/dev/null
         python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || dnf install -y -q python3.12 >/dev/null \
             || dnf install -y -q python3.11 >/dev/null ;;
     arch)
@@ -125,13 +126,24 @@ case "$FAMILY" in
         # shellcheck disable=SC2086
         apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar shadow runuser $NEED >/dev/null ;;
 esac
-# -- Node.js 18.18+ (the dashboard's Next.js and most apps need it) ----------------------------------------
-# RHEL 9 and its rebuilds ship Node 16 by default and Ubuntu 22.04 Node 12: take a newer distribution stream
-# when there is one, else the official build from nodejs.org (checked against its SHA-256 list) in /usr/local.
+# -- Node.js 20+ (the dashboard's Next.js and most apps need it) ----------------------------------------
+# Node 20 at least: the dashboard's CSS (Tailwind's native module) needs it, and Node 18 is out of support.
+# RHEL 9 and its rebuilds ship Node 16 by default, Amazon Linux 2023, Ubuntu 24.04 and Debian 12 Node 18, Ubuntu
+# 22.04 Node 12: take a newer distribution package or stream when there is one, else the official build from
+# nodejs.org (checked against its SHA-256 list) in /usr/local.
 node_ok() {
-    command -v node >/dev/null && node -e 'const [a, b] = process.versions.node.split(".").map(Number);
-        process.exit(a > 18 || (a === 18 && b >= 18) ? 0 : 1)' 2>/dev/null
+    command -v node >/dev/null && node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' \
+        2>/dev/null
 }
+if ! node_ok && [ "$ID" = amzn ]; then  # Amazon Linux 2023: nodejs22 / nodejs20 next to nodejs, chosen by alternatives
+    for v in 22 20; do
+        log "Node.js $(node -v 2>/dev/null || echo missing) is too old: installing nodejs$v"
+        if dnf install -y -q "nodejs$v" "nodejs$v-npm" >/dev/null 2>&1 && alternatives --set node "/usr/bin/node-$v" \
+                && hash -r && node_ok; then
+            break
+        fi
+    done
+fi
 if ! node_ok && [ "$FAMILY" = rhel ] && dnf module list nodejs >/dev/null 2>&1; then
     for stream in 22 20; do
         log "Node.js $(node -v 2>/dev/null || echo missing) is too old: switching to the nodejs:$stream stream"
@@ -146,14 +158,14 @@ if ! node_ok; then
     case "$(uname -m)" in
         x86_64) NODE_ARCH=x64 ;; aarch64|arm64) NODE_ARCH=arm64 ;; *) NODE_ARCH="" ;;
     esac
-    [ -n "$NODE_ARCH" ] || die "Node.js 18.18+ is needed and none is packaged for $(uname -m): install it, then run this again"
+    [ -n "$NODE_ARCH" ] || die "Node.js 20+ is needed and none is packaged for $(uname -m): install it, then run this again"
     log "Node.js $(node -v 2>/dev/null || echo missing) is too old: installing the official Node.js 22 in /usr/local"
     case "$FAMILY" in
         debian) apt-get install -y -qq --no-install-recommends curl xz-utils ca-certificates >/dev/null ;;
         rhel) dnf install -y -q curl xz >/dev/null ;;
         suse) zypper --non-interactive --quiet install -y curl xz >/dev/null ;;
         arch) pacman -S --needed --noconfirm curl xz >/dev/null ;;
-        alpine) die "Node.js 18.18+ is needed: upgrade Alpine (the official build does not run on musl)" ;;
+        alpine) die "Node.js 20+ is needed: upgrade Alpine (the official build does not run on musl)" ;;
     esac
     NODE_TMP=$(mktemp -d)
     NODE_BASE=https://nodejs.org/dist/latest-v22.x
@@ -168,7 +180,7 @@ if ! node_ok; then
         --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'
     rm -rf "$NODE_TMP"
     hash -r
-    node_ok || die "Node.js 18.18+ could not be installed"
+    node_ok || die "Node.js 20+ could not be installed"
 fi
 
 PYTHON=""
