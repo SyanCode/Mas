@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 
 from mas.config import Config
 from mas.correlator import scan
@@ -42,9 +43,15 @@ class Scanner:
         self._result: ScanResult | None = None
         self._lock = threading.Lock()
 
-    def refresh(self) -> ScanResult:
+    def refresh(self, shared: bool = False) -> ScanResult:
+        """Scan again. shared: a scan that finished after this call was made answers it instead (a burst of
+        rescan requests runs one or two scans, not one each)."""
+        asked = time.monotonic()
         with self._lock:
+            if shared and self._result is not None and getattr(self, "_done_at", 0.0) > asked:
+                return self._result
             self._result = run_scan(self.host, self.config, self.db)
+            self._done_at = time.monotonic()
             return self._result
 
     def result(self) -> ScanResult:

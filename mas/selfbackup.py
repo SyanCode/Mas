@@ -101,8 +101,9 @@ def create(config: Config, directory: str | Path | None = None, keep: int = 7, n
             raise SelfBackupError(f"the new backup does not read back, older ones kept: {exc}") from None
         os.replace(tmp_archive, archive)
     if keep > 0:
-        for old in list_backups(target_dir)[keep:]:
-            Path(old["path"]).unlink(missing_ok=True)
+        from mas.rotation import to_prune
+        for name in to_prune([b["name"] for b in list_backups(target_dir)], keep):
+            (Path(target_dir) / name).unlink(missing_ok=True)
     return archive
 
 

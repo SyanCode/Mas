@@ -784,7 +784,7 @@ def create_app(
 
     @app.post("/api/scan")
     async def rescan(_: SessionInfo = Depends(current_session)) -> dict:
-        res = await asyncio.to_thread(scanner.refresh)
+        res = await asyncio.to_thread(scanner.refresh, True)
         return {"scanned_at": res.scanned_at.isoformat(), "count": len(res.services), "warnings": res.warnings}
 
     @app.get("/api/services/{service_id}/logs")

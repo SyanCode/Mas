@@ -467,7 +467,8 @@ class OmnibusBackup:
             target.unlink(missing_ok=True)
             raise GitLabError("could not write the archive: " + ((res.stderr or "")[-300:] if res else "tar not found"))
         target.chmod(0o600)  # it holds the secrets of the GitLab
-        for old in sorted(self.dir.glob("gitlab-*.tar"), reverse=True)[BACKUP_KEEP:]:
+        from mas.rotation import to_prune
+        for old in [self.dir / n for n in to_prune([p.name for p in self.dir.glob("gitlab-*.tar")], BACKUP_KEEP)]:
             old.unlink(missing_ok=True)
         if self.offsite is not None:
             self.offsite.upload(target)
