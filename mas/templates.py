@@ -388,16 +388,20 @@ depend() {
 
 start_pre() {
 \tcheckpath --file --owner @@OWNER@@ --mode 0640 @@LOG@@
+\t# OpenRC needs its own PATH (supervise-daemon, ebegin): the app's one reaches the app only, through _MAS_PATH.
+\t_mas_sys_path=$PATH
 \tset -a
 \tPORT=@@PORT@@
 \tHOST=@@BIND@@
 \tHOSTNAME=@@BIND@@
 \tNODE_ENV=production
-\tPATH=@@PATH@@
+\t_MAS_PATH=@@PATH@@
 \tMALLOC_ARENA_MAX=2
 @@NODE_OPTIONS@@\t# The app's variables win, as with systemd's EnvironmentFile (single-quoted: nothing is expanded).
 \tif [ -r @@ENV_FILE@@ ]; then . @@ENV_FILE@@; fi
 \tset +a
+\tif [ "$PATH" != "$_mas_sys_path" ]; then _MAS_PATH=$PATH; fi
+\tPATH=$_mas_sys_path
 }
 """
 
@@ -414,7 +418,7 @@ def openrc_unit(app_id: str, repo: str, user: str, current: str, env_file: str, 
             node_options = f"\tNODE_OPTIONS=--max-old-space-size={max(64, memory_mb * 3 // 4)}\n"
     q = sh_quote
     return fill(OPENRC_UNIT, app=app_id, repo=repo, description=q(f"Mas app {app_id} ({repo})"),
-                exec=q(f"exec {exec_start}"), owner=q(f"{user}:{user}"), current=q(current), log=q(log),
+                exec=q(f"PATH=$_MAS_PATH; export PATH; unset _MAS_PATH; exec {exec_start}"), owner=q(f"{user}:{user}"), current=q(current), log=q(log),
                 port=port, bind=q(bind), path=q(path), env_file=q(env_file), limits=limits,
                 node_options=node_options)
 

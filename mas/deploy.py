@@ -582,8 +582,9 @@ class Deployer:
         if res is not None and res.ok:
             return
         rlog.line(f"creating system user {user}")
+        shell = next((s for s in ("/usr/sbin/nologin", "/sbin/nologin") if self.host.exists(s)), "/usr/sbin/nologin")
         cmd = ["useradd", "--system", "--user-group", "--home-dir", self._r(home), "--no-create-home",
-               "--shell", "/usr/sbin/nologin", user]
+               "--shell", shell, user]
         # mas.service has a read-only /etc: let systemd (PID 1) run useradd.
         res = self.host.run(["systemd-run", "--quiet", "--wait", "--collect", "--pipe", *cmd], timeout=60)
         if res is None or not res.ok:

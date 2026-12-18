@@ -853,7 +853,7 @@ def test_openrc_runs_apps_under_supervise_daemon(env):
     assert not host.exists("/etc/systemd/system/mas-app-web.service")
     script = host.read_text("/etc/init.d/mas-app-web")
     assert script.startswith("#!/sbin/openrc-run\n") and "supervisor=supervise-daemon" in script
-    assert "_mas_exec='exec node server.js --port $PORT'" in script  # expanded by the app's shell, not by root
+    assert "_mas_exec='PATH=$_MAS_PATH; export PATH; unset _MAS_PATH; exec node server.js --port $PORT'" in script  # expanded by the app's shell, not by root
     assert """command_args='-c "$_mas_exec"'""" in script
     assert "command_user='mas-web:mas-web'" in script and "directory='/srv/mas/apps/web/current'" in script
     assert "\tPORT=7100\n" in script and "memory.max 512M" in script and "--max-old-space-size=384" in script
