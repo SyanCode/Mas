@@ -333,3 +333,25 @@ def test_restart_needed_and_automatic_security_updates(env):
     host.write_text("/etc/dnf/dnf5-plugins/automatic.conf", "[commands]\nupgrade_type = security\napply_updates = yes\n")
     assert auto_updates(host, "rhel") is True
     assert auto_updates(host, "arch") is None
+
+
+def test_a_clock_nothing_keeps_on_time(env):
+    from mas.health import check_clock
+    client, host, db, h = env
+    host.makedirs("/run/systemd/system")
+    show = "Timezone=Etc/UTC\nCanNTP=yes\nNTP=no\nNTPSynchronized=no\n"
+    host._commands = {"timedatectl show": {"output": show}, "timedatectl set-ntp true": {"returncode": 0},
+                      **host._commands}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    clock = next(c for c in checks if c["title"] == "The clock is not kept on time")
+    assert clock["action"]["id"] == "clock-ntp"
+    assert fix(client, h, "clock-ntp", "ntp").json()["ok"]
+    assert ["timedatectl", "set-ntp", "true"] in host.executed
+    host._commands["timedatectl show"] = {"output": show.replace("CanNTP=yes", "CanNTP=no")}
+    [c] = check_clock(host)
+    assert c.action is None and "chrony" in c.fix  # nothing to turn on: install one first
+    host._commands["timedatectl show"] = {"output": show.replace("NTP=no", "NTP=yes")}
+    assert check_clock(host) == []
+    host._commands["timedatectl show"] = {"output": show}
+    host.write_text("/run/systemd/container", "docker")  # a container's clock is the host's
+    assert check_clock(host) == []

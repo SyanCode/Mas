@@ -51,6 +51,9 @@ ACTIONS: dict[str, dict] = {
                      "confirm": "Debian and Ubuntu: unattended-upgrades is installed and turned on (security updates "
                                 "only, every day). Fedora, RHEL and Amazon Linux: dnf-automatic is installed, set to "
                                 "apply security updates, and its timer turned on. The server is never restarted by it."},
+    "clock-ntp": {"label": "Keep the clock on time", "danger": False,
+                  "confirm": "Runs timedatectl set-ntp true: the time service of the system (systemd-timesyncd or "
+                             "chrony) starts now and at every boot."},
     "apps-redeploy": {"label": "Deploy these apps again", "danger": False,
                       "confirm": "Each app is deployed again from its branch, one after the other, as with Deploy: "
                                  "its variables are rewritten in the new format."},
@@ -177,6 +180,10 @@ class HealthFixer:
         # through systemd-run: mas.service cannot write /etc
         ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c", script], timeout=600)
         return {"ok": ok, "output": tail(out) or ("security updates are now automatic" if ok else "failed")}
+
+    def _clock_ntp(self, _target: str) -> dict:
+        ok, out = self._run(["timedatectl", "set-ntp", "true"], timeout=60)
+        return {"ok": ok, "output": out or ("the clock is now kept on time" if ok else "failed")}
 
     def _tokens_revoke_idle(self, _target: str) -> dict:
         from mas.health import idle_tokens

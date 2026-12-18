@@ -585,7 +585,7 @@ def _kernel_key(release: str) -> list:
 def reboot_needed(host: Host) -> str | None:
     """Why the server runs older code than installed (a new kernel), or None. Not in a container: its kernel is
     the host's, and /lib/modules there says nothing about it."""
-    if any(host.exists(p) for p in ("/run/systemd/container", "/.dockerenv", "/run/.containerenv")):
+    if in_container(host):
         return None
     if host.exists("/run/reboot-required") or host.exists("/var/run/reboot-required"):  # Debian, Ubuntu
         pkgs = (host.read_text("/run/reboot-required.pkgs") or host.read_text("/var/run/reboot-required.pkgs") or "")
@@ -647,6 +647,33 @@ def check_updates(host: Host) -> list[Check]:
     return out
 
 
+def in_container(host: Host) -> bool:
+    return any(host.exists(p) for p in ("/run/systemd/container", "/.dockerenv", "/run/.containerenv"))
+
+
+def check_clock(host: Host) -> list[Check]:
+    """A clock that nothing keeps on time drifts: two-factor codes stop matching, certificates and signed links
+    look expired or not yet valid. Not in a container: the clock is the host's."""
+    from mas.platform import detect_init
+    if in_container(host) or detect_init(host) != "systemd":
+        return []
+    res = host.run(["timedatectl", "show"], timeout=10)
+    if res is None or not res.ok:
+        return []
+    fields = dict(line.split("=", 1) for line in res.stdout.splitlines() if "=" in line)
+    if fields.get("NTP") != "no":
+        return []
+    if fields.get("CanNTP") == "yes":
+        return [Check("warning", "platform", "The clock is not kept on time",
+                      "No time service runs: the clock drifts, and two-factor codes, certificates and signed links "
+                      "fail once it is off by a minute or more.", "sudo timedatectl set-ntp true",
+                      action="clock-ntp", target="ntp")]
+    return [Check("warning", "platform", "The clock is not kept on time",
+                  "No time service is installed: the clock drifts, and two-factor codes, certificates and signed "
+                  "links fail once it is off by a minute or more.",
+                  "Install chrony or systemd-timesyncd, then: sudo timedatectl set-ntp true")]
+
+
 def run_checks(host: Host, config: Config | None = None, dns: bool = True, public_ip: str | None = None,
                db=None) -> list[Check]:
     ctx = ScanContext(host, config or Config())
@@ -670,7 +697,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             "on the address a visitor claims (X-Real-IP), so the limits on sign-in attempts per address can be "
             "dodged. Writing them again takes a few seconds and changes nothing else.",
             fix=f"sudo mas front {front['server']}"))
-    checks += check_platform(host) + check_firewall(host) + check_updates(host)
+    checks += check_platform(host) + check_firewall(host) + check_updates(host) + check_clock(host)
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db)
