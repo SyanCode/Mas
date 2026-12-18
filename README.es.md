@@ -756,6 +756,8 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Clúster**: agentes, copias de apps en varios servidores, mapa en vivo, relleno automático, promoción.
 - [x] **Recursos y operaciones**: página Recursos, límites de memoria, reposo en inactividad, autoescalado,
       consejos, reinicio idéntico de todo, modo mantenimiento.
+- [x] **Otros sistemas**: OpenRC (Alpine, Gentoo, Artix) además de systemd, Podman además de Docker, puertos leídos de `/proc/net` sin `ss`, rutas de HAProxy y Traefik (archivos y etiquetas de contenedores); `mas platform` y la tarjeta *Este servidor* de la página Salud dicen qué funciona en la máquina.
+- [x] **Revisión de seguridad (diciembre 2026)**: un token de API ya no puede unir un servidor al clúster, cambiar el servidor SMTP, los destinos de notificación, restaurar una copia del CMS ni cambiar los comandos de build; los registros de build ocultan las variables; webhooks sin direcciones privadas ni redirecciones.
 - [ ] Próximamente: despliegues de vista previa por pull request, códigos de recuperación para la 2FA, notificaciones.
 
 ## Licencia

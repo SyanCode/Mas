@@ -62,6 +62,15 @@ def get_logs(host: Host, svc: Service, lines: int = 200) -> list[LogSource]:
             sources += _files(host, svc.log_paths, lines)
         return sources
 
+    if svc.manager == Manager.OPENRC:
+        if svc.log_paths:
+            return _files(host, svc.log_paths, lines)
+        # No log file of its own: the lines of the system log that name the service.
+        content = host.tail("/var/log/messages", MAX_LINES * 5) or []
+        name = svc.unit or svc.name
+        matched = [line for line in content if name in line][-lines:]
+        return [LogSource(f"/var/log/messages ({name})", matched, None if content else "no log file found")]
+
     if svc.manager == Manager.PM2:
         if svc.log_paths:
             return _files(host, svc.log_paths, lines)

@@ -340,12 +340,10 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
 
     @mcp.tool(annotations=ACT)
     async def update_app(ctx: Context, app_id: str, branch: str | None = None, domain: str | None = None,
-                         build_command: str | None = None, start_command: str | None = None,
                          root_dir: str | None = None, auto_deploy: bool | None = None) -> dict:
-        """Change the settings of an app (only the fields given). Deploy afterwards to apply build or
-        start changes. Environment variables are not editable here."""
-        body = {k: v for k, v in {"branch": branch, "domain": domain, "build_command": build_command,
-                                  "start_command": start_command, "root_dir": root_dir,
+        """Change the settings of an app (only the fields given). Build and start commands and environment
+        variables are changed by a person in the dashboard (a command runs with the app's secrets)."""
+        body = {k: v for k, v in {"branch": branch, "domain": domain, "root_dir": root_dir,
                                   "auto_deploy": auto_deploy}.items() if v is not None}
         if not body:
             raise ToolError("nothing to change")

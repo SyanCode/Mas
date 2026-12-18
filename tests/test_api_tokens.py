@@ -105,3 +105,40 @@ def test_cluster_bearer_untouched(env):
     client, *_ = env
     r = client.get("/api/services", headers={"Authorization": "Bearer something-else"})
     assert r.status_code == 401 and r.json()["detail"] == "not authenticated"
+
+
+# -- routes a write token never reaches (security review) ---------------------------------------------------------
+
+
+def test_write_token_cannot_send_secrets_elsewhere(env):
+    """Joining a server, copying an app to servers and the SMTP / webhook targets would hand secrets to an
+    address the token chooses: only a person signed in may do it."""
+    client, db, uid = env
+    h = make(db, uid, "write")
+    db.create_app("site", name="site", repo="acme/site", branch="main", type="static", mode="managed")
+    for method, path, body in (
+        ("post", "/api/cluster/servers", {"url": "https://evil.example.com", "token": "x"}),
+        ("put", "/api/cluster/self", {"name": "x", "address": "10.0.0.9"}),
+        ("put", "/api/apps/site/cluster", {"servers": [1]}),
+        ("put", "/api/notify/smtp", {"host": "evil.example", "port": 25, "security": "none"}),
+        ("get", "/api/notify", None),
+        ("put", "/api/cms/sites/site/notify", {"emails": [], "events": [], "webhook": "https://x.example"}),
+        ("post", "/api/cms/sites/site/backups/upload", None),
+        ("post", "/api/cms/sites/site/backups/x.zip/restore", {"data": True}),
+    ):
+        r = client.request(method.upper(), path, headers=h, json=body)
+        assert r.status_code == 403, (path, r.status_code, r.text)
+        assert not auth.api_token_allowed(path)
+
+
+def test_write_token_cannot_change_commands_or_create_apps_with_variables(env):
+    client, db, uid = env
+    h = make(db, uid, "write")
+    db.create_app("site", name="site", repo="acme/site", branch="main", type="static", mode="managed")
+    for body in ({"build_command": "env; exit 1"}, {"start_command": "env"}):
+        r = client.patch("/api/apps/site", headers=h, json=body)
+        assert r.status_code == 403 and "dashboard" in r.json()["detail"]
+    assert client.patch("/api/apps/site", headers=h, json={"auto_deploy": False}).status_code == 200
+    r = client.post("/api/apps", headers=h, json={"id": "new", "repo": "evil/x", "branch": "main", "type": "static",
+                                                     "env": "A=1"})
+    assert r.status_code == 403 and "/api/agent/apps" in r.json()["detail"]

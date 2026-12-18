@@ -19,6 +19,7 @@ import html
 import io
 import ipaddress
 import json
+import logging
 import re
 import time
 import zipfile
@@ -29,6 +30,8 @@ from mas.config import Config
 from mas.db import Database
 from mas.deploy import DeployError, Deployer, vhost_paths
 from mas.host import Host
+
+log = logging.getLogger(__name__)
 
 MAPS_PATH = "/etc/nginx/conf.d/mas-maintenance.conf"
 SNIPPETS_DIR = "/etc/nginx/mas-maintenance"
@@ -265,10 +268,24 @@ class Maintenance:
     # -- sites ------------------------------------------------------------------------------
 
     def state(self, app_id: str) -> dict | None:
+        """The stored state, checked again: its values end up in nginx files (a restored backup could carry
+        anything), so a state that does not pass is treated as no maintenance."""
         try:
-            return json.loads(self.db.get_setting(STATE + app_id) or "null")
+            st = json.loads(self.db.get_setting(STATE + app_id) or "null")
         except ValueError:
             return None
+        if not isinstance(st, dict):
+            return None
+        try:
+            if not PAGE_ID_RE.fullmatch(str(st.get("page", ""))) or not isinstance(st.get("allow", []), list):
+                raise MaintenanceError("invalid state")
+            st["allow"] = check_allow([str(a) for a in st.get("allow", [])])
+            if st.get("until") is not None:
+                datetime.fromisoformat(str(st["until"]))
+        except (MaintenanceError, ValueError):
+            log.warning("maintenance state of %s is invalid, ignored", app_id)
+            return None
+        return st
 
     def _states(self) -> list[tuple[dict, dict]]:
         out = []

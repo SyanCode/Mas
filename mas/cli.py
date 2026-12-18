@@ -571,6 +571,34 @@ def doctor(
 
 
 @app.command()
+def platform(
+    ctx: typer.Context,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON.")] = False,
+) -> None:
+    """What this machine is (distribution, init, containers, web servers) and which features of Mas work on it."""
+    import json
+
+    from mas.platform import detect
+
+    env: Env = ctx.obj
+    info = detect(env.host)
+    if as_json:
+        print(json.dumps(info.as_dict(), indent=2))
+        return
+    console.print(f"[bold]{info.os_name}[/] ({info.family}, {info.arch or '?'}), init: [bold]{info.init}[/], "
+                  f"packages: {info.package_manager or '?'}", highlight=False)
+    console.print(f"containers: {info.container_engine or 'none'}"
+                  f"{f' ({info.container_socket})' if info.container_socket else ''}, web servers: "
+                  f"{', '.join(info.web_servers) or 'none'}, firewall: {info.firewall or 'none'}, "
+                  f"MAC: {info.mac or 'none'}, cgroup: {info.cgroup or '?'}", highlight=False)
+    for f in info.features:
+        mark = "[green]✓[/]" if f.ok else "[dark_orange]✗[/]"
+        console.print(f"{mark} [bold]{f.key}[/]: {f.detail}", highlight=False)
+        if f.fix and not f.ok:
+            console.print(f"    [green]fix:[/] {f.fix}", highlight=False)
+
+
+@app.command()
 def deps(
     ctx: typer.Context,
     app_id: Annotated[str | None, typer.Argument(help="Only this app.")] = None,

@@ -313,6 +313,24 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
     return []
 
 
+def check_platform(host: Host) -> list[Check]:
+    """What this kind of machine cannot do (mas.platform), so nobody discovers it at the first deployment."""
+    from mas.platform import detect_init
+    out = []
+    init = detect_init(host)
+    if init == "openrc":
+        out.append(Check("info", "platform", "OpenRC: apps with a process are not deployed",
+                         "Discovery, actions, logs, ready-made services and static / PHP sites work on OpenRC; "
+                         "Node, Next.js and Python apps run as systemd units.",
+                         "Run them as a ready-made service (container), or use a systemd distribution."))
+    if host.exists("/sys/fs/cgroup") and not host.exists("/sys/fs/cgroup/cgroup.controllers") \
+            and host.is_dir("/sys/fs/cgroup/memory"):
+        out.append(Check("info", "platform", "cgroup v1: only Mas apps are measured",
+                         "The Resources page and sleep when idle read cgroup v2.",
+                         "Boot with systemd.unified_cgroup_hierarchy=1"))
+    return out
+
+
 def run_checks(host: Host, config: Config | None = None, dns: bool = True, public_ip: str | None = None,
                db=None) -> list[Check]:
     ctx = ScanContext(host, config or Config())
@@ -324,6 +342,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
         from mas.front import Front
         front = Front(host, db).get()
     checks = check_nginx(host, sites, sockets, front) + check_certificates(host, sites, lineages) + check_memory(host)
+    checks += check_platform(host)
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_backups(db) + checks_from(db)

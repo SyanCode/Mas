@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { PlatformCard } from "@/components/PlatformCard";
 import { Shell } from "@/components/Shell";
 import { Badge, Button, ConfirmDialog, CopyCode, ErrorText, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError, timeAgo, type Check } from "@/lib/api";
@@ -97,6 +98,7 @@ function Health() {
           {solved.map(([k]) => <li key={k}>✓ {t("Fixed: {what}", { what: k.replace(/^[a-z]+-/, "") })}</li>)}
         </ul>
       )}
+      <PlatformCard />
       {checks && checks.length === 0 && (
         <p className="rounded-lg border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
           ✓ {t("No problem found.")}

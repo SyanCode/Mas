@@ -31,7 +31,7 @@ from typing import Any, Callable
 from urllib.parse import quote, urlsplit
 
 from mas.detect_type import classify
-from mas.host import DOCKER_SOCKET, Host
+from mas.host import Host
 from mas.models import ServiceType
 
 S_URL, S_TOKEN, S_SECRET = "gitlab:url", "gitlab:token", "gitlab:webhook_secret"
@@ -390,7 +390,7 @@ def detect(host: Host, services: list | None = None) -> list[dict]:
         version = (host.read_text("/opt/gitlab/version-manifest.txt") or "").splitlines()[:1]
         found.append({"kind": "omnibus", "name": "gitlab", "url": _external_url(host.read_text("/etc/gitlab/gitlab.rb") or ""),
                       "version": version[0].split()[-1] if version and version[0].split() else None})
-    if host.exists(DOCKER_SOCKET):
+    if host.has_docker():
         try:
             containers = host.docker_get("/containers/json")
         except (OSError, ValueError):

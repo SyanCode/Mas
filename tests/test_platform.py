@@ -1,0 +1,310 @@
+"""Other systems than Debian + systemd + nginx + Docker: OpenRC, Podman, no `ss`, HAProxy and Traefik."""
+
+from __future__ import annotations
+
+import json
+
+import server
+from fastapi.testclient import TestClient
+
+from mas import auth
+from mas.actions import _command, available_actions
+from mas.api import create_app
+from mas.collectors import ScanContext
+from mas.collectors import openrc, ports, proxies
+from mas.config import Config
+from mas.correlator import scan
+from mas.db import Database
+from mas.health import check_platform
+from mas.host import FixtureHost, Host
+from mas.models import Manager, Service
+from mas.platform import detect, docker_socket, family_of, parse_os_release, translate_argv
+
+
+def which_only(*present):
+    return lambda name: f"/usr/bin/{name}" if name in present else None
+
+
+# -- command translation -----------------------------------------------------------------------------------------
+
+
+def test_systemctl_becomes_rc_service_on_openrc():
+    w = which_only()
+    assert translate_argv(["systemctl", "reload", "nginx"], "openrc", w) == ["rc-service", "nginx", "reload"]
+    assert translate_argv(["systemctl", "restart", "php-fpm83.service"], "openrc", w) == ["rc-service", "php-fpm83", "restart"]
+    assert translate_argv(["systemctl", "enable", "--now", "redis"], "openrc", w) == ["rc-update", "add", "redis", "default"]
+    assert translate_argv(["systemctl", "disable", "redis"], "openrc", w) == ["rc-update", "del", "redis", "default"]
+    assert translate_argv(["systemctl", "is-active", "--quiet", "mas"], "openrc", w) == ["rc-service", "-q", "mas", "status"]
+    assert translate_argv(["systemctl", "daemon-reload"], "openrc", w) == ["true"]
+
+
+def test_systemctl_untouched_on_systemd_and_odd_commands_untouched():
+    w = which_only("docker")
+    argv = ["systemctl", "reload", "nginx"]
+    assert translate_argv(argv, "systemd", w) == argv
+    # several units, unknown verbs and names starting with a dash are left as they are
+    for odd in (["systemctl", "restart", "a", "b"], ["systemctl", "show", "x"], ["systemctl", "list-units"]):
+        assert translate_argv(odd, "openrc", w) == odd
+
+
+def test_docker_becomes_podman_only_when_docker_is_missing():
+    assert translate_argv(["docker", "compose", "up", "-d"], "systemd", which_only("podman")) == \
+        ["podman", "compose", "up", "-d"]
+    assert translate_argv(["docker", "ps"], "systemd", which_only("docker", "podman")) == ["docker", "ps"]
+    assert translate_argv(["docker", "ps"], "systemd", which_only()) == ["docker", "ps"]
+
+
+def test_real_host_translates_before_running(tmp_path, monkeypatch):
+    (tmp_path / "sbin").mkdir()
+    (tmp_path / "sbin" / "openrc-run").write_text("")
+    host = Host(tmp_path)
+    assert host.init_system == "openrc"
+    seen = []
+    monkeypatch.setattr("subprocess.run", lambda argv, **kw: seen.append(argv) or
+                        type("P", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+    host.run(["systemctl", "reload", "nginx"])
+    assert seen == [["rc-service", "nginx", "reload"]]
+
+
+# -- platform detection ------------------------------------------------------------------------------------------
+
+
+def test_os_release_families():
+    alpine = parse_os_release('NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.20.1\n')
+    assert alpine["ID"] == "alpine" and family_of(alpine) == "alpine"
+    assert family_of(parse_os_release("ID=rocky\nID_LIKE=\"rhel centos fedora\"")) == "rhel"
+    assert family_of(parse_os_release("ID=linuxmint\nID_LIKE=ubuntu")) == "debian"
+    assert family_of(parse_os_release("ID=nixos")) == "other"
+
+
+def _alpine(tmp_path, podman=True):
+    root = tmp_path / "root"
+    for rel, text in {
+        "etc/os-release": 'PRETTY_NAME="Alpine Linux v3.20"\nID=alpine\nVERSION_ID=3.20.1\n',
+        "run/openrc/softlevel": "default", "sbin/openrc-run": "", "usr/sbin/nginx": "",
+        "etc/nginx/nginx.conf": "", "etc/haproxy/haproxy.cfg": "", "sys/fs/cgroup/cgroup.controllers": "memory",
+    }.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    if podman:
+        (root / "run/podman").mkdir(parents=True)
+        (root / "run/podman/podman.sock").write_text("")
+        (root / "usr/bin").mkdir(parents=True, exist_ok=True)
+        (root / "usr/bin/podman").write_text("")
+    (tmp_path / "commands.json").write_text(json.dumps({"uname -m": {"output": "aarch64\n"}}))
+    return FixtureHost(tmp_path)
+
+
+def test_detect_alpine_with_podman(tmp_path):
+    info = detect(_alpine(tmp_path)).as_dict()
+    assert (info["family"], info["init"], info["package_manager"], info["arch"]) == ("alpine", "openrc", "apk", "aarch64")
+    assert info["container_engine"] == "podman" and info["container_socket"] == "/run/podman/podman.sock"
+    assert {"nginx", "haproxy"} <= set(info["web_servers"])
+    feats = {f["key"]: f for f in info["features"]}
+    assert feats["init"]["ok"] and not feats["deploy"]["ok"] and feats["containers"]["ok"]
+    assert info["supported"] is True
+
+
+def test_podman_socket_is_used_for_the_docker_api(tmp_path):
+    host = _alpine(tmp_path)
+    assert docker_socket(host) == "/run/podman/podman.sock" and host.has_docker()
+    assert not _alpine(tmp_path / "b", podman=False).has_docker()
+
+
+def test_health_says_openrc_does_not_deploy_processes(tmp_path):
+    titles = [c.title for c in check_platform(_alpine(tmp_path))]
+    assert any("OpenRC" in t for t in titles)
+
+
+# -- OpenRC services -------------------------------------------------------------------------------------------
+
+RC_STATUS = """ nginx                                      [  started  ]
+ sshd                                       [  started  ]
+ shop-api                                   [  started  ]
+ worker                                     [  crashed  ]
+ old                                        [  stopped  ]
+"""
+
+INIT_SCRIPT = """#!/sbin/openrc-run
+description="Shop API"
+command="/usr/bin/node"
+command_args="server.js"
+command_user="shop:shop"
+directory="/srv/shop"
+pidfile="/run/shop-api.pid"
+output_log="/var/log/shop-api.log"
+"""
+
+
+def test_openrc_collector_keeps_started_user_services(tmp_path):
+    host = _alpine(tmp_path)
+    (tmp_path / "commands.json").write_text(json.dumps({"rc-status --servicelist --nocolor": {"output": RC_STATUS}}))
+    host = FixtureHost(tmp_path)
+    host.write_text("/etc/init.d/shop-api", INIT_SCRIPT)
+    host.write_text("/run/shop-api.pid", "4242\n")
+    found = {s.name: s for s in openrc.collect(ScanContext(host))}
+    assert set(found) == {"shop-api", "worker"}  # nginx and sshd belong to the OS, "old" is stopped
+    api = found["shop-api"]
+    assert (api.main_pid, api.user, api.working_directory, api.exec_start) == (4242, "shop", "/srv/shop", "/usr/bin/node server.js")
+    assert api.log_paths == ["/var/log/shop-api.log"]
+
+
+def test_openrc_collector_does_nothing_on_systemd(host):
+    assert openrc.collect(ScanContext(host)) == []
+
+
+def test_openrc_actions_are_rc_commands():
+    svc = Service(id="shop-api", name="shop-api", manager=Manager.OPENRC, unit="shop-api")
+    assert "enable" in available_actions(svc)
+    assert _command(None, svc, "restart") == ["rc-service", "shop-api", "restart"]
+    assert _command(None, svc, "enable") == ["rc-update", "add", "shop-api", "default"]
+    bad = Service(id="x", name="x", manager=Manager.OPENRC, unit="-x;reboot")
+    try:
+        _command(None, bad, "start")
+    except Exception as exc:
+        assert "invalid" in str(exc)
+    else:
+        raise AssertionError("an invalid name must be refused")
+
+
+# -- listening sockets without ss ------------------------------------------------------------------------------
+
+PROC_TCP = """  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:0BB8 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 5001 1
+   1: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5002 1
+   2: 0100007F:1F90 0100007F:C350 01 00000000:00000000 00:00000000 00000000     0        0 5003 1
+"""
+PROC_TCP6 = """  sl  local_address                         remote_address                        st tx_queue rx_queue
+   0: 00000000000000000000000001000000:1F41 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5004 1
+"""
+PROC_UNIX = """Num       RefCount Protocol Flags    Type St Inode Path
+0000000000000000: 00000002 00000000 00010000 0001 01 6001 /run/php-fpm83/www.sock
+0000000000000000: 00000002 00000000 00000000 0001 03 6002 /run/connected.sock
+"""
+
+
+def test_proc_net_parsers():
+    assert ports.parse_proc_net_tcp(PROC_TCP) == [("127.0.0.1", 3000, 5001), ("0.0.0.0", 80, 5002)]
+    assert ports.parse_proc_net_tcp(PROC_TCP6) == [("::1", 8001, 5004)]
+    assert ports.parse_proc_net_unix(PROC_UNIX) == [("/run/php-fpm83/www.sock", 6001)]
+
+
+def test_ports_fall_back_to_proc_when_ss_is_missing(tmp_path):
+    host = _alpine(tmp_path)
+    host.write_text("/proc/net/tcp", PROC_TCP)
+    host.write_text("/proc/net/tcp6", PROC_TCP6)
+    host.write_text("/proc/net/unix", PROC_UNIX)
+    host.write_text("/proc/310/comm", "node\n")
+    host.write_text("/proc/310/fd/7", "socket:[5001]")  # FixtureHost: a file holding the link target
+    host.write_text("/proc/1/comm", "init\n")
+    host.write_text("/proc/1/fd/3", "socket:[5002]")
+    found = {s.port: s for s in ports.collect(ScanContext(host))}
+    assert set(found) == {3000, 80, 8001}
+    assert (found[3000].process, found[3000].pid, found[3000].is_loopback) == ("node", 310, True)
+    assert found[80].pid == 1
+    unix = ports.collect_unix(ScanContext(host))
+    assert [u.address for u in unix] == ["/run/php-fpm83/www.sock"]
+
+
+# -- HAProxy and Traefik -----------------------------------------------------------------------------------------
+
+HAPROXY = """
+global
+    daemon
+frontend web
+    bind *:80
+    bind *:443 ssl crt /etc/haproxy/certs/site.pem
+    acl is_shop hdr(host) -i shop.example.com www.shop.example.com
+    acl is_api  hdr_dom(host) -i api.example.com
+    acl is_admin path_beg /admin
+    use_backend shop if is_shop
+    use_backend api if is_api
+    use_backend admin if is_admin
+    use_backend blog if { req.hdr(host) -i blog.example.com }
+    default_backend fallback
+backend shop
+    server s1 127.0.0.1:3000 check
+backend api
+    server a1 127.0.0.1:4000
+backend admin
+    server x 127.0.0.1:9999
+backend blog
+    server b 10.0.0.5:8080
+backend fallback
+    server f 127.0.0.1:8081
+"""
+
+
+def test_haproxy_routes_become_sites():
+    sites = proxies.parse_haproxy([("/etc/haproxy/haproxy.cfg", HAPROXY)])
+    by = {tuple(s.names): s for s in sites}
+    assert ("shop.example.com", "www.shop.example.com") in by and ("api.example.com",) in by
+    assert ("blog.example.com",) in by and () in by  # the default backend, without a name
+    shop = by[("shop.example.com", "www.shop.example.com")]
+    assert shop.server == "haproxy" and shop.ssl and shop.ports == [80, 443]
+    assert (shop.proxy[0].target.host, shop.proxy[0].target.port) == ("127.0.0.1", 3000)
+    assert not any(s.proxy[0].target.port == 9999 for s in sites)  # a path condition is not a site
+
+
+TRAEFIK = """
+http:
+  routers:
+    app:
+      rule: "Host(`app.example.com`) || Host(`www.app.example.com`)"
+      service: app
+      tls: {}
+    broken:
+      rule: "PathPrefix(`/x`)"
+      service: app
+  services:
+    app:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:5000"
+"""
+
+
+def test_traefik_file_provider_and_labels():
+    sites = proxies.parse_traefik([("/etc/traefik/dynamic/app.yml", TRAEFIK)])
+    assert len(sites) == 1 and sites[0].names == ["app.example.com", "www.app.example.com"]
+    assert sites[0].ssl and sites[0].proxy[0].target.port == 5000
+    labels = {"traefik.enable": "true", "traefik.http.routers.w.rule": "Host(`wiki.example.com`)",
+              "traefik.http.routers.x.rule": "Host(`evil;rm -rf`)"}
+    assert proxies.label_domains(labels) == ["wiki.example.com"]
+    assert proxies.label_domains({"caddy": "https://cloud.example.com"}) == ["cloud.example.com"]
+    assert proxies.label_domains({"traefik.enable": "false", "traefik.http.routers.w.rule": "Host(`a.b.c`)"}) == []
+    assert proxies.parse_traefik([("/etc/traefik/x.yml", "{{{ not yaml")]) == []
+
+
+def test_scan_reads_haproxy_sites(tmp_path):
+    srv = server.build(tmp_path / "srv")
+    host = FixtureHost(srv)
+    host.write_text("/etc/haproxy/haproxy.cfg", HAPROXY)
+    services = scan(host).services
+    names = {d for s in services for d in s.domains}
+    assert {"api.example.com", "blog.example.com"} <= names
+
+
+# -- API ---------------------------------------------------------------------------------------------------------
+
+
+def test_platform_endpoint_needs_a_session(tmp_path):
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    db = Database(tmp_path / "mas.db")
+    db.create_user("admin", auth.hash_password("correct horse battery"))
+    client = TestClient(create_app(host, Config(cookie_secure=False), db, background=False))
+    assert client.get("/api/platform").status_code == 401
+    client.post("/api/login", json={"username": "admin", "password": "correct horse battery"})
+    info = client.get("/api/platform").json()
+    assert {"init", "family", "features", "container_engine"} <= set(info)
+
+
+def test_installer_knows_openrc_and_alpine():
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    script = (root / "deploy" / "install.sh").read_text()
+    assert "INIT=openrc" in script and "alpine) FAMILY=alpine" in script and "apk add" in script
+    assert subprocess.run(["bash", "-n", str(root / "deploy" / "install.sh")]).returncode == 0
+    openrc_script = (root / "deploy" / "mas.openrc").read_text()
+    assert openrc_script.startswith("#!/sbin/openrc-run") and 'command_args="serve"' in openrc_script

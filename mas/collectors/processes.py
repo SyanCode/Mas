@@ -30,6 +30,7 @@ class ProcessInfo:
     cgroup: str | None = None
     systemd_unit: str | None = None  # system unit only (system.slice)
     container_id: str | None = None
+    openrc_service: str | None = None  # OpenRC puts each service in the cgroup "openrc.<name>"
     pm2_app: str | None = None  # from the PM2 environment of the process
 
     @property
@@ -66,6 +67,13 @@ def parse_cgroup(text: str) -> tuple[str, str | None, str | None]:
     return path, unit, container
 
 
+def openrc_service_of(cgroup_path: str | None) -> str | None:
+    for part in (cgroup_path or "").split("/"):
+        if part.startswith("openrc.") and len(part) > len("openrc."):
+            return part[len("openrc."):]
+    return None
+
+
 def _parse_status(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for line in text.splitlines():
@@ -97,6 +105,7 @@ def read_process(ctx: ScanContext, pid: int, users: dict[int, UserEntry]) -> Pro
     cgroup = host.read_text(f"{base}/cgroup")
     if cgroup:
         info.cgroup, info.systemd_unit, info.container_id = parse_cgroup(cgroup)
+        info.openrc_service = openrc_service_of(info.cgroup)
 
     environ = host.read_bytes(f"{base}/environ") or b""
     env = dict(

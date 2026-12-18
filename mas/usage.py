@@ -18,7 +18,7 @@ import time
 from mas.config import Config
 from mas.db import Database
 from mas.deploy import app_instances, app_resources
-from mas.host import DOCKER_SOCKET, Host
+from mas.host import Host
 from mas.resources import Resources
 
 SLICE = "/sys/fs/cgroup/system.slice"
@@ -139,7 +139,7 @@ class Usage:
 
     def _containers(self) -> dict[str, dict]:
         """docker-<id>.scope → {name, project}."""
-        if not self.host.exists(DOCKER_SOCKET):
+        if not self.host.has_docker():
             return {}
         try:
             running = self.host.docker_get("/containers/json")

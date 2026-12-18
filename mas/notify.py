@@ -8,11 +8,14 @@ administrators set them.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import smtplib
+import socket
 import ssl
 import time
+import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta
 from email.message import EmailMessage
@@ -37,6 +40,41 @@ class NotifyError(Exception):
     pass
 
 
+def _resolve(hostname: str) -> list[str]:
+    try:
+        return [info[4][0] for info in socket.getaddrinfo(hostname, 443, proto=socket.IPPROTO_TCP)]
+    except (OSError, UnicodeError):
+        return []
+
+
+def internal_address(hostname: str, resolver=_resolve) -> str | None:
+    """The private, loopback or link-local address a name points to (a webhook must not reach this server's
+    network or the cloud metadata service), or None when every address is public."""
+    try:
+        candidates = [ipaddress.ip_address(hostname.strip("[]"))]
+    except ValueError:
+        candidates = []
+        for raw in resolver(hostname):
+            try:
+                candidates.append(ipaddress.ip_address(raw.split("%", 1)[0]))
+            except ValueError:
+                continue
+    for ip in candidates:
+        if ip.version == 6 and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if not ip.is_global or ip.is_multicast:
+            return str(ip)
+    return None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001 - urllib's signature
+        raise urllib.error.HTTPError(newurl, code, "webhook redirects are not followed", headers, fp)
+
+
+_webhook_opener = urllib.request.build_opener(_NoRedirect)
+
+
 def _log_tail(path: str | None, lines: int = 25, limit: int = 4000) -> str:
     """The last lines of a build log (empty when there is none)."""
     if not path:
@@ -54,7 +92,8 @@ class Notifier:
     def __init__(self, db: Database, host: Host, config: Config, stats=None, compliance=None) -> None:
         self.db, self.host, self.config = db, host, config
         self.stats, self.compliance = stats, compliance  # for the weekly digest
-        self.opener = urllib.request.urlopen  # replaced in tests
+        self.opener = _webhook_opener.open  # replaced in tests; never follows a redirect
+        self.resolver = _resolve  # replaced in tests
         self.smtp_factory = None  # replaced in tests: (host, port, security) -> connection
 
     # -- secrets ------------------------------------------------------------------------------------
@@ -92,12 +131,17 @@ class Notifier:
         if host and not EMAIL_RE.fullmatch(sender):
             raise NotifyError("sender: an e-mail address")
         password = old.get("password", "")
+        user = str(body.get("user", "")).strip()
+        given = {"host": host, "port": port, "security": security, "user": user}
+        defaults = {"host": "", "port": 587, "security": "starttls", "user": ""}
+        if any(key in body and given[key] != old.get(key, defaults[key]) for key in given):
+            password = ""  # the saved password only ever goes to the server it was typed for
         if body.get("password"):
             password = self._seal(str(body["password"]))
         if body.get("clear_password"):
             password = ""
         self.db.set_setting("smtp", json.dumps({"host": host, "port": port, "security": security,
-                                                "user": str(body.get("user", "")).strip(), "from": sender,
+                                                "user": user, "from": sender,
                                                 "password": password}))
         return self.smtp()
 
@@ -123,6 +167,8 @@ class Notifier:
             parts = urlsplit(webhook)
             if parts.scheme != "https" or not parts.hostname:
                 raise NotifyError("webhook: an https:// address")
+            if inside := internal_address(parts.hostname, self.resolver):
+                raise NotifyError(f"webhook: {parts.hostname} points to {inside}, a private address")
             sealed = self._seal(webhook)
         elif body.get("clear_webhook"):
             sealed = ""
@@ -166,6 +212,9 @@ class Notifier:
     def send_webhook(self, url: str, title: str, text: str, event: str, site: str) -> None:
         body = json.dumps({"text": f"*{title}*\n{text}", "content": f"**{title}**\n{text}", "title": title,
                            "message": text, "event": event, "site": site}).encode()
+        hostname = urlsplit(url).hostname or ""
+        if inside := internal_address(hostname, self.resolver):  # checked again: the name may have changed
+            raise NotifyError(f"webhook: {hostname} points to {inside}, a private address")
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "mas"})
         try:
             with self.opener(req, timeout=15) as resp:  # noqa: S310 - https only, set by an administrator

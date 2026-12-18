@@ -112,3 +112,42 @@ Behind Caddy or Apache (`mas front`), nginx listens on 127.0.0.1 only and trusts
 address) and `X-Forwarded-Proto` only from 127.0.0.1 and ::1, the front server. `mas.service` may write in
 `/etc/caddy`, `/etc/apache2` and `/etc/httpd` for that (its own files only); switching is a root command.
 `/api/front` refuses API tokens.
+
+## Other systems (OpenRC, Podman, HAProxy, Traefik)
+
+On OpenRC, the `systemctl <verb> <unit>` commands of Mas are translated to `rc-service <name> <verb>` /
+`rc-update add|del <name> default` before they run, only for one unit with a safe name (letters, digits and `@._:-`,
+never starting with a dash); anything else is left as it is and fails as it would without systemd. Actions on an
+OpenRC service go through the same allow-list as systemd units. `/etc/init.d/mas` has no sandbox comparable to
+`mas.service` (OpenRC offers none): the API still listens on 127.0.0.1 only. When only Podman is installed, `docker`
+commands run as `podman` with the same arguments, and the Docker API is read from Podman's socket.
+
+HAProxy and Traefik configurations and container labels are only read. A domain read from them must look like a
+host name (letters, digits, dots and dashes) to be shown; a broken file is skipped. Without `ss`, listening ports are
+read from `/proc/net` and their processes from the `socket:[inode]` links of `/proc/<pid>/fd` (at most 200,000 links
+looked at). `GET /api/platform` is read-only and needs a signed-in session or a token.
+
+## Review of December 2026
+
+Found by an internal review and fixed:
+
+- A **write** API token could join an address it chose to the cluster (`POST /api/cluster/servers`) or copy an app to
+  servers (`PUT /api/apps/<id>/cluster`); the state sent to cluster servers holds the app variables, the GitHub App
+  key, password hashes and 2FA secrets. These routes, and `PUT /api/cluster/self`, now refuse API tokens.
+- A write token could point the SMTP server elsewhere and have Mas log in there with the saved password: `/api/notify`
+  and the notification settings of a site refuse tokens, and the saved password is dropped whenever the host, port,
+  user or security of the server changes.
+- A write token could set a build command that prints the environment (`PATCH /api/apps/<id>`, MCP `update_app`) and
+  read the variables in the build log. Build and start commands, the repository and its source can no longer be
+  changed with a token, `POST /api/apps` refuses tokens (agents use `/api/agent/apps`), and the release log replaces
+  every value of the app's variables (8 characters or more and not a plain word, or 16 and more) with `***`.
+- A crafted CMS backup could carry site rules or a maintenance state that wrote arbitrary nginx directives. Uploading
+  and restoring backups refuse tokens, and both settings are checked again every time they are read (an invalid one
+  is ignored).
+- Notification webhooks could reach this server's network or the cloud metadata address, also through a redirect:
+  an address that resolves to a private, loopback or link-local address is refused when it is saved and again when it
+  is called, and redirects are not followed.
+- Supabase Studio's access list refused only `0.0.0.0/0`: networks wider than /8 (IPv4) or /32 (IPv6) are refused.
+
+Known and not changed: a process on the server itself can send `X-Real-IP` to `127.0.0.1:7070` and spread its login
+attempts over many addresses; the per-account limit still applies.

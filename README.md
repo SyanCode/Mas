@@ -5,13 +5,15 @@
 # Mas
 
 **Your server, mapped and deployed.**
-Self-hosted dashboard that adopts what already runs on your Debian + nginx box, deploys from GitHub on every push,
+Self-hosted dashboard that adopts what already runs on your Linux server (Debian, Ubuntu, Fedora, RHEL, Arch, openSUSE,
+Alpine; nginx, Apache, Caddy, HAProxy, Traefik; Docker or Podman), deploys from GitHub on every push,
 runs ready-made services and spreads your apps over several servers.
 
 ![status: beta](https://img.shields.io/badge/status-beta-8b5cf6)
 ![license: MIT](https://img.shields.io/badge/license-MIT-0ea5e9)
 ![python 3.11+](https://img.shields.io/badge/python-3.11%2B-22c55e)
-![Debian + nginx](https://img.shields.io/badge/Debian%20%2B%20nginx-supported-f59e0b)
+![Linux: systemd or OpenRC](https://img.shields.io/badge/Linux-systemd%20%7C%20OpenRC-f59e0b)
+![Docker or Podman](https://img.shields.io/badge/containers-Docker%20%7C%20Podman-0ea5e9)
 
 ![Mas dashboard: an app with its production deployment and live build log](docs/app.jpg)
 
@@ -32,7 +34,8 @@ enough, other servers join as agents and run copies of your apps behind the same
 
 | | |
 |---|---|
-| 🔎 **Discovery** | nginx vhosts, ports, `/proc`, systemd, PM2 and Docker read into one list of services: domain, user, folder, git repository. Read-only, no AI. |
+| 🔎 **Discovery** | nginx, Apache, Caddy, HAProxy and Traefik routes, ports, `/proc`, systemd or OpenRC, PM2 and Docker or Podman read into one list of services: domain, user, folder, git repository. Read-only, no AI. |
+| 🐧 **Any Linux** | Debian, Ubuntu, Fedora, RHEL and rebuilds, Arch, openSUSE, Alpine; `mas platform` (and the Health page) says what works on this machine and how to get what is missing. |
 | 🚀 **Deploy from GitHub** | Atomic releases on every push, generated systemd unit and nginx vhost, Let's Encrypt, health check, automatic rollback, live build logs. |
 | 🌐 **Domains** | DNS records created at OVH, Cloudflare, Gandi, Hetzner, DigitalOcean or Porkbun, then HTTPS. |
 | 🗄️ **Supabase** | The official stack self-hosted in one click, apps connected from their repository, migrations at deploy. |
@@ -81,11 +84,13 @@ and the Docker socket. No AI model is involved in discovery, which needs no exte
 
 ## Installation
 
-On the server, as root: Debian 12+ / Ubuntu 22.04+, Fedora, RHEL / Rocky / AlmaLinux 9+, Arch or openSUSE, with
-systemd. The installer finds the distribution and uses its package manager (apt, dnf with EPEL on RHEL, pacman,
-zypper), a Python 3.11+ (installed when the system one is older), and its nginx layout: `sites-available` /
+On the server, as root: Debian 12+ / Ubuntu 22.04+, Fedora, RHEL / Rocky / AlmaLinux 9+, Arch or openSUSE with
+systemd, or Alpine 3.19+ with OpenRC (`apk add bash` first). The installer finds the distribution and the init system
+and uses its package manager (apt, dnf with EPEL on RHEL, pacman, zypper, apk), a Python 3.11+ (installed when the system one is older), and its nginx layout: `sites-available` /
 `sites-enabled` on Debian and Ubuntu, `conf.d` elsewhere (added to `nginx.conf` when it is not included, as on Arch).
 With SELinux (Fedora, RHEL) it lets nginx reach the apps and read `/srv/mas`; with firewalld it opens HTTP and HTTPS.
+On OpenRC, Mas runs from `/etc/init.d/mas` (log in `/var/log/mas.log`) and drives services with `rc-service` /
+`rc-update`; apps with a process (Node, Next.js, Python) still need systemd, the rest works (see *Other systems*).
 
 ```console
 $ git clone https://github.com/SyanCode/Mas.git /opt/mas-install
@@ -137,6 +142,7 @@ $ sudo mas restart api          # asks for confirmation (-y to skip)
 $ sudo mas start|stop|reload <service>
 $ sudo mas nginx reload         # nginx -t first, reload only if valid
 $ sudo mas history              # who did what, when, with what result
+$ sudo mas platform [--json]    # distribution, init, containers, web servers, and which features work here
 
 $ sudo mas user create [name]   # password + 2FA QR code (--role viewer: read-only account)
 $ sudo mas user 2fa [name]      # set up / replace the authenticator app
@@ -719,6 +725,23 @@ On a server where Caddy or Apache already holds ports 80 and 443, `sudo mas fron
 - it refuses while nginx still serves other sites on 80/443 (move them first). `sudo mas front off` gives nginx the
   web ports back (stop the front server, or move its own sites, so nginx can listen there).
 
+### Other systems
+
+`sudo mas platform` (or the *This server* card at the top of the Health page) shows the distribution, the init
+system, the container engine, the web servers, the firewall, SELinux / AppArmor and the cgroup version, then each
+feature of Mas with ✓ or ✗ and the command that brings what is missing.
+
+- **OpenRC** (Alpine, Gentoo, Artix): started services are listed with their command, user, folder, pid and log file
+  (`output_log` of their script, `/var/log/<name>.log`, or their lines of `/var/log/messages`), and can be started,
+  stopped, restarted, reloaded, enabled or disabled at boot. Reloads of nginx, Apache and Caddy go through
+  `rc-service`. Static and PHP sites deploy; Node, Next.js and Python apps need systemd: run them as a ready-made
+  service (container) there.
+- **Podman**: its Docker-compatible socket (`systemctl enable --now podman.socket`) is used like Docker's, and the
+  `docker` commands of Mas run as `podman` when Docker is not installed (`podman compose` for ready-made services).
+- **No `ss`** (BusyBox, minimal images): listening ports and unix sockets are read from `/proc/net`.
+- **HAProxy and Traefik** in front: their routes are read (HAProxy `acl … hdr(host)` + `use_backend`, Traefik's file
+  provider), and containers labelled for Traefik or caddy-docker-proxy get their domains.
+
 ### Redeploy all
 
 **Apps → Redeploy all** queues a deployment of the latest commit of every app from GitHub; they run
@@ -890,12 +913,16 @@ listening port / pm2 app / container / unit without vhost ──▶ "no domain" 
 
 | Collector       | Source                                                                 |
 |-----------------|------------------------------------------------------------------------|
-| `nginx`         | `/etc/nginx/sites-enabled/*`, `conf.d/*.conf`, includes, upstreams, certificates |
-| `ports`         | `ss -tlnpH` (TCP) and `ss -xlnpH` (unix sockets)                       |
+| `nginx`         | `/etc/nginx/sites-enabled/*`, `conf.d/*.conf`, `http.d/*.conf`, includes, upstreams, certificates |
+| `apache`, `caddy` | `apache2.conf` / `httpd.conf` and their includes, the `Caddyfile` and its imports |
+| `haproxy`       | `/etc/haproxy/haproxy.cfg` and `conf.d/*.cfg`: `acl … hdr(host)` + `use_backend` → domains, first `server` → app |
+| `traefik`       | file provider (`/etc/traefik/**/*.yml|toml`), and `traefik.http.routers.*.rule` / `caddy` labels of containers |
+| `ports`         | `ss -tlnpH` (TCP) and `ss -xlnpH` (unix sockets); without `ss`, `/proc/net/{tcp,tcp6,unix}` and `/proc/<pid>/fd` |
 | `processes`     | `/proc/<pid>/{status,cmdline,cwd,cgroup,environ}`                      |
 | `systemd`       | `systemctl list-units` / `systemctl show`, OS units filtered out       |
+| `openrc`        | `rc-status --servicelist`, `/etc/init.d/<name>` (command, user, folder, logs), pid files, `openrc.<name>` cgroups |
 | `pm2`           | `pm2 jlist` for every user with a `~/.pm2` (only if its daemon is running) |
-| `docker`        | `/var/run/docker.sock` (skipped cleanly if absent)                     |
+| `docker`        | `/var/run/docker.sock`, `/run/docker.sock` or Podman's `/run/podman/podman.sock` (skipped cleanly if absent) |
 
 Certbot's "80 → 443" redirect blocks and `www.` redirects are merged with the HTTPS block of the
 same site. Git metadata (remote, branch, last commit) is read directly from `.git/`, with any
@@ -941,7 +968,9 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
 - **API tokens**: `mas_pat_` + 256 random bits, only their SHA-256 is stored; created from the
   server only (`mas token create`), read-only by default, expiring, revocable at once. Sent as a
   bearer header (never a cookie), so CSRF does not apply. Wrong tokens are rate limited per IP.
-  Account, user, invite and token routes, environment variables and credentials refuse them.
+  Account, user, invite and token routes, environment variables and credentials refuse them, and so do the routes
+  that would send secrets to an address the token picks (joining a cluster server, copying an app to servers, the SMTP
+  server, a site's notification targets), CMS backup uploads and restores, and changes to build or start commands.
 - **Agents (MCP)**: creating an app needs a `create` token and a repository in the allowed list
   (empty by default). Agents never read nor write a variable value; apps they create wait for the
   secrets a human fills in the dashboard. DNS records are never deleted, and replaced only with an explicit `overwrite`.
@@ -1009,8 +1038,10 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
   `ProxyPass` / `reverse_proxy`, PHP-FPM, files, certificates and logs) and reloaded after their configuration test.
   When one of them must keep ports 80/443, `sudo mas front caddy` (or `apache`) puts nginx behind it: see
   *Behind Caddy or Apache*.
-- Distributions other than Debian/Ubuntu are installed by the same script but tested less; systemd is required
-  (Alpine/OpenRC is not supported).
+- Distributions other than Debian/Ubuntu are installed by the same script but tested less. On OpenRC (Alpine), apps with
+  a process are not deployed (they are hardened systemd units), the update from the dashboard needs `systemd-run`
+  (use `sudo mas self-update`), and services are not sandboxed like `mas.service`. runit, s6 and WSL without systemd are
+  not supported.
 - Administrator accounts are created on the server; no 2FA recovery codes yet (`sudo mas user 2fa-reset`).
 - No pull-request preview deployments yet; one production branch per app.
 - DNS providers other than OVH and Cloudflare are implemented from their API documentation and
@@ -1075,6 +1106,8 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **SXN Mail**: a ready-made mail server built for Mas (Postfix, Dovecot, Rspamd) with its own webmail and admin: domains with the DNS records to create, mailboxes, aliases, mailboxes shared between people who each keep their own password, an activity log; plus a read-only inspection of an existing poste.io server and its import (domains, mailboxes with their current passwords, mail with flags and UIDs, DKIM keys with their selector, redirections, Sieve filters), poste.io itself left untouched (stop it, then *Do not start at boot* on its container so a reboot does not give it the mail ports back); a read-only comparison (messages and UIDVALIDITY per folder, password hashes) and a test message through Postfix, Rspamd and Sieve check the result. Its images are built on the server from the SXNMail repository through the GitHub App: no registry, no token to create.
 - [x] **Mail filters**: spam to Junk and folders by sender, recipient or subject for docker-mailserver mailboxes, from the API and MCP (`mail_filters`, `set_mail_filters`), applied without a restart, never over a script Mas did not write.
 - [x] **DNS without an app**: read and write A, AAAA, CNAME and TXT records on any connected zone from the API and MCP (`dns_zones`, `dns_records`, `set_dns_record`), including `_dmarc` / `_domainkey` names; TXT values kept side by side, one SPF / DMARC / DKIM per name, nothing deleted.
+- [x] **Other systems**: OpenRC (Alpine, Gentoo, Artix) besides systemd: services detected, driven and logged, `systemctl` commands of Mas translated to `rc-service` / `rc-update`, Alpine installer with `/etc/init.d/mas`; Podman besides Docker (its Docker-compatible socket and CLI); listening ports read from `/proc/net` when `ss` is missing; HAProxy and Traefik routes (file provider and container labels) give their apps a domain; `mas platform`, `GET /api/platform` and a *This server* card on the Health page say what works on the machine and how to get the rest.
+- [x] **Security review (December 2026)**: an API token can no longer join a server to the cluster or copy an app to one (both send secrets), change the SMTP server or a site's notification targets, upload or restore a CMS backup, change build or start commands (they run with the app's variables) or create an app outside `/api/agent/apps`; build logs hide the app's variables; restored site rules and maintenance states are checked again before reaching nginx; webhooks never reach a private address nor follow a redirect; the SMTP password is dropped when the server changes; Supabase Studio refuses networks wider than /8.
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 
 ## License

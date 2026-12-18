@@ -25,7 +25,7 @@ from mas.actions import ActionError, UNIT_RE, nginx_reload, run_action
 from mas.config import Config
 from mas.db import Database
 from mas.deploy import Deployer, ReleaseLog, app_instances
-from mas.host import DOCKER_SOCKET, Host
+from mas.host import Host
 from mas.models import Manager, Status
 
 # never restarted from here: Mas itself, and what everything else runs on
@@ -107,7 +107,7 @@ class RestartAll:
         return [{**i, "status": "pending", "detail": ""} for i in items]
 
     def _containers(self) -> list[dict]:
-        if not self.host.exists(DOCKER_SOCKET):
+        if not self.host.has_docker():
             return []
         try:
             running = self.host.docker_get("/containers/json")

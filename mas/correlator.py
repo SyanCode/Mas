@@ -17,10 +17,21 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-from mas.collectors import ScanContext
-from mas.collectors import docker, nginx, pm2, ports, processes, systemd, webservers
+from mas.collectors import (
+    ScanContext,
+    docker,
+    nginx,
+    openrc,
+    pm2,
+    ports,
+    processes,
+    proxies,
+    systemd,
+    webservers,
+)
 from mas.collectors.docker import Container
 from mas.collectors.nginx import NginxSite, Target
+from mas.collectors.openrc import OpenRCService
 from mas.collectors.pm2 import Pm2App
 from mas.collectors.ports import ListeningSocket
 from mas.collectors.processes import ProcessInfo, ProcessTable, UserEntry
@@ -73,6 +84,7 @@ class Correlator:
         units: list[SystemdUnit],
         apps: list[Pm2App],
         containers: list[Container],
+        rc_services: list[OpenRCService] | None = None,
     ) -> None:
         self.ctx = ctx
         self.host = ctx.host
@@ -83,6 +95,7 @@ class Correlator:
         self.units = {u.name: u for u in units}
         self.apps = apps
         self.containers = containers
+        self.rc_services = {r.name: r for r in rc_services or []}
 
         self.by_port: dict[int, ListeningSocket] = {}
         for s in sockets:
@@ -99,6 +112,8 @@ class Correlator:
             "nginx": self.nginx_running,
             "apache": any(s.process in ("apache2", "httpd") for s in sockets) if sockets else None,
             "caddy": any(s.process == "caddy" for s in sockets) if sockets else None,
+            "haproxy": any(s.process == "haproxy" for s in sockets) if sockets else None,
+            "traefik": any(s.process == "traefik" for s in sockets) if sockets else None,
         }
 
         self.services: dict[str, Service] = {}
@@ -132,6 +147,17 @@ class Correlator:
             cmdline=proc.cmdline if proc else [],
         )
 
+    def _from_openrc(self, r: OpenRCService, proc: ProcessInfo | None = None) -> Backend:
+        proc = proc or self.procs.get(r.main_pid)
+        path = r.working_directory or (proc.cwd if proc else None)
+        return Backend(
+            key=f"openrc:{r.name}", manager=Manager.OPENRC, name=r.name,
+            status=Status.RUNNING if r.state == "started" else Status.ERRORED,
+            pid=r.main_pid or (proc.pid if proc else None), path=None if path == "/" else path,
+            user=r.user or (proc.user if proc else None), unit=r.name,
+            cmdline=proc.cmdline if proc else [], log_paths=list(r.log_paths),
+        )
+
     def backend_for_pid(self, pid: int, port: int | None = None) -> Backend:
         chain = self.procs.ancestors(pid)
         for p in chain:
@@ -146,6 +172,10 @@ class Correlator:
             app = next((a for a in self.apps if a.name == proc.pm2_app and a.user == proc.user), None)
             if app:
                 return self._from_pm2(app, proc)
+        if proc.openrc_service and proc.openrc_service in self.rc_services:
+            backend = self._from_openrc(self.rc_services[proc.openrc_service], proc)
+            backend.port = port
+            return backend
         if proc.systemd_unit:
             unit = self.units.get(proc.systemd_unit) or SystemdUnit(name=proc.systemd_unit)
             backend = self._from_unit(unit, self.procs.get(unit.main_pid) or proc)
@@ -317,6 +347,10 @@ class Correlator:
 
         for c in self.containers:
             self.add_unclaimed(self._from_container(c))
+            # Routed by Traefik or caddy-docker-proxy: the domains are on the container's labels.
+            svc = self.services.get(self.claimed.get(f"docker:{c.id}", ""))
+            if svc is not None and not svc.domains:
+                svc.domains = proxies.label_domains(c.labels)
         for a in self.apps:
             self.add_unclaimed(self._from_pm2(a))
         for s in self.sockets:
@@ -336,6 +370,8 @@ class Correlator:
             if f"systemd:{u.name}" not in self.claimed and self._is_os_daemon(u):
                 continue
             self.add_unclaimed(self._from_unit(u))
+        for r in self.rc_services.values():
+            self.add_unclaimed(self._from_openrc(r))
 
         for svc in self.services.values():
             self._enrich_git(svc)
@@ -383,12 +419,14 @@ def scan(
         ctx,
         users,
         sites=safe("nginx", nginx.collect) + safe("apache", webservers.collect_apache)
-        + safe("caddy", webservers.collect_caddy),
+        + safe("caddy", webservers.collect_caddy) + safe("haproxy", proxies.collect_haproxy)
+        + safe("traefik", proxies.collect_traefik),
         sockets=safe("ports", ports.collect),
         unix_sockets=safe("ports", ports.collect_unix),
         units=safe("systemd", systemd.collect),
         apps=safe("pm2", pm2.collect, users),
         containers=safe("docker", docker.collect),
+        rc_services=safe("openrc", openrc.collect),
     )
     services = correlator.run()
     for svc in services:

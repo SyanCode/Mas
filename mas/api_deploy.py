@@ -227,6 +227,16 @@ def register(
 
     # -- health (phase 2.5) ------------------------------------------------
 
+    platform_cache: dict = {}
+
+    @app.get("/api/platform")
+    async def platform_info(_=Depends(current_session)) -> dict:
+        """Distribution, init system, container engine, web servers and what works on this machine (read-only)."""
+        from mas.platform import detect
+        if time.time() - platform_cache.get("at", 0.0) > 300:
+            platform_cache.update(at=time.time(), info=(await asyncio.to_thread(detect, host)).as_dict())
+        return platform_cache["info"]
+
     @app.get("/api/health/checks")
     async def health_checks(refresh: bool = False, _=Depends(current_session)) -> dict:
         cached_at = health_cache.get("at", 0.0)
@@ -465,6 +475,9 @@ def register(
 
     @app.post("/api/apps")
     async def create_app(body: CreateApp, request: Request, s=Depends(current_session)) -> dict:
+        if s.token_id is not None:
+            # Tokens create apps through /api/agent/apps: a "create" token, an allowed repository, no variable.
+            raise HTTPException(403, "not available with an API token: use /api/agent/apps (MCP create_app)")
         try:
             given = parse_env(body.env)
         except EnvError as exc:
@@ -562,9 +575,15 @@ def register(
     def get_app(app_id: str, _=Depends(current_session)) -> dict:
         return app_payload(find_app(app_id), db) | {"releases": db.list_releases(app_id, 30)}
 
+    TOKEN_LOCKED_FIELDS = {"build_command", "start_command", "repo", "installation_id", "source"}
+
     @app.patch("/api/apps/{app_id}")
     def patch_app(app_id: str, body: PatchApp, s=Depends(current_session)) -> dict:
         current = find_app(app_id)
+        if s.token_id is not None and body.model_fields_set & TOKEN_LOCKED_FIELDS:
+            # A build or start command runs with the app's variables: from a token it would read them.
+            raise HTTPException(403, f"{', '.join(sorted(body.model_fields_set & TOKEN_LOCKED_FIELDS))}: "
+                                     "change it in the dashboard (not with an API token)")
         fields = {}
         for key in body.model_fields_set:
             value = getattr(body, key)

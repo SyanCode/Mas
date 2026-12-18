@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# Mas agent + dashboard on OpenRC (Alpine, Gentoo, Artix). Installed by deploy/install.sh as /etc/init.d/mas.
+#
+# Runs as root for the same reasons as mas.service (read /proc of every user and the container socket, restart
+# services). OpenRC has no sandbox like systemd's: the API still listens on 127.0.0.1 only.
+
+name="Mas"
+description="Mas server dashboard"
+command="/opt/mas/venv/bin/mas"
+command_args="serve"
+pidfile="/run/mas.pid"
+output_log="/var/log/mas.log"
+error_log="/var/log/mas.log"
+umask=0077
+export PYTHONUNBUFFERED=1
+export MALLOC_ARENA_MAX=2
+# Restart after a crash, as Restart=on-failure does.
+supervisor=supervise-daemon
+respawn_delay=3
+respawn_max=0
+
+depend() {
+    need net
+    after firewall nginx docker podman
+}

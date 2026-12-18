@@ -339,9 +339,21 @@ class ReleaseLog:
         self.path = path
         self._fh = open(path, "a", encoding="utf-8", buffering=1)
         self._echo = echo
+        self._secrets: list[str] = []
+
+    def hide(self, values) -> None:
+        """Values never written to the log (the app's variables, which the build gets): a build that prints its
+        environment shows *** in their place."""
+        # Plain words ("production", "true") stay readable; anything that looks like a key, a password or a URL goes.
+        found = {str(v) for v in values if v is not None and (len(str(v)) >= 16 or (
+            len(str(v)) >= 8 and not str(v).isalpha()))}
+        self._secrets = sorted(set(self._secrets) | found, key=len, reverse=True)
 
     def line(self, text: str) -> None:
         text = self.SECRET_RE.sub(r"\1***", text)
+        for secret in self._secrets:
+            if secret in text:
+                text = text.replace(secret, "***")
         self._fh.write(f"{time.strftime('%H:%M:%S')} {text}\n")
         if self._echo:
             self._echo(text)
@@ -421,6 +433,11 @@ class Deployer:
             raise DeployError(f"unknown app {app_id}")
         if missing := pending_env(app):
             raise PendingEnvError(app_id, missing)
+        if (app.get("mode") == "managed" and app.get("type") in ("nextjs", "node", "python")
+                and self.host.init_system == "openrc"):
+            raise DeployError("this server runs OpenRC: apps with a process (Node, Next.js, Python) run as systemd "
+                              "units and need systemd. Static and PHP sites deploy; run the others as a ready-made "
+                              "service (container).")
         rid = self.db.create_release(app_id, trigger, actor, sha)
         if rollback_to is not None:
             target = self.db.get_release(rollback_to)
@@ -1122,6 +1139,7 @@ class Deployer:
         if shared:
             rlog.line(f"project variables: {', '.join(sorted(k for k in shared if k not in env_vars))}")
             env_vars = {**shared, **env_vars}
+        rlog.hide(env_vars.values())
         if app_type in PROXY_TYPES:
             self._exec_start(app, app_type, paths.current)  # fail early if python has no start command
 

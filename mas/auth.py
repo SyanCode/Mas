@@ -172,8 +172,15 @@ API_TOKEN_FORBIDDEN = (
     "/api/shares", "/api/dependencies/settings", "/api/resources/auto",
     "/api/gitlab",  # the GitLab token and settings; its webhook carries no API token anyway
     "/api/front",
+    # Joining a server sends it every secret (app variables, GitHub App key, password hashes and 2FA secrets):
+    # a token must never choose where they go.
+    "/api/cluster/servers", "/api/cluster/self",
+    "/api/notify",  # SMTP server and its password
 )
-API_TOKEN_FORBIDDEN_RE = re.compile(r"^/api/apps/[^/]+/env$")
+API_TOKEN_FORBIDDEN_RE = re.compile(
+    r"^/api/apps/[^/]+/(env|cluster)$"  # variables; the servers an app is copied to (they get its variables)
+    r"|^/api/cms/sites/[^/]+/(notify|backups/upload|backups/[^/]+/restore)"  # webhook / mail targets, restores
+)
 
 
 def new_api_token() -> str:

@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from mas.collectors import ScanContext
-from mas.host import DOCKER_SOCKET
 
 DOCKER_STATUS = {"running": "running", "exited": "stopped", "created": "stopped",
                  "paused": "stopped", "restarting": "errored", "dead": "errored"}
@@ -63,8 +62,8 @@ def parse_containers(data: list[dict]) -> list[Container]:
 
 
 def collect(ctx: ScanContext) -> list[Container]:
-    if not ctx.host.exists(DOCKER_SOCKET):
-        ctx.warn("docker: no socket at /var/run/docker.sock, Docker skipped")
+    if not ctx.host.has_docker():
+        ctx.warn("docker: no Docker or Podman socket (/var/run/docker.sock, /run/podman/podman.sock), containers skipped")
         return []
     try:
         data = ctx.host.docker_get("/containers/json?all=1")

@@ -1,0 +1,292 @@
+"""What kind of machine Mas runs on, and how to talk to it.
+
+Mas was written for Debian + systemd + nginx + Docker. This module finds what the machine actually has and lets the
+rest of Mas keep its simple commands:
+
+- **Distribution** from ``/etc/os-release`` (family: debian, rhel, arch, suse, alpine, other) and its package manager.
+- **Init system**: systemd, or OpenRC (Alpine, Gentoo, Artix). On OpenRC, ``systemctl <verb> <unit>`` commands are
+  translated to ``rc-service`` / ``rc-update`` by :func:`translate_argv`, which :class:`mas.host.Host` applies to
+  every command it runs, so a reload of nginx or a restart of a service works the same.
+- **Container engine**: Docker, or Podman through its Docker-compatible socket (``/run/podman/podman.sock``) and
+  CLI (``podman`` when there is no ``docker`` binary; ``podman compose`` for compose files).
+- **Web servers, firewall, mandatory access control, cgroup version**, for the compatibility report
+  (``mas platform``, ``GET /api/platform``) which says, feature by feature, what works on this machine and why not.
+
+Read-only: nothing here changes the system.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+from dataclasses import asdict, dataclass, field
+
+DOCKER_SOCKETS = ("/var/run/docker.sock", "/run/docker.sock", "/run/podman/podman.sock",
+                  "/var/run/podman/podman.sock")
+
+FAMILIES = {
+    "debian": ("debian", "ubuntu", "raspbian", "linuxmint", "pop", "devuan", "kali"),
+    "rhel": ("fedora", "rhel", "centos", "rocky", "almalinux", "ol", "amzn", "eurolinux", "circle"),
+    "arch": ("arch", "manjaro", "endeavouros", "artix", "garuda"),
+    "suse": ("opensuse", "opensuse-leap", "opensuse-tumbleweed", "sles", "suse"),
+    "alpine": ("alpine", "postmarketos"),
+    "gentoo": ("gentoo",),
+}
+PACKAGE_MANAGERS = {"debian": "apt", "rhel": "dnf", "arch": "pacman", "suse": "zypper", "alpine": "apk",
+                    "gentoo": "emerge"}
+
+_UNIT_SUFFIX = re.compile(r"\.service$")
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9@._:-]+$")
+
+
+def parse_os_release(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in (text or "").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() and not key.lstrip().startswith("#"):
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            out[key.strip()] = value
+    return out
+
+
+def family_of(os_release: dict[str, str]) -> str:
+    ids = [os_release.get("ID", "").lower()] + os_release.get("ID_LIKE", "").lower().split()
+    for candidate in ids:
+        for family, members in FAMILIES.items():
+            if candidate in members:
+                return family
+    return "other"
+
+
+def detect_init(host) -> str:
+    """"systemd", "openrc" or "unknown". systemd wins when both look present (its runtime folder only exists when it
+    is PID 1)."""
+    if host.is_dir("/run/systemd/system"):
+        return "systemd"
+    if host.exists("/run/openrc") or host.exists("/sbin/openrc-run") or host.exists("/sbin/openrc"):
+        return "openrc"
+    comm = (host.read_text("/proc/1/comm") or "").strip()
+    if comm == "systemd":
+        return "systemd"
+    if comm in ("init", "openrc-init") and host.exists("/etc/init.d") and host.exists("/sbin/rc-service"):
+        return "openrc"
+    return "unknown"
+
+
+def docker_socket(host) -> str | None:
+    """The first Docker API socket present: Docker's, or Podman's Docker-compatible one."""
+    for path in DOCKER_SOCKETS:
+        if host.exists(path):
+            return path
+    return None
+
+
+def _rc_name(unit: str) -> str | None:
+    name = _UNIT_SUFFIX.sub("", unit)
+    return name if _SAFE_NAME.fullmatch(name) and not name.startswith("-") else None
+
+
+def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
+    """The command to run on this machine for ``argv`` written for Debian + systemd + Docker.
+
+    - ``docker …`` becomes ``podman …`` when only Podman is installed (Podman takes the same arguments, including
+      ``compose``).
+    - On OpenRC, ``systemctl start|stop|restart|reload|status|is-active|enable|disable <unit>`` becomes the matching
+      ``rc-service`` / ``rc-update`` command, and ``systemctl daemon-reload`` a no-op (``true``). Anything else is
+      left as is: it fails as it would without systemd, which the caller already handles.
+    """
+    if not argv:
+        return argv
+    head = argv[0]
+    if head == "docker" and which("docker") is None and which("podman") is not None:
+        return ["podman", *argv[1:]]
+    if head != "systemctl" or init != "openrc":
+        return argv
+    args = [a for a in argv[1:] if not a.startswith("-")]
+    flags = [a for a in argv[1:] if a.startswith("-")]
+    if not args:
+        return argv
+    verb, units = args[0], args[1:]
+    if verb == "daemon-reload":
+        return ["true"]
+    if len(units) != 1:
+        return argv
+    name = _rc_name(units[0])
+    if name is None:
+        return argv
+    if verb in ("start", "stop", "restart", "reload", "status"):
+        return ["rc-service", name, verb]
+    if verb == "is-active":
+        # rc-service exits 0 only when the service is started, as systemctl is-active does.
+        return ["rc-service", "-q", name, "status"] if {"--quiet", "-q"} & set(flags) else ["rc-service", name, "status"]
+    if verb == "enable":
+        return ["rc-update", "add", name, "default"]
+    if verb == "disable":
+        return ["rc-update", "del", name, "default"]
+    return argv
+
+
+@dataclass
+class Feature:
+    key: str
+    ok: bool
+    detail: str
+    fix: str | None = None
+
+
+@dataclass
+class PlatformInfo:
+    os_id: str
+    os_name: str
+    os_version: str
+    family: str
+    package_manager: str | None
+    init: str
+    arch: str | None
+    container_engine: str | None  # docker | podman | None
+    container_socket: str | None
+    container_cli: str | None
+    web_servers: list[str] = field(default_factory=list)
+    firewall: str | None = None  # ufw | firewalld | nftables | iptables | None
+    mac: str | None = None  # selinux | apparmor | None
+    cgroup: str | None = None  # v2 | v1 | None
+    features: list[Feature] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        out = asdict(self)
+        out["supported"] = all(f.ok for f in self.features if f.key in ("init", "nginx"))
+        return out
+
+
+def _binary(host, *names: str) -> str | None:
+    for name in names:
+        for folder in ("/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/bin", "/usr/local/sbin"):
+            if host.exists(f"{folder}/{name}"):
+                return name
+    return None
+
+
+def _container_engine(host, socket: str | None) -> tuple[str | None, str | None]:
+    cli = _binary(host, "docker") or _binary(host, "podman")
+    if socket and "podman" in socket:
+        return "podman", cli
+    if socket:
+        # A docker.sock served by Podman (podman-docker): the CLI tells.
+        return ("podman" if cli == "podman" else "docker"), cli
+    if cli == "podman":
+        return "podman", cli
+    return (("docker" if cli else None), cli)
+
+
+def _firewall(host) -> str | None:
+    if _binary(host, "ufw") and "ENABLED=yes" in (host.read_text("/etc/ufw/ufw.conf") or ""):
+        return "ufw"
+    if _binary(host, "firewall-cmd") and (host.exists("/run/firewalld/firewalld.pid") or host.exists("/var/run/firewalld")):
+        return "firewalld"
+    if _binary(host, "nft") and (host.exists("/etc/nftables.conf") or host.exists("/etc/sysconfig/nftables.conf")):
+        return "nftables"
+    if _binary(host, "iptables"):
+        return "iptables"
+    return None
+
+
+def _mac(host) -> str | None:
+    enforce = (host.read_text("/sys/fs/selinux/enforce") or "").strip()
+    if enforce in ("0", "1"):
+        return "selinux" if enforce == "1" else "selinux-permissive"
+    if (host.read_text("/sys/module/apparmor/parameters/enabled") or "").strip() == "Y":
+        return "apparmor"
+    return None
+
+
+def _cgroup(host) -> str | None:
+    if host.exists("/sys/fs/cgroup/cgroup.controllers"):
+        return "v2"
+    if host.is_dir("/sys/fs/cgroup/memory") or host.is_dir("/sys/fs/cgroup/cpu"):
+        return "v1"
+    return None
+
+
+def _web_servers(host) -> list[str]:
+    found = []
+    if host.exists("/etc/nginx/nginx.conf") or _binary(host, "nginx"):
+        found.append("nginx")
+    if any(host.exists(p) for p in ("/etc/apache2/apache2.conf", "/etc/httpd/conf/httpd.conf", "/etc/apache2/httpd.conf")):
+        found.append("apache")
+    if host.exists("/etc/caddy/Caddyfile"):
+        found.append("caddy")
+    if host.exists("/etc/traefik/traefik.yml") or host.exists("/etc/traefik/traefik.toml") or _binary(host, "traefik"):
+        found.append("traefik")
+    if host.exists("/etc/haproxy/haproxy.cfg"):
+        found.append("haproxy")
+    return found
+
+
+def detect(host) -> PlatformInfo:
+    osr = parse_os_release(host.read_text("/etc/os-release") or host.read_text("/usr/lib/os-release") or "")
+    family = family_of(osr)
+    init = detect_init(host)
+    socket = docker_socket(host)
+    engine, cli = _container_engine(host, socket)
+    uname = host.run(["uname", "-m"], timeout=5)
+    web = _web_servers(host)
+    info = PlatformInfo(
+        os_id=osr.get("ID", "unknown"), os_name=osr.get("PRETTY_NAME") or osr.get("NAME") or "Unknown Linux",
+        os_version=osr.get("VERSION_ID", ""), family=family, package_manager=PACKAGE_MANAGERS.get(family),
+        init=init, arch=uname.stdout.strip() if uname is not None and uname.ok else None,
+        container_engine=engine, container_socket=socket, container_cli=cli, web_servers=web,
+        firewall=_firewall(host), mac=_mac(host), cgroup=_cgroup(host),
+    )
+    info.features = features(info, host)
+    return info
+
+
+def features(info: PlatformInfo, host) -> list[Feature]:
+    """What works on this machine, one line per feature, with how to get what is missing."""
+    pm = info.package_manager or "the package manager"
+    install = {"apt": "apt install", "dnf": "dnf install", "pacman": "pacman -S", "zypper": "zypper install",
+               "apk": "apk add", "emerge": "emerge"}.get(info.package_manager or "", f"{pm} install")
+    out = [
+        Feature("discovery", True, "Sites, ports, processes and containers are read on every Linux system."),
+        Feature("init", info.init in ("systemd", "openrc"),
+                {"systemd": "systemd: services listed, started, stopped and enabled at boot.",
+                 "openrc": "OpenRC: services listed and driven with rc-service / rc-update."}.get(
+                    info.init, "No supported init system found (systemd or OpenRC)."),
+                None if info.init in ("systemd", "openrc") else "Mas needs systemd or OpenRC."),
+        Feature("deploy", info.init == "systemd",
+                "Apps from GitHub / GitLab run as generated systemd units." if info.init == "systemd" else
+                "Deploying apps needs systemd (each app is a hardened systemd unit); discovery, actions, "
+                "ready-made services and health checks work without it.",
+                None if info.init == "systemd" else "Use a systemd distribution for deployments, or run apps in "
+                "ready-made services (containers)."),
+        Feature("nginx", "nginx" in info.web_servers,
+                "nginx serves the sites Mas creates." if "nginx" in info.web_servers else "nginx is not installed.",
+                None if "nginx" in info.web_servers else f"{install} nginx"),
+        Feature("containers", info.container_socket is not None,
+                f"{(info.container_engine or 'docker').capitalize()} through {info.container_socket}."
+                if info.container_socket else "No Docker or Podman socket: ready-made services and Supabase are off.",
+                None if info.container_socket else
+                (f"{install} podman && systemctl enable --now podman.socket" if info.family == "rhel"
+                 else f"{install} docker.io" if info.family == "debian" else f"{install} docker")),
+        Feature("resources", info.cgroup == "v2",
+                "Memory and CPU of every service from cgroup v2." if info.cgroup == "v2" else
+                "cgroup v1: only Mas apps are measured.",
+                None if info.cgroup == "v2" else "Boot with systemd.unified_cgroup_hierarchy=1 (cgroup v2)."),
+        Feature("certificates", _binary(host, "certbot") is not None or "caddy" in info.web_servers,
+                "Let's Encrypt with certbot." if _binary(host, "certbot") else
+                "Caddy gets its own certificates." if "caddy" in info.web_servers else "certbot is not installed.",
+                None if _binary(host, "certbot") or "caddy" in info.web_servers else f"{install} certbot"),
+    ]
+    if info.mac == "selinux":
+        out.append(Feature("selinux", True, "SELinux enforcing: the installer allows nginx to reach the apps "
+                                            "(httpd_can_network_connect) and labels /srv/mas."))
+    if info.firewall:
+        out.append(Feature("firewall", True, f"Firewall: {info.firewall}. Ports published by ready-made services "
+                                             "must be opened there too."))
+    others = [w for w in info.web_servers if w in ("traefik", "haproxy")]
+    if others:
+        out.append(Feature("proxies", True, f"{', '.join(others).capitalize()} detected: their routes are read "
+                                            "(domains of the containers and apps behind them)."))
+    return out

@@ -7,12 +7,15 @@ served with ``alias``, so their text is never part of a configuration line."""
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Callable
 from xml.sax.saxutils import escape
 
 from mas.cms import CmsError
+
+log = logging.getLogger(__name__)
 
 DIR = "/etc/nginx/mas-site"
 MAX_REDIRECTS = 200
@@ -158,9 +161,11 @@ class SiteRules:
         cfg = default_config()
         if raw:
             try:
-                cfg = {**cfg, **json.loads(raw)}
-            except json.JSONDecodeError:
-                pass
+                # Checked again on every read: the rules become nginx lines, and a restored backup could carry anything.
+                cfg = {**cfg, **clean({**cfg, **json.loads(raw)})}
+            except (json.JSONDecodeError, RulesError, TypeError, AttributeError):
+                log.warning("site rules of %s are invalid, defaults used", app_id)
+                return default_config()
         return cfg
 
     def snippet(self, app: dict) -> str:

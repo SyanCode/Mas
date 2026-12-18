@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install or upgrade Mas (idempotent) on Debian/Ubuntu, Fedora, RHEL/Rocky/AlmaLinux 9+, Arch or openSUSE,
-# with systemd and nginx.
+# Install or upgrade Mas (idempotent) on Debian/Ubuntu, Fedora, RHEL/Rocky/AlmaLinux 9+, Arch, openSUSE
+# (systemd) or Alpine (OpenRC; run `apk add bash` first), with nginx.
 #
 #   sudo ./deploy/install.sh                       # asks for the dashboard domain
 #   sudo ./deploy/install.sh --domain mas.example.com --email you@example.com
@@ -46,7 +46,29 @@ if [ -n "$EMAIL" ] && ! [[ "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-
 fi
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo $0"
 [ -f "$REPO/pyproject.toml" ] && [ -d "$REPO/mas" ] || die "run this script from the Mas source tree"
-[ -d /run/systemd/system ] || die "Mas needs systemd (Alpine/OpenRC, WSL without systemd… are not supported)"
+if [ -d /run/systemd/system ]; then
+    INIT=systemd
+elif command -v openrc-run >/dev/null || [ -x /sbin/openrc-run ]; then
+    INIT=openrc
+else
+    die "Mas needs systemd or OpenRC (WSL without systemd, runit, s6… are not supported)"
+fi
+# Start, stop, reload and enable a service whatever the init system.
+svc() {  # svc <verb> <service>
+    if [ "$INIT" = systemd ]; then
+        case "$1" in
+            enable) systemctl enable --now --quiet "$2" ;;
+            active) systemctl is-active --quiet "$2" ;;
+            *) systemctl "$1" "$2" ;;
+        esac
+    else
+        case "$1" in
+            enable) rc-update add "$2" default >/dev/null && rc-service "$2" start >/dev/null 2>&1 ;;
+            active) rc-service "$2" status >/dev/null 2>&1 ;;
+            *) rc-service "$2" "$1" ;;
+        esac
+    fi
+}
 
 # -- distribution ---------------------------------------------------------------
 # shellcheck disable=SC1091
@@ -58,10 +80,13 @@ for id in $ID ${ID_LIKE:-}; do
         fedora|rhel|centos|rocky|almalinux|ol) FAMILY=rhel; break ;;
         arch|manjaro|endeavouros) FAMILY=arch; break ;;
         opensuse*|suse|sles) FAMILY=suse; break ;;
+        alpine) FAMILY=alpine; break ;;
     esac
 done
-[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Arch or openSUSE)"
-log "Distribution: ${PRETTY_NAME:-$ID} ($FAMILY)"
+[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Arch, openSUSE or Alpine)"
+log "Distribution: ${PRETTY_NAME:-$ID} ($FAMILY, $INIT)"
+[ "$INIT" = systemd ] || warn "OpenRC: discovery, actions, ready-made services and static / PHP sites work; apps with a \
+process (Node, Next.js, Python) need systemd and are not deployed (see 'mas platform')"
 
 # -- packages -----------------------------------------------------------------
 log "Installing system packages"
@@ -91,6 +116,10 @@ case "$FAMILY" in
         zypper --non-interactive --quiet install -y python3 git certbot python3-certbot-nginx $NEED >/dev/null
         python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || zypper --non-interactive --quiet \
             install -y python312 >/dev/null || zypper --non-interactive --quiet install -y python311 >/dev/null ;;
+    alpine)
+        # iproute2 gives `ss` (Mas reads /proc/net without it), procps `pgrep`, tar a GNU tar for the copy below.
+        # shellcheck disable=SC2086
+        apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar $NEED >/dev/null ;;
 esac
 PYTHON=""
 for candidate in python3.13 python3.12 python3.11 python3; do
@@ -113,7 +142,7 @@ if [ ! -d /etc/nginx/sites-enabled ]; then
         sed -i '0,/^[[:space:]]*http[[:space:]]*{/s//&\n    include \/etc\/nginx\/conf.d\/*.conf;/' /etc/nginx/nginx.conf
     fi
 fi
-systemctl enable --now --quiet nginx 2>/dev/null || true
+svc enable nginx 2>/dev/null || true
 
 # SELinux (Fedora, RHEL…): nginx may then talk to the apps on 127.0.0.1 and serve the files under /srv/mas.
 if command -v selinuxenabled >/dev/null && selinuxenabled; then
@@ -124,7 +153,7 @@ if command -v selinuxenabled >/dev/null && selinuxenabled; then
     fi
 fi
 # firewalld (Fedora, RHEL, openSUSE): open HTTP and HTTPS.
-if command -v firewall-cmd >/dev/null && systemctl is-active --quiet firewalld; then
+if command -v firewall-cmd >/dev/null && svc active firewalld; then
     firewall-cmd --quiet --permanent --add-service=http --add-service=https && firewall-cmd --quiet --reload || true
 fi
 
@@ -167,7 +196,7 @@ if [ ! -f "$ETC/config.toml" ]; then
     log "Writing $ETC/config.toml"
     install -m 600 /dev/null "$ETC/config.toml"
     cat > "$ETC/config.toml" <<'EOF'
-# Mas configuration. Restart after changes: systemctl restart mas
+# Mas configuration. Restart after changes: systemctl restart mas (OpenRC: rc-service mas restart)
 
 [server]
 port = 7070
@@ -209,15 +238,25 @@ if [ -z "$(mas user list 2>/dev/null)" ]; then
     mas user create "$ADMIN"
 fi
 
-# -- systemd ------------------------------------------------------------------
-log "Installing mas.service"
-if [ -f /etc/systemd/system/mas.service ] && ! cmp -s "$SRC/deploy/mas.service" /etc/systemd/system/mas.service; then
-    cp /etc/systemd/system/mas.service "/etc/systemd/system/mas.service.mas-bak-$STAMP"
+# -- service ------------------------------------------------------------------
+if [ "$INIT" = systemd ]; then
+    log "Installing mas.service"
+    if [ -f /etc/systemd/system/mas.service ] && ! cmp -s "$SRC/deploy/mas.service" /etc/systemd/system/mas.service; then
+        cp /etc/systemd/system/mas.service "/etc/systemd/system/mas.service.mas-bak-$STAMP"
+    fi
+    install -m 644 "$SRC/deploy/mas.service" /etc/systemd/system/mas.service
+    systemctl daemon-reload
+    systemctl enable --quiet mas
+    systemctl restart mas
+else
+    log "Installing /etc/init.d/mas (OpenRC)"
+    if [ -f /etc/init.d/mas ] && ! cmp -s "$SRC/deploy/mas.openrc" /etc/init.d/mas; then
+        cp /etc/init.d/mas "/etc/init.d/mas.mas-bak-$STAMP"
+    fi
+    install -m 755 "$SRC/deploy/mas.openrc" /etc/init.d/mas
+    rc-update add mas default >/dev/null
+    rc-service mas restart >/dev/null 2>&1 || rc-service mas start
 fi
-install -m 644 "$SRC/deploy/mas.service" /etc/systemd/system/mas.service
-systemctl daemon-reload
-systemctl enable --quiet mas
-systemctl restart mas
 
 # -- nginx + certificate ------------------------------------------------------
 if [ "$WITH_NGINX" -eq 1 ]; then
@@ -261,7 +300,7 @@ if [ "$WITH_NGINX" -eq 1 ] && [ -n "$DOMAIN" ]; then
         if [ -n "$BACKUP" ]; then mv "$BACKUP" "$NGINX_CONF"; else rm -f "$NGINX_CONF" ${NGINX_LINK:+"$NGINX_LINK"}; fi
         die "nginx -t failed, previous configuration restored, nginx NOT reloaded"
     fi
-    systemctl reload nginx
+    svc reload nginx
     URL="https://$DOMAIN"
 else
     URL=""
@@ -269,14 +308,18 @@ fi
 
 # -- done ---------------------------------------------------------------------
 sleep 1
-systemctl is-active --quiet mas || warn "mas.service is not running: journalctl -u mas -n 50"
+if [ "$INIT" = systemd ]; then
+    svc active mas || warn "mas.service is not running: journalctl -u mas -n 50"
+else
+    svc active mas || warn "mas is not running: tail -n 50 /var/log/mas.log"
+fi
 mas --version 2>/dev/null || true
 log "Mas is installed"
 if [ -n "$URL" ]; then
     echo "    Dashboard: $URL"
 else
     echo "    Dashboard (no domain): from your PC run"
-    echo "      ssh -L 7070:127.0.0.1:7070 $(logname 2>/dev/null || echo user)@$(hostname -I | awk '{print $1}')"
+    echo "      ssh -L 7070:127.0.0.1:7070 $(logname 2>/dev/null || echo user)@$( (hostname -I 2>/dev/null || hostname -i) | awk '{print $1}')"
     echo "    then open http://localhost:7070"
 fi
 echo "    CLI: mas --help   (mas scan, mas logs <service>, mas restart <service>, mas history…)"

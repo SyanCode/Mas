@@ -236,6 +236,7 @@ class Host:
         code, or None if the binary is missing. ``env`` replaces the environment."""
         # mas.service runs with UMask=0077; built files must stay readable by nginx/php-fpm.
         extra = {"umask": 0o022} if os.name == "posix" else {}
+        argv = self._argv(argv)
         try:
             proc = subprocess.Popen(
                 argv, cwd=self.real(cwd) if cwd else None, env=env, stdin=subprocess.DEVNULL,
@@ -253,8 +254,22 @@ class Host:
                 return 124
         return proc.wait()
 
+    @property
+    def init_system(self) -> str:
+        """"systemd", "openrc" or "unknown" (mas.platform.detect_init), found once."""
+        if getattr(self, "_init", None) is None:
+            from mas.platform import detect_init
+            self._init = detect_init(self)
+        return self._init
+
+    def _argv(self, argv: list[str]) -> list[str]:
+        """Commands are written for systemd + Docker: on OpenRC or Podman they are translated."""
+        from mas.platform import translate_argv
+        return translate_argv(list(argv), self.init_system)
+
     def run(self, argv: list[str], timeout: float | None = None) -> CommandResult | None:
         """Run a command. Returns None when the binary is missing or times out."""
+        argv = self._argv(argv)
         try:
             proc = subprocess.run(
                 argv,
@@ -278,9 +293,18 @@ class Host:
 
     # -- docker ----------------------------------------------------------
 
+    @property
+    def docker_socket(self) -> str | None:
+        """Docker's API socket, or Podman's Docker-compatible one (mas.platform.DOCKER_SOCKETS)."""
+        from mas.platform import docker_socket
+        return docker_socket(self)
+
+    def has_docker(self) -> bool:
+        return self.docker_socket is not None
+
     def docker_request(self, method: str, api_path: str, timeout: float | None = None, body: dict | None = None) -> bytes:
         """Call the Docker Engine API over the unix socket. Raises on failure."""
-        conn = _UnixHTTPConnection(str(self.real(DOCKER_SOCKET)), timeout or self.timeout)
+        conn = _UnixHTTPConnection(str(self.real(self.docker_socket or DOCKER_SOCKET)), timeout or self.timeout)
         try:
             if body is None:
                 conn.request(method, api_path)
@@ -376,7 +400,7 @@ class FixtureHost(Host):
         return 0
 
     def docker_request(self, method: str, api_path: str, timeout: float | None = None, body: dict | None = None) -> bytes:
-        if not self.exists(DOCKER_SOCKET):
+        if not self.has_docker():
             raise FileNotFoundError(DOCKER_SOCKET)
         if method != "GET":
             self.executed.append(["docker-api", method, api_path] + ([json.dumps(body, sort_keys=True)] if body else []))

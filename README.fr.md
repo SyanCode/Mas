@@ -851,6 +851,8 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Cluster** : agents, copies des apps sur plusieurs serveurs, carte en direct, remplacement automatique, promotion.
 - [x] **Ressources et exploitation** : page Ressources, limites mémoire, veille en cas d'inactivité, autoscaling,
       conseils, tout redémarrer à l'identique, mode maintenance.
+- [x] **Autres systèmes** : OpenRC (Alpine, Gentoo, Artix) en plus de systemd, Podman en plus de Docker, ports lus dans `/proc/net` sans `ss`, routes HAProxy et Traefik (fichiers et labels de conteneurs) ; `mas platform` et la carte *Ce serveur* de la page Santé disent ce qui marche sur la machine.
+- [x] **Revue de sécurité (décembre 2026)** : un jeton d'API ne peut plus rejoindre un serveur du cluster, changer le serveur SMTP, les cibles de notification, restaurer une sauvegarde CMS ni modifier les commandes de build ; les journaux de build masquent les variables ; webhooks sans adresse privée ni redirection.
 - [ ] Prochainement : déploiements de prévisualisation par pull request, codes de récupération pour la 2FA, notifications.
 
 ## Licence

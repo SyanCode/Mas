@@ -23,6 +23,7 @@ class Manager(str, Enum):
     CADDY = "caddy"  # the same for Caddy
     PHP_FPM = "php-fpm"
     SYSTEMD = "systemd"
+    OPENRC = "openrc"  # a service of OpenRC (Alpine, Gentoo), driven with rc-service
     PM2 = "pm2"
     DOCKER = "docker"
     UNKNOWN = "unknown"

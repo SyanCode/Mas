@@ -21,6 +21,8 @@ CONFIRM_ACTIONS = {"stop", "restart", "disable"}  # the UI and CLI ask before th
 ALLOWED: dict[Manager, tuple[str, ...]] = {
     # enable / disable: started at boot or not (systemctl enable|disable, the service keeps running).
     Manager.SYSTEMD: ("start", "stop", "restart", "reload", "enable", "disable"),
+    # enable / disable: in the default runlevel or not (rc-update add|del).
+    Manager.OPENRC: ("start", "stop", "restart", "reload", "enable", "disable"),
     Manager.PM2: ("start", "stop", "restart", "reload"),
     # enable / disable: started again with Docker (restart policy unless-stopped) or never (no)
     Manager.DOCKER: ("start", "stop", "restart", "enable", "disable"),
@@ -36,6 +38,7 @@ CONFIG_TESTS = {Manager.APACHE: (["apachectl", "configtest"], ["apache2ctl", "co
 
 UNIT_RE = re.compile(r"^[A-Za-z0-9@._:-]+\.service$")
 PM2_NAME_RE = re.compile(r"^[A-Za-z0-9._@-]+$")
+RC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._:+-]*$")
 CONTAINER_RE = re.compile(r"^[0-9a-f]{12,64}$")
 ACTION_TIMEOUT = 90.0
 
@@ -61,7 +64,7 @@ def available_actions(svc: Service) -> list[str]:
     allowed = ALLOWED.get(svc.manager, ())
     if svc.manager == Manager.PHP_FPM and not svc.unit:
         return []
-    if svc.manager in (Manager.SYSTEMD, Manager.PM2, Manager.DOCKER) and not (svc.unit or svc.container_id):
+    if svc.manager in (Manager.SYSTEMD, Manager.OPENRC, Manager.PM2, Manager.DOCKER) and not (svc.unit or svc.container_id):
         return []
     return list(allowed)
 
@@ -92,6 +95,11 @@ def nginx_reload(host: Host) -> ActionResult:
 def _command(host: Host, svc: Service, action: str) -> list[str]:
     if svc.manager in (Manager.SYSTEMD, Manager.PHP_FPM):
         return ["systemctl", action, _check(UNIT_RE, svc.unit, "systemd unit")]
+    if svc.manager == Manager.OPENRC:
+        name = _check(RC_NAME_RE, svc.unit, "OpenRC service")
+        if action in ("enable", "disable"):
+            return ["rc-update", "add" if action == "enable" else "del", name, "default"]
+        return ["rc-service", name, action]
     if svc.manager == Manager.PM2:
         name = _check(PM2_NAME_RE, svc.unit, "pm2 app name")
         user = next((u for u in load_users(host).values() if u.name == svc.user), None)

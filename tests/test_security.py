@@ -114,3 +114,72 @@ def test_generated_units_are_sandboxed():
     for directive in ("NoNewPrivileges=yes", "CapabilityBoundingSet=\n", "PrivateDevices=yes", "ProtectHome=yes",
                       "RestrictSUIDSGID=yes", "User=mas-web"):
         assert directive in unit
+
+
+# -- review of December 2026 ---------------------------------------------------------------------------------------
+
+
+def test_release_log_hides_the_app_variables(tmp_path):
+    from mas.deploy import ReleaseLog
+    rlog = ReleaseLog(tmp_path / "1.log")
+    rlog.hide(["s3cr3t-Value!", "production", "short", "a-very-long-plain-word-value"])
+    rlog.line("DB_PASSWORD=s3cr3t-Value! NODE_ENV=production X=short Y=a-very-long-plain-word-value")
+    rlog.close()
+    text = (tmp_path / "1.log").read_text()
+    assert "s3cr3t" not in text and "a-very-long-plain" not in text
+    assert "NODE_ENV=production" in text and "X=short" in text
+
+
+def test_restored_site_rules_and_maintenance_are_checked_again(tmp_path):
+    import json
+
+    from mas.db import Database
+    from mas.maintenance import Maintenance
+    from mas.siterules import SiteRules, nginx_rules
+    db = Database(tmp_path / "mas.db")
+    db.set_setting("siterules:site", json.dumps({"redirects": [
+        {"from": "/a { return 200; }\nlog_format pwn '$arg_x';", "to": "/b", "code": 301}]}))
+    rules = SiteRules.__new__(SiteRules)
+    rules.db = db
+    cfg = rules.get("site")
+    assert cfg["redirects"] == [] and "pwn" not in nginx_rules("site", cfg)
+    db.set_setting("maintenance:site", json.dumps({"page": "default", "allow": ["1.2.3.4;\n} evil {"]}))
+    maint = Maintenance.__new__(Maintenance)
+    maint.db = db
+    assert maint.state("site") is None
+    db.set_setting("maintenance:site", json.dumps({"page": "default", "allow": ["1.2.3.4"]}))
+    assert maint.state("site")["allow"] == ["1.2.3.4/32"]
+
+
+def test_webhooks_never_reach_private_addresses():
+    from mas.notify import internal_address
+    for name, addrs in (("meta", ["169.254.169.254"]), ("lo", ["127.0.0.1"]), ("lan", ["10.1.2.3"]),
+                        ("v6", ["::1"]), ("mapped", ["::ffff:192.168.1.1"])):
+        assert internal_address(name, lambda _n, a=addrs: a), name
+    assert internal_address("169.254.169.254") == "169.254.169.254"
+    assert internal_address("hooks.example.com", lambda _n: ["93.184.216.34"]) is None
+
+
+def test_smtp_password_is_dropped_when_the_server_changes(tmp_path):
+    from mas.config import Config
+    from mas.db import Database
+    from mas.host import Host
+    from mas.notify import Notifier
+    (tmp_path / "secret.key").write_bytes(__import__("cryptography.fernet", fromlist=["Fernet"]).Fernet.generate_key())
+    n = Notifier(Database(tmp_path / "mas.db"), Host(tmp_path), Config(secret_key_path="/secret.key"))
+    base = {"host": "smtp.example.com", "port": 587, "security": "starttls", "user": "u", "from": "a@example.com"}
+    n.set_smtp({**base, "password": "S3cret"})
+    n.set_smtp({**base, "from": "b@example.com"})  # same server: the password stays
+    assert n.smtp(reveal=True)["password"] == "S3cret"
+    n.set_smtp({**base, "host": "evil.example", "security": "none"})
+    assert n.smtp(reveal=True)["password"] == ""
+
+
+def test_supabase_studio_refuses_wide_networks():
+    import pytest
+
+    from mas.supabase import SupabaseError, normalize_networks
+    for wide in (["0.0.0.0/1", "128.0.0.0/1"], ["::/1"], ["10.0.0.0/7"]):
+        with pytest.raises(SupabaseError):
+            normalize_networks(wide)
+    assert normalize_networks(["10.0.0.0/8", "203.0.113.4"]) == ["10.0.0.0/8", "203.0.113.4"]
