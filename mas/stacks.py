@@ -202,10 +202,15 @@ def _mc_console(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
 
 
 def _mc_files(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
+    import stat as stat_mod
     folder = f"{ctx.files}/{_mc_folder(mgr, app, ctx)}"
-    names = sorted(n for n in mgr.host.listdir(folder)) if mgr.host.is_dir(folder) else []
-    shown = [f"{n}  ({(mgr.host.real(f'{folder}/{n}').stat().st_size / 1048576):.1f} MB)"
-             for n in names if mgr.host.is_file(f"{folder}/{n}")]
+    # The server (and the plugins it runs) can put a link there: root never lists what it points to.
+    shown = []
+    if mgr.host.is_dir(folder) and not mgr.host.is_symlink(folder):
+        for n in sorted(mgr.host.listdir(folder)):
+            info = mgr.host.real(f"{folder}/{n}").lstat()
+            if stat_mod.S_ISREG(info.st_mode):
+                shown.append(f"{n}  ({info.st_size / 1048576:.1f} MB)")
     return "\n".join(shown) or f"No file in {_mc_folder(mgr, app, ctx)}/ yet."
 
 

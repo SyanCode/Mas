@@ -411,3 +411,12 @@ Found by an internal review and fixed:
   its login, token or share-password attempts over made-up addresses. The header is now believed only when the local
   connection belongs to root or to a web server's user (www-data, nginx, http, caddy, apache…), read from the `uid`
   column of `/proc/net/tcp`; any other connection is counted under its own loopback address.
+- Off-site copies (S3): the storage is not trusted. Mas follows no redirect it answers (a signed request is never
+  replayed to another host), reads at most 4 MB of any answer that is not a download, and checks that the copy it
+  reads back is the one it sent (the date inside the archive matches its name): a storage that hands back an older
+  copy under a newer name is refused.
+- Ready-made services: the backups of a removed service are moved aside (`<id>.removed-<date>`, nothing deleted)
+  when a new service is created under the same name, so a new image never restores and reads the old data. Forwarding
+  a mail address (`add-alias`), importing poste.io mailboxes and connecting a GitLab as Mas's own are done in the
+  dashboard, never with an API token. The Minecraft plugin list never follows a link the server put in its folder.
+  Known and kept: a write token can create the GitLab runner service, which reaches the Docker socket by design.

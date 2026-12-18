@@ -192,3 +192,21 @@ def test_backups_are_checked_from_the_dashboard_and_every_night(env):
         time.sleep(0.05)
     assert job["error"] is None and "1 files" in job["result"]
     assert client.post("/api/apps/mc/stack/backups/nope/verify", headers=h).status_code == 400
+
+
+def test_a_new_service_with_the_name_of_a_removed_one_does_not_get_its_backups(env, monkeypatch):
+    client, host, db, backups, calls, state, h = env
+    name = backups.backup("mc")
+    assert [b["name"] for b in backups.list("mc")] == [name]
+
+    created = []
+    monkeypatch.setattr(client.app.state.stacks, "create", lambda *a, **k: created.append(a) or {"id": a[1]})
+    # the service still exists: its backups stay where they are
+    client.post("/api/stacks", json={"template": "custom", "id": "mc", "options": {"image": "nginx:alpine"}}, headers=h)
+    assert [b["name"] for b in backups.list("mc")] == [name]
+    db.delete_app("mc")
+    r = client.post("/api/stacks", json={"template": "custom", "id": "mc", "options": {"image": "nginx:alpine"}}, headers=h)
+    assert r.status_code == 200, r.text
+    assert backups.list("mc") == []  # the new service sees none of the old data
+    aside = list(backups.root.glob("mc.removed-*"))
+    assert len(aside) == 1 and (aside[0] / name).exists()  # nothing deleted

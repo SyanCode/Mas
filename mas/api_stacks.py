@@ -34,6 +34,11 @@ class ActionBody(BaseModel):
     values: dict = Field(default_factory=dict)
 
 
+
+# Actions that hand over mail or a connection of Mas: forwarding an address elsewhere (password-reset mails),
+# importing mailboxes from another server, connecting a GitLab as the one Mas uses. A person does them.
+PERSON_ACTIONS = {"add-alias", "import-poste", "connect"}
+
 def register(app: FastAPI, *, db: Database, current_session: Callable, manager: StackManager,
              backups: StackBackups) -> None:
 
@@ -55,6 +60,10 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, manager: 
 
     @app.post("/api/stacks")
     async def create(body: CreateStack, s=Depends(current_session)) -> dict:
+        # The backups of a removed service of the same name stay on disk: a new service (perhaps another image)
+        # must not be able to restore them and read the old data. They are kept aside, out of its reach.
+        if db.get_app(body.id.strip()) is None:
+            await asyncio.to_thread(backups.retire, body.id.strip())
         return await asyncio.to_thread(call, manager.create, body.template, body.id.strip(), body.options,
                                        body.ports, body.domain, s.username)
 
@@ -82,6 +91,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, manager: 
     @app.post("/api/apps/{app_id}/stack/actions/{action}")
     async def action(app_id: str, action: str, body: ActionBody, s=Depends(current_session)) -> dict:
         stack_app(app_id)
+        if action in PERSON_ACTIONS and s.token_id is not None:
+            raise HTTPException(403, f"{action} is done in the dashboard, not with an API token")
         try:
             output = await asyncio.to_thread(call, manager.action, app_id, action, body.values)
         except HTTPException as exc:

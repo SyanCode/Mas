@@ -61,6 +61,17 @@ class _Capped:
         return chunk
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A storage that answers with a redirect is refused: urllib would send the signed request (its Authorization
+    header) to whatever address the answer names, http or private ones included."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001 - urllib's signature
+        return None
+
+
+MAX_ANSWER = 4 * 1024 * 1024  # an answer without a body to download (XML of a multipart upload, versioning…)
+
+
 class OffsiteError(Exception):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
@@ -93,7 +104,7 @@ def sign_v4(method: str, url: str, headers: dict[str, str], payload_hash: str, a
 class Offsite:
     def __init__(self, db: Database, notifier: Notifier) -> None:
         self.db, self.notifier = db, notifier
-        self.opener = urllib.request.urlopen  # replaced in tests
+        self.opener = urllib.request.build_opener(_NoRedirect).open  # replaced in tests
         self.work_dir = WORK_DIR
         self._checking = threading.Lock()  # one read-back at a time: two would download the same copy twice
 
@@ -187,7 +198,10 @@ class Offsite:
                         while chunk := capped.read(1024 * 1024):
                             sink.write(chunk)
                     return dict(getattr(resp, "headers", None) or {}), b""
-                return dict(getattr(resp, "headers", None) or {}), resp.read() if hasattr(resp, "read") else b""
+                body = resp.read(MAX_ANSWER + 1) if hasattr(resp, "read") else b""
+                if len(body) > MAX_ANSWER:
+                    raise OffsiteError("the storage answered more than expected")
+                return dict(getattr(resp, "headers", None) or {}), body
         except urllib.error.HTTPError as exc:
             raise OffsiteError(f"the storage answered {exc.code}", exc.code) from None
         except OSError as exc:
@@ -310,6 +324,12 @@ class Offsite:
                     manifest = selfbackup.inspect(plain)
                 except selfbackup.SelfBackupError as exc:
                     raise OffsiteError(str(exc)) from None
+                # Every copy is sealed with the same key: whoever can write the bucket could put an older, genuine
+                # copy under the newest name. The archive says when it was made, and its name too.
+                stamp = re.match(r"mas-(\d{8}-\d{6})\.tar\.gz", name)
+                if stamp and manifest.get("created") != stamp.group(1):
+                    raise OffsiteError(f"this copy is not the one Mas sent: it holds the backup of "
+                                       f"{str(manifest.get('created'))[:20]}, not of {stamp.group(1)}")
         except (OffsiteError, EnvError, OSError) as exc:
             result = {"at": now, "name": name, "ok": False, "error": str(exc)[:300]}
             self.db.set_setting(VERIFIED, json.dumps(result))

@@ -731,3 +731,37 @@ def test_compose_values_are_never_interpolated_and_console_takes_no_options():
     assert _mc_console(Mgr(), {}, None, {"command": "/say hi"}) == "rcon-cli say hi"
     with pytest.raises(StackError):
         _mc_console(Mgr(), {}, None, {"command": "--host=attacker.example"})
+
+
+def test_the_plugin_list_never_follows_a_link_out_of_the_server_folder(tmp_path):
+    from mas.stacks import _mc_files
+
+    host = FixtureHost(tmp_path)
+    c = ctx("minecraft", {"eula": True}, secrets={"rcon": "x"}, ports={"game": 25565})
+    c.files = "/srv/mas/stacks/y/data"
+    host.makedirs("/srv/mas/stacks/y/data/plugins")
+    host.makedirs("/root/secret-folder")
+    host.write_bytes("/root/secret-folder/id_rsa", b"key")
+    host.real("/srv/mas/stacks/y/data/plugins/peek.jar").symlink_to(host.real("/root/secret-folder/id_rsa"))
+
+    class Mgr:
+        pass
+    mgr = Mgr()
+    mgr.host = host
+    mgr.template_of = lambda app: (None, {})
+    assert "peek.jar" not in _mc_files(mgr, {}, c, {})  # a link inside the folder is not shown
+    plugins = host.real("/srv/mas/stacks/y/data/plugins")
+    plugins.joinpath("peek.jar").unlink()
+    plugins.rmdir()
+    plugins.symlink_to(host.real("/root/secret-folder"))  # the whole folder made a link by the server
+    assert "id_rsa" not in _mc_files(mgr, {}, c, {})
+
+
+def test_a_token_cannot_forward_mail_import_mailboxes_or_connect_gitlab(env):
+    client, host, db, deployer, h = env
+    r = client.post("/api/stacks", json={"template": "custom", "id": "box", "options": {"image": "nginx:alpine"}}, headers=h)
+    assert r.status_code == 200, r.text
+    t = _token(client, db)
+    for action in ("add-alias", "import-poste", "connect"):
+        r = client.post(f"/api/apps/box/stack/actions/{action}", json={"values": {}}, headers=t)
+        assert r.status_code == 403 and "dashboard" in r.json()["detail"], action

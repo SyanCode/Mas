@@ -242,6 +242,7 @@ def test_the_last_copy_is_read_back_decrypted_and_checked(tmp_path, monkeypatch)
     assert not off.verify_tick()  # checked this week already
 
     (url,) = [u for u in store if u.endswith(".enc")]
+    old_copy = store[url]
     store[url] = store[url][:-40]  # the storage lost the end of it
     r = client.post("/api/self-backup/remote/verify", headers=h)
     assert r.status_code == 400 and "cut short" in r.json()["detail"]
@@ -249,6 +250,38 @@ def test_the_last_copy_is_read_back_decrypted_and_checked(tmp_path, monkeypatch)
     assert c.title == "The last remote copy could not be read back"
     seven_days_later = json.loads(db.get_setting("selfbackup:remote:verified"))["at"] + 7 * 86400 + 1
     assert off.verify_tick(seven_days_later)  # tried again a week later
+
+    # whoever writes the bucket puts an older, genuine copy under the newest name: refused
+    import time as timemod
+    newer = selfbackup.create(source, tmp_path / "out", now=timemod.time() + 3600)
+    off.upload(newer)
+    (new_url,) = [u for u in store if u.endswith(newer.name + ".enc")]
+    good = store[new_url]
+    store[new_url] = old_copy
+    r = client.post("/api/self-backup/remote/verify", headers=h)
+    assert r.status_code == 400 and "not the one Mas sent" in r.json()["detail"], r.text
+    store[new_url] = good
+    assert client.post("/api/self-backup/remote/verify", headers=h).status_code == 200
+
+
+def test_the_storage_cannot_redirect_or_flood_mas(tmp_path):
+    import urllib.request
+
+    from mas.offsite import MAX_ANSWER, Offsite, _NoRedirect
+    req = urllib.request.Request("https://s3.example.com/b/k", headers={"Authorization": "AWS4-HMAC-SHA256 x"})
+    assert _NoRedirect().redirect_request(req, None, 307, "", {}, "http://169.254.169.254/latest") is None
+    off = Offsite.__new__(Offsite)
+
+    class Big:
+        status = 200
+        headers: dict = {}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n=-1): return b"x" * (n if n > 0 else 10 * MAX_ANSWER)
+    off.opener = lambda req, timeout=0: Big()
+    cfg = {"access_key": "a", "secret_key": "s", "region": "r"}
+    with pytest.raises(OffsiteError, match="more than expected"):
+        off._send("GET", "https://s3.example.com/b/?versioning=", b"", cfg)
 
 
 def test_a_service_backup_is_sampled_and_read_back(tmp_path):

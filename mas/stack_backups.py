@@ -48,6 +48,17 @@ class StackBackups:
     def dir(self, app_id: str) -> Path:
         return self.root / app_id
 
+    def retire(self, app_id: str) -> str | None:
+        """Move the backups of a removed service aside (``<id>.removed-<date>``), so that a new service given the
+        same name does not get them. Nothing is deleted. The folder moved, or None."""
+        folder = self.dir(app_id)
+        if not folder.is_dir() or folder.is_symlink() or not any(folder.iterdir()):
+            return None
+        aside = self.root / f"{app_id}.removed-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        folder.rename(aside)
+        log.info("backups of the removed service %s kept in %s", app_id, aside)
+        return str(aside)
+
     def list(self, app_id: str) -> list[dict]:
         folder = self.dir(app_id)
         checks = self.checks().get(app_id) or {}
