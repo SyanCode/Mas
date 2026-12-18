@@ -18,6 +18,7 @@ address only. The token is kept encrypted in the database (the same key as the a
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -283,10 +284,13 @@ class GitLab:
     def ensure_hook(self, repo: str, url: str, secret: str) -> bool:
         """The webhook of a project pointing to Mas (push and merge request events); True when it was added."""
         hooks = self._req("GET", f"{self._p(repo)}/hooks") or []
-        if any(h.get("url") == url for h in hooks):
-            return False
-        self._req("POST", f"{self._p(repo)}/hooks", {"url": url, "token": secret, "push_events": True,
-                                                       "merge_requests_events": True, "enable_ssl_verification": True})
+        settings = {"url": url, "token": secret, "push_events": True, "merge_requests_events": True,
+                    "enable_ssl_verification": True}
+        for h in hooks:
+            if h.get("url") == url:  # GitLab never shows a hook's secret: it is written again (an older one was shared)
+                self._req("PUT", f"{self._p(repo)}/hooks/{int(h['id'])}", settings)
+                return False
+        self._req("POST", f"{self._p(repo)}/hooks", settings)
         return True
 
     def ensure_project(self, path: str, description: str = "") -> dict:
@@ -337,6 +341,12 @@ def forget(db) -> None:
 
 def verify_token(secret: str | None, header: str | None) -> bool:
     return bool(secret and header and hmac.compare_digest(secret, header))
+
+
+def hook_token(secret: str, repo: str) -> str:
+    """The webhook secret of one project, derived from Mas's: whoever reads it in a project's settings can only send
+    events of that project (not a push of another repository, nor a merge request of another project)."""
+    return hmac.new(secret.encode(), f"gitlab-hook:{repo.lower()}".encode(), hashlib.sha256).hexdigest()[:48]
 
 
 # -- webhooks → the shapes the GitHub code handles -------------------------------------------------------

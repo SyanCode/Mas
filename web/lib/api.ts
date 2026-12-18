@@ -752,7 +752,7 @@ export interface RobotRun {
   autonomy: "ask" | "auto" | "read";
   status: "running" | "waiting" | "done" | "failed" | "stopped";
   steps: RobotStep[] | number;
-  pending: { tool: string; app_id: string; detail: string } | null;
+  pending: { tool: string; app_id: string; detail: string; changes?: string } | null;
   summary: string;
   usage?: RobotUsage | null;
   created_at: number;

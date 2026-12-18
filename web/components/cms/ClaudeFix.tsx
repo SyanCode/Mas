@@ -96,6 +96,7 @@ export function ClaudeFix({ preset, title, description, onDone }: { preset: "com
               <div className="space-y-3 rounded-xl border border-amber-400/40 bg-amber-400/10 p-4">
                 <div className="text-sm font-medium">{t("The robot asks your permission")}</div>
                 <p className="break-words font-mono text-xs">{run.pending.detail}</p>
+{run.pending?.changes && <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-black/5 p-2 font-mono text-[11px] dark:bg-white/5">{run.pending.changes}</pre>}
                 <div className="flex flex-wrap gap-2">
                   <Button onClick={() => post(`/robot/runs/${run.id}/decision`, { approve: true })} disabled={busy}><Check />{t("Allow")}</Button>
                   <Button variant="outline" onClick={() => post(`/robot/runs/${run.id}/decision`, { approve: false })} disabled={busy}><X />{t("Refuse")}</Button>

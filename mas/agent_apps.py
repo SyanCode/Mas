@@ -282,6 +282,11 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
             raise
 
     def create(body: CreateBody, s) -> dict:
+        if (body.build_command or "").strip() or (body.start_command or "").strip():
+            # They would run with the variables a person types in later (keys, database passwords): a token never
+            # writes them, as PATCH /api/apps refuses them. The detected defaults are used; a person changes them.
+            raise HTTPException(403, "build and start commands are set in the dashboard, not with an API token: "
+                                     "create the app without them (the defaults detected are used)")
         found = plan(body.repo, body.branch, body.app_id, body.domain)
         if found["conflicts"]:
             raise HTTPException(409, "; ".join(found["conflicts"]))

@@ -355,3 +355,37 @@ def test_a_clock_nothing_keeps_on_time(env):
     host._commands["timedatectl show"] = {"output": show}
     host.write_text("/run/systemd/container", "docker")  # a container's clock is the host's
     assert check_clock(host) == []
+
+
+def test_root_signing_in_over_ssh_with_a_password(env):
+    from mas.health import check_ssh
+    client, host, db, h = env
+    conf = "port 22\npermitrootlogin yes\npasswordauthentication yes\n"
+    host._commands = {"sshd -T": {"output": conf}, "systemd-run *": {"returncode": 0, "output": "ok"},
+                      **host._commands}
+    host.write_text("/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\nPort 22\n")
+    title = "Root can sign in over SSH with a password"
+    # no key for root yet: reported, but no button that could lock the owner out
+    ssh = next(c for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"] if c["title"] == title)
+    assert ssh["action"] is None and "ssh-copy-id" in ssh["fix"]
+    assert fix(client, h, "ssh-root-keys-only", "root").status_code != 200
+
+    host.write_text("/root/.ssh/authorized_keys", "# mine\nssh-ed25519 AAAAC3Nza me@laptop\n")
+    ssh = next(c for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"] if c["title"] == title)
+    assert ssh["action"]["id"] == "ssh-root-keys-only"
+    r = fix(client, h, "ssh-root-keys-only", "root")
+    assert r.status_code == 200 and r.json()["ok"], r.json()
+    run = next(a for a in host.executed if a[0] == "systemd-run")
+    assert "PermitRootLogin prohibit-password" in run[-1] and "sshd -t" in run[-1]
+
+    sockets = __import__("mas.collectors.ports", fromlist=["x"]).ListeningSocket
+    sshd = [sockets(22, "0.0.0.0", "sshd")]
+    host._commands["sshd -T"] = {"output": conf.replace("permitrootlogin yes", "permitrootlogin prohibit-password")}
+    assert check_ssh(host, sshd) == []
+    host._commands["sshd -T"] = {"output": conf.replace("passwordauthentication yes", "passwordauthentication no")}
+    assert check_ssh(host, sshd) == []
+    host._commands["sshd -T"] = {"output": conf}
+    assert check_ssh(host, []) == []  # no sshd listening: nothing to say
+    host.write_text("/etc/ssh/sshd_config", "Port 22\n")  # an old sshd without the folder of extra files
+    [c] = check_ssh(host, sshd)
+    assert c.action is None

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from test_deploy import SHA1, deploy_once, env  # noqa: F401 - the deploy fixtur
 
 from mas import auth, gitlab
 from mas.api import create_app
+from mas.envcrypt import load_fernet
 from mas.config import Config
 from mas.db import Database
 from mas.host import FixtureHost
@@ -90,6 +92,11 @@ def test_the_client_answers_like_the_github_one():
     assert gl.ensure_hook("acme/web", "https://mas.example.com/api/gitlab/webhook", "s3cret") is True
     hook = api.seen[-1][3]
     assert hook["token"] == "s3cret" and hook["merge_requests_events"] and hook["enable_ssl_verification"]
+    # a hook already there is given the new secret (GitLab never shows the old one)
+    api.routes[("GET", "/projects/acme%2Fweb/hooks")] = [{"id": 12, "url": "https://mas.example.com/api/gitlab/webhook"}]
+    api.routes[("PUT", "/projects/acme%2Fweb/hooks/12")] = {}
+    assert gl.ensure_hook("acme/web", "https://mas.example.com/api/gitlab/webhook", "n3w") is False
+    assert api.seen[-1][:2] == ("PUT", "/projects/acme%2Fweb/hooks/12") and api.seen[-1][3]["token"] == "n3w"
     api.routes[("POST", "/projects/acme%2Fweb/statuses/" + "d" * 40)] = {}
     gl.create_check_run(None, "acme/web", "d" * 40, "Mas deploy", "failure", "Deployment failed", "x")
     assert api.seen[-1][3] == {"state": "failed", "name": "Mas deploy", "description": "Deployment failed"}
@@ -208,12 +215,26 @@ def test_connect_webhook_deploy_and_merge_request_preview(api, monkeypatch):
     assert db.get_app("web")["source"] == "gitlab" and r.json()["webhook"] == {"ok": True, "added": True}
     secret = hooks[0][2]
     assert hooks[0][0] == "acme/front/web" and hooks[0][1].endswith("/api/gitlab/webhook")
+    shared = gitlab.load(db, load_fernet(app.state.host, Config().secret_key_path))["secret"]
+    assert secret == gitlab.hook_token(shared, "acme/front/web") != shared  # a secret of this project only
 
     # the webhook: the token is checked, a push deploys, a replay is refused
     push = {"ref": "refs/heads/main", "after": "a" * 40, "user_username": "ann",
             "project": {"path_with_namespace": "acme/front/web"}, "commits": []}
     head = {"X-Gitlab-Event": "Push Hook", "X-Gitlab-Token": secret, "X-Gitlab-Event-UUID": "u1"}
     assert client.post("/api/gitlab/webhook", json=push, headers={**head, "X-Gitlab-Token": "nope"}).status_code == 401
+    # the secret of another project cannot send this project's events
+    other = gitlab.hook_token(shared, "acme/other")
+    assert client.post("/api/gitlab/webhook", json=push, headers={**head, "X-Gitlab-Token": other}).status_code == 401
+    # the secret shared by every project (a hook of an older Mas): refused, and the hook is given its own
+    hooks.clear()
+    r = client.post("/api/gitlab/webhook", json=push, headers={**head, "X-Gitlab-Token": shared, "X-Gitlab-Event-UUID": "old"})
+    assert r.status_code == 401 and "renewed" in r.json()["detail"]
+    for _ in range(50):
+        if hooks:
+            break
+        time.sleep(0.05)
+    assert hooks and hooks[0][0] == "acme/front/web" and hooks[0][2] == secret
     out = client.post("/api/gitlab/webhook", json=push, headers=head).json()
     assert out["deployed"] == ["web"] and enqueued[-1] == ("web", "push", "gitlab:ann", "a" * 40)
     assert client.post("/api/gitlab/webhook", json=push, headers=head).status_code == 409

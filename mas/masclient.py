@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+# The ids that tools put in a path come from the model, so from whatever text it read (logs, pages, mails): a "..",
+# "?", "#" or "%" would turn one route into another (".../compliance/run" into "/api/services/x/actions/stop").
+UNSAFE_PATH = re.compile(r"[?#%\\\s]|(^|/)\.{1,2}(/|$)")
 
 
 class MasError(Exception):
@@ -31,6 +36,8 @@ class MasClient:
 
     async def request(self, method: str, path: str, *, params: dict | None = None,
                       json: Any = None, text: bool = False) -> Any:
+        if not path.startswith("/api/") or UNSAFE_PATH.search(path):
+            raise MasError(400, "an id holds characters that are not allowed (/.., ?, #, %, spaces)")
         r = await self._http.request(method, path, params=params, json=json)
         if r.status_code >= 400:
             try:

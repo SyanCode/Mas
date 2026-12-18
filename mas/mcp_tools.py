@@ -347,11 +347,11 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
             return await _wait(m, app_id, rid, wait)
 
     @mcp.tool(annotations=ACT)
-    async def update_app(ctx: Context, app_id: str, branch: str | None = None, domain: str | None = None,
+    async def update_app(ctx: Context, app_id: str, domain: str | None = None,
                          root_dir: str | None = None, auto_deploy: bool | None = None) -> dict:
-        """Change the settings of an app (only the fields given). Build and start commands and environment
-        variables are changed by a person in the dashboard (a command runs with the app's secrets)."""
-        body = {k: v for k, v in {"branch": branch, "domain": domain, "root_dir": root_dir,
+        """Change the settings of an app (only the fields given). The branch, build and start commands and
+        environment variables are changed by a person in the dashboard (they run with the app's secrets)."""
+        body = {k: v for k, v in {"domain": domain, "root_dir": root_dir,
                                   "auto_deploy": auto_deploy}.items() if v is not None}
         if not body:
             raise ToolError("nothing to change")
@@ -373,13 +373,13 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
                                           open_world_hint=False))
     async def create_app(ctx: Context, repo: str, branch: str, app_id: str, domain: str | None = None,
                          type: Literal["node", "nextjs", "static", "python", "php"] | None = None,
-                         build_command: str | None = None, start_command: str | None = None,
                          root_dir: str = "", auto_deploy: bool = True) -> dict:
         """Create an app from a GitHub repository (run plan_app first). Mas fills only non-secret defaults;
         missing variables leave the app waiting for a human. Adds DNS records through a connected registrar
-        (never replacing one), or returns the records to create."""
+        (never replacing one), or returns the records to create. The build and start commands are the detected
+        defaults; a person changes them in the dashboard."""
         body = {"repo": repo, "branch": branch, "app_id": app_id, "domain": domain, "type": type,
-                "build_command": build_command, "start_command": start_command, "root_dir": root_dir,
+                "root_dir": root_dir,
                 "auto_deploy": auto_deploy}
         async with mas(ctx) as m:
             return await _call(m.post("/api/agent/apps", json={k: v for k, v in body.items() if v is not None}))

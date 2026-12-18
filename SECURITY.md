@@ -420,3 +420,21 @@ Found by an internal review and fixed:
   a mail address (`add-alias`), importing poste.io mailboxes and connecting a GitLab as Mas's own are done in the
   dashboard, never with an API token. The Minecraft plugin list never follows a link the server put in its folder.
   Known and kept: a write token can create the GitLab runner service, which reaches the Docker socket by design.
+- Review of the deploys, webhooks and AI paths (December 2026):
+  - nginx no longer follows a link in a release to a file of another user (`disable_symlinks if_not_owner`): a
+    repository cannot serve another app's code or `config.php` through a symlink.
+  - Adopted folders: Mas refuses to build a folder that belongs to root (the repository's scripts would run as root),
+    and the code host's token never reaches the folder's user: root fetches into a clean folder of its own, the user
+    fetches from it with no token.
+  - GitLab: each project's webhook has its own secret (derived from Mas's), so a project's secret only sends that
+    project's events. A hook of an older Mas is given its own secret at its first delivery (that one is refused).
+  - API tokens can no longer change an app's branch, nor set build or start commands when creating an app (they run
+    with the variables a person types in later). The MCP client refuses ids holding `..`, `?`, `#`, `%` or spaces,
+    so an injected id cannot turn one route into another.
+  - The robot never writes what the build or the tools run (`package.json`, lock files, `*.config.js`, `scripts/`,
+    requirements, CI files, shell scripts…), and the person who allows a commit sees the diff. Known and kept: in
+    `auto` mode the robot still changes the site's own code, which the build runs with the app's variables; keep
+    `ask` mode for a site whose variables hold secrets that matter.
+  - Build logs hide every value of a variable named like a secret (`*PASSWORD*`, `*TOKEN*`, `*KEY*`…), however short.
+  - Health: root signing in over SSH with a password is reported; the one-click fix (only offered when root has an
+    SSH key) writes `PermitRootLogin prohibit-password` in `sshd_config.d`, checked by `sshd -t` and `sshd -T`.

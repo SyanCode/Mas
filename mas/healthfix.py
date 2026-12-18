@@ -47,6 +47,12 @@ ACTIONS: dict[str, dict] = {
                           "confirm": "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https "
                                      "services of the default zone, kept after a reboot; ufw: allow 80/tcp and "
                                      "443/tcp). Nothing else is opened."},
+    "ssh-root-keys-only": {"label": "Refuse root's password over SSH", "danger": True,
+                           "confirm": "Mas writes PermitRootLogin prohibit-password in "
+                                      "/etc/ssh/sshd_config.d/00-mas-root.conf and reloads sshd: root signs in with "
+                                      "its SSH key only. Open sessions stay open. Check first that the key in "
+                                      "/root/.ssh/authorized_keys is yours and on this computer. sshd checks the "
+                                      "file first; nothing changes if it refuses it."},
     "updates-auto": {"label": "Install security updates automatically", "danger": False,
                      "confirm": "Debian and Ubuntu: unattended-upgrades is installed and turned on (security updates "
                                 "only, every day). Fedora, RHEL and Amazon Linux: dnf-automatic is installed, set to "
@@ -85,6 +91,20 @@ echo 'vm.swappiness = 10' > /etc/sysctl.d/99-mas-swap.conf
 sysctl -q -w vm.swappiness=10 || true
 swapon --show
 """
+SSH_ROOT_SCRIPT = r"""set -e
+f=/etc/ssh/sshd_config.d/00-mas-root.conf
+printf '# Written by Mas: root signs in with an SSH key only.\nPermitRootLogin prohibit-password\n' > "$f"
+chmod 644 "$f"
+if ! sshd -t; then rm -f "$f"; echo "sshd refused the setting: nothing changed"; exit 1; fi
+case "$(sshd -T | awk 'tolower($1)=="permitrootlogin" {print $2; exit}')" in
+  prohibit-password|without-password) ;;  # (sshd -T prints the older name)
+  *) rm -f "$f"; echo "another file of /etc/ssh decides first: nothing changed"; exit 1 ;;
+esac
+systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || rc-service sshd reload 2>/dev/null \
+  || { echo "saved, but sshd could not be reloaded: it applies at its next restart"; exit 0; }
+echo "root now signs in with its SSH key only"
+"""
+
 AUTO_UPDATES_SCRIPTS = {
     "debian": """set -e
 export DEBIAN_FRONTEND=noninteractive
@@ -180,6 +200,15 @@ class HealthFixer:
         # through systemd-run: mas.service cannot write /etc
         ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c", script], timeout=600)
         return {"ok": ok, "output": tail(out) or ("security updates are now automatic" if ok else "failed")}
+
+    def _ssh_root_keys_only(self, _target: str) -> dict:
+        from mas.health import root_has_ssh_key
+        if not root_has_ssh_key(self.host):
+            raise FixError("root has no SSH key anymore: add yours first, or you could be locked out")
+        # through systemd-run: mas.service cannot write /etc (on OpenRC, run as is)
+        ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c", SSH_ROOT_SCRIPT],
+                            timeout=60)
+        return {"ok": ok, "output": tail(out) or ("done" if ok else "failed")}
 
     def _clock_ntp(self, _target: str) -> dict:
         ok, out = self._run(["timedatectl", "set-ntp", "true"], timeout=60)

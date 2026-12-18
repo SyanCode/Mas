@@ -674,6 +674,48 @@ def check_clock(host: Host) -> list[Check]:
                   "Install chrony or systemd-timesyncd, then: sudo timedatectl set-ntp true")]
 
 
+def ssh_settings(host: Host) -> dict[str, str] | None:
+    """The settings sshd really uses (``sshd -T``: every included file read, the first value kept), or None."""
+    res = host.run(["sshd", "-T"], timeout=15)
+    if res is None or not res.ok:
+        return None
+    out = {}
+    for line in res.stdout.splitlines():
+        key, _, value = line.strip().partition(" ")
+        out.setdefault(key.lower(), value.strip().lower())
+    return out
+
+
+def root_has_ssh_key(host: Host) -> bool:
+    keys = host.read_text("/root/.ssh/authorized_keys") or ""
+    return any(re.match(r"(ssh-|ecdsa-|sk-)", line.strip()) for line in keys.splitlines())
+
+
+def sshd_reads_dropins(host: Host) -> bool:
+    conf = host.read_text("/etc/ssh/sshd_config") or ""
+    return re.search(r"(?mi)^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*$", conf) is not None
+
+
+def check_ssh(host: Host, sockets: list[ListeningSocket]) -> list[Check]:
+    """Root reachable over SSH with a password is what bots guess all day long."""
+    if not any((s.process or "").startswith("sshd") for s in sockets):
+        return []
+    conf = ssh_settings(host)
+    if not conf or conf.get("permitrootlogin") != "yes" or conf.get("passwordauthentication") != "yes":
+        return []
+    detail = ("Anyone on the internet can try root's password over SSH, and bots do it all day long: one guessed "
+              "password gives the whole server.")
+    if root_has_ssh_key(host) and sshd_reads_dropins(host):
+        return [Check("warning", "platform", "Root can sign in over SSH with a password",
+                      detail + " Root already has an SSH key: refusing its password keeps that key working.",
+                      "PermitRootLogin prohibit-password in /etc/ssh/sshd_config, then: sudo systemctl reload sshd",
+                      action="ssh-root-keys-only", target="root")]
+    return [Check("warning", "platform", "Root can sign in over SSH with a password",
+                  detail + " Add your SSH key to root (or sign in with a user that has sudo) before refusing it.",
+                  "ssh-copy-id root@this-server, then PermitRootLogin prohibit-password in /etc/ssh/sshd_config "
+                  "and: sudo systemctl reload sshd")]
+
+
 def run_checks(host: Host, config: Config | None = None, dns: bool = True, public_ip: str | None = None,
                db=None) -> list[Check]:
     ctx = ScanContext(host, config or Config())
@@ -698,6 +740,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             "dodged. Writing them again takes a few seconds and changes nothing else.",
             fix=f"sudo mas front {front['server']}"))
     checks += check_platform(host) + check_firewall(host) + check_updates(host) + check_clock(host)
+    checks += check_ssh(host, sockets)
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db)

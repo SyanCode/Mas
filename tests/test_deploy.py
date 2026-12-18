@@ -358,9 +358,22 @@ def test_adopted_app_updates_in_place(env):
                   port=3000, mode="adopted", service_id="app.example.com", path="/home/alice/apps/web")
     env["set_sha"](SHA2)
     rid = db.create_release("webapp", "push", "github:alice", SHA2)
+    assert not deployer.run(rid)  # a folder of root: its repository's scripts would build as root
+    assert "belongs to root" in db.get_release(rid)["error"]
+
+    from mas.collectors.processes import load_users
+    alice = next(u.uid for u in load_users(host).values() if u.name == "alice")
+    host.owner_uid = lambda path: alice
+    calls.clear()
+    rid = db.create_release("webapp", "push", "github:alice", SHA2)
     assert deployer.run(rid), deployer.log_path("webapp", rid).read_text()
     argvs = [a for a, _ in calls]
     assert any(a[-3:] == ["reset", "--hard", "FETCH_HEAD"] for a in argvs)
+    # the token is used by root, in a clean folder; alice's git only fetches from that folder, with no token
+    with_token = [a for a, e in calls if any("AUTHORIZATION" in str(v).upper() for v in (e or {}).values())]
+    assert with_token and all(a[0] == "git" and "runuser" not in a for a in with_token)
+    assert any(a[:4] == ["runuser", "-u", "alice", "--"] and "fetch" in a and "/.fetch-webapp-" in " ".join(a)
+               for a in argvs)
     assert any(a[-2:] == ["restart", "web"] for a in host.executed)  # pm2 restart through the allow-list
     assert not host.exists("/srv/mas/apps/webapp")  # nothing reinstalled
 

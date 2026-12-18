@@ -610,7 +610,8 @@ def register(
     def get_app(app_id: str, s=Depends(current_session)) -> dict:
         return app_payload(find_app(app_id), db, s) | {"releases": db.list_releases(app_id, 30)}
 
-    TOKEN_LOCKED_FIELDS = {"build_command", "start_command", "repo", "installation_id", "source"}
+    # branch: any branch of the repository (a contributor's, a bot's) would run with the production variables.
+    TOKEN_LOCKED_FIELDS = {"build_command", "start_command", "repo", "installation_id", "source", "branch"}
 
     @app.patch("/api/apps/{app_id}")
     def patch_app(app_id: str, body: PatchApp, s=Depends(current_session)) -> dict:

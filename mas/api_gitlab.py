@@ -180,7 +180,19 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
             body.extend(chunk)
             if len(body) > MAX_WEBHOOK_BYTES:
                 raise HTTPException(413, "webhook payload too large")
-        if not gl_mod.verify_token(secret(), request.headers.get("x-gitlab-token")):
+        key, header = secret(), request.headers.get("x-gitlab-token")
+        try:
+            payload = json.loads(bytes(body))
+        except ValueError:
+            raise HTTPException(400, "invalid JSON") from None
+        repo = str(((payload.get("project") if isinstance(payload, dict) else None) or {}).get("path_with_namespace") or "")
+        if not key or not repo or not gl_mod.verify_token(gl_mod.hook_token(key, repo), header):
+            if key and repo and gl_mod.verify_token(key, header) and any(
+                    a["repo"] == repo and a.get("source") == "gitlab" for a in db.list_apps()):
+                # A hook of an older Mas, with the secret shared by every project: given its own secret now. This
+                # delivery is refused (anyone holding the shared one could have written it); the next ones pass.
+                asyncio.get_running_loop().run_in_executor(None, ensure_hook, repo, base(request))
+                raise HTTPException(401, "this webhook's secret was renewed: the next delivery is accepted")
             raise HTTPException(401, "invalid token")
         # A captured delivery must not be replayable, with its id or without it (the id is a header like any other).
         delivery = request.headers.get("x-gitlab-event-uuid", "")
@@ -194,10 +206,6 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
         if len(seen) > 4000:
             for k in sorted(seen, key=seen.get)[:2000]:
                 seen.pop(k, None)
-        try:
-            payload = json.loads(bytes(body))
-        except ValueError:
-            raise HTTPException(400, "invalid JSON") from None
         event = request.headers.get("x-gitlab-event", "")
         if event == "Push Hook":
             push = gl_mod.push_event(payload)
@@ -218,7 +226,7 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
         if client is None or not key:
             return None
         try:
-            added = client.ensure_hook(repo, f"{public}/api/gitlab/webhook", key)
+            added = client.ensure_hook(repo, f"{public}/api/gitlab/webhook", gl_mod.hook_token(key, repo))
             return {"ok": True, "added": added}
         except gl_mod.GitLabError as exc:  # no Maintainer right: the person adds it by hand
             return {"ok": False, "error": str(exc)[:300]}

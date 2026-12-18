@@ -94,6 +94,8 @@ SUPABASE_BODY = """
 STATIC_BODY = """
     root @@ROOT@@;
     index index.html;
+    # A link in the release reaches only files of the app's own user: never another app's code or secrets.
+    disable_symlinks if_not_owner from=$document_root;
     location / {
         try_files $uri $uri/ $uri.html =404;
     }
@@ -105,6 +107,8 @@ STATIC_BODY = """
 PHP_BODY = """
     root @@ROOT@@;
     index index.php index.html;
+    # A link in the release reaches only files of the app's own user: never another app's code or secrets.
+    disable_symlinks if_not_owner from=$document_root;
     location / {
         try_files $uri $uri/ /index.php?$query_string;
     }

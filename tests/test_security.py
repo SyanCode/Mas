@@ -129,6 +129,15 @@ def test_release_log_hides_the_app_variables(tmp_path):
     assert "s3cr3t" not in text and "a-very-long-plain" not in text
     assert "NODE_ENV=production" in text and "X=short" in text
 
+    # a short password is still a password: hidden when its name says so
+    rlog = ReleaseLog(tmp_path / "2.log")
+    rlog.hide({"DB_PASSWORD": "hunter2", "ADMIN_PASS": "correcthorsebattery", "NODE_ENV": "production", "MODE": "dark"})
+    rlog.line("DB_PASSWORD=hunter2 ADMIN_PASS=correcthorsebattery NODE_ENV=production MODE=dark")
+    rlog.close()
+    text = (tmp_path / "2.log").read_text()
+    assert "hunter2" not in text and "correcthorse" not in text
+    assert "NODE_ENV=production" in text and "MODE=dark" in text
+
 
 def test_restored_site_rules_and_maintenance_are_checked_again(tmp_path):
     import json

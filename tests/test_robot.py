@@ -509,3 +509,22 @@ def test_ids_cannot_climb_to_another_route(env):
     asyncio.run(go())
     assert not any("stop" in c[1] or "rollback" in c[1] or ".." in c[1] for c in mas.calls)
     assert "unknown app" in json.dumps(pool.opener.seen[1]["messages"])
+
+
+def test_the_robot_never_writes_what_the_build_runs():
+    from mas.robot import changes_of
+    # read: yes; written: never (a page told it to? the build would run it with the site's variables)
+    assert safe_path("package.json") == "package.json"
+    for bad in ("package.json", "web/package-lock.json", "next.config.mjs", "tailwind.config.ts", "scripts/gen.js",
+                ".npmrc", "requirements.txt", "pyproject.toml", "composer.json", ".gitlab-ci.yml", "build.sh",
+                ".husky/pre-commit", ".claude/settings.json", "Makefile", "Dockerfile"):
+        with pytest.raises(ValueError):
+            safe_path(bad, writing=True)
+    for fine in ("app/page.tsx", "src/styles.css", "public/robots.txt", "content/blog/post.md", "public/og.png"):
+        assert safe_path(fine, writing=True) == fine
+    # the person who allows a commit sees what it changes, not only the names of the files
+    shown = changes_of("repo_edit", {"edits": [{"path": "app/page.tsx", "find": "Hello", "replace": "Bonjour"}]})
+    assert shown == "--- app/page.tsx\n- Hello\n+ Bonjour"
+    shown = changes_of("repo_commit", {"files": {"a.md": "one\ntwo", "old.md": None}})
+    assert "+++ a.md\n+ one\n+ two" in shown and "old.md (deleted)" in shown
+    assert len(changes_of("repo_commit", {"files": {f"f{i}.md": "x" * 1500 for i in range(10)}})) < 6100

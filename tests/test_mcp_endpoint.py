@@ -307,3 +307,28 @@ def test_mcp_token_limited_to_an_address(env):
     inside = TestClient(app, client=("203.0.113.9", 4000))
     assert initialize(inside, token).status_code == 200
     assert not call(inside, token, "list_apps").get("isError")
+
+
+def test_an_id_cannot_turn_one_route_into_another():
+    import asyncio
+
+    from mas.masclient import MasClient, MasError
+
+    seen = []
+
+    async def app(scope, receive, send):  # records what would have been called
+        seen.append(scope["path"])
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    async def go(path):
+        async with MasClient(app, "t", None) as m:
+            return await m.post(path)
+
+    for bad in ("/api/cms/sites/../../services/nginx/actions/stop?/compliance/run", "/api/apps/a/%2e%2e/b",
+                "/api/apps/./x", "/api/apps/a#b", "/api/apps/a b"):
+        with pytest.raises(MasError):
+            asyncio.run(go(bad))
+    assert seen == []
+    asyncio.run(go("/api/services/mail/mail-filters/a.b@example.com"))
+    assert seen == ["/api/services/mail/mail-filters/a.b@example.com"]

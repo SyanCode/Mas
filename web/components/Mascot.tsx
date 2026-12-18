@@ -45,6 +45,7 @@ function Approval({ run, busy, withGoal, onDecide }: { run: RobotRun; busy: bool
       <div className="text-xs font-medium text-amber-700 dark:text-amber-300">{t("The robot asks your permission")}</div>
       {withGoal && <div className="mt-0.5 truncate text-[11px] text-zinc-500">{run.goal}</div>}
       <div className="mt-1 text-xs">{run.pending?.detail}</div>
+{run.pending?.changes && <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-black/5 p-2 font-mono text-[11px] dark:bg-white/5">{run.pending.changes}</pre>}
       <div className="mt-2 flex gap-2">
         <Button variant="primary" disabled={busy} onClick={() => onDecide(true)}><Check className="size-3.5" />{t("Allow")}</Button>
         <Button variant="danger" disabled={busy} onClick={() => onDecide(false)}><X className="size-3.5" />{t("Refuse")}</Button>

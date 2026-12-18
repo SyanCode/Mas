@@ -156,6 +156,9 @@ def test_write_token_cannot_move_dns_grant_editors_or_copy_variables_to_previews
     db.create_app("site", name="site", repo="acme/site", branch="main", type="static", mode="managed",
                   domain="site.example.com")
     assert client.put("/api/apps/site/cms/editors", headers=h, json={"user_ids": []}).status_code == 403
+    # another branch (a contributor's, a bot's) would run with the production variables
+    r = client.patch("/api/apps/site", headers=h, json={"branch": "evil"})
+    assert r.status_code == 403 and db.get_app("site")["branch"] == "main"
     r = client.put("/api/apps/site/previews", headers=h, json={"enabled": True, "env": True, "allow": ["203.0.113.4"]})
     assert r.status_code == 403 and "dashboard" in r.json()["detail"]
     # linking an existing Supabase table to a site opens its rows to everyone: a person confirms that

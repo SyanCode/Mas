@@ -365,6 +365,9 @@ def http_health(url: str, host_header: str | None, timeout: float) -> tuple[bool
 # -- logging ---------------------------------------------------------------------
 
 
+SECRET_NAME = re.compile(r"PASS|SECRET|TOKEN|KEY|PRIVATE|CREDENTIAL|AUTH|SALT|DSN|COOKIE|SESSION|SIGN", re.I)
+
+
 class ReleaseLog:
     SECRET_RE = re.compile(r"(x-access-token:|AUTHORIZATION: basic )\S+", re.I)
 
@@ -378,9 +381,15 @@ class ReleaseLog:
     def hide(self, values) -> None:
         """Values never written to the log (the app's variables, which the build gets): a build that prints its
         environment shows *** in their place."""
-        # Plain words ("production", "true") stay readable; anything that looks like a key, a password or a URL goes.
-        found = {str(v) for v in values if v is not None and (len(str(v)) >= 16 or (
-            len(str(v)) >= 8 and not str(v).isalpha()))}
+        # Plain words ("production", "true") stay readable; anything that looks like a key, a password or a URL goes,
+        # and every value of a variable named like a secret (DB_PASSWORD=hunter2), however short.
+        pairs = values.items() if isinstance(values, dict) else ((None, v) for v in values)
+        found = set()
+        for key, v in pairs:
+            v = "" if v is None else str(v)
+            secret_name = key is not None and SECRET_NAME.search(str(key)) is not None
+            if (secret_name and len(v) >= 4) or len(v) >= 16 or (len(v) >= 8 and not v.isalpha()):
+                found.add(v)
         self._secrets = sorted(set(self._secrets) | found, key=len, reverse=True)
 
     def line(self, text: str) -> None:
@@ -1292,7 +1301,7 @@ class Deployer:
         if shared:
             rlog.line(f"project variables: {', '.join(sorted(k for k in shared if k not in env_vars))}")
             env_vars = {**shared, **env_vars}
-        rlog.hide(env_vars.values())
+        rlog.hide(env_vars)
         if app_type in PROXY_TYPES:
             self._exec_start(app, app_type, paths.current)  # fail early if python has no start command
 
@@ -1444,19 +1453,24 @@ class Deployer:
         app_type = ServiceType(app["type"])
         uid = self.host.owner_uid(path)
         owner = next((u.name for u in load_users(self.host).values() if u.uid == uid), "root")
+        if owner == "root":
+            # The build runs the repository's own scripts (npm, pip, composer): never as root, or whoever can push to
+            # the repository owns the server.
+            raise DeployError(f"{path} belongs to root (or to no user of this server): Mas does not build a "
+                              "repository's code as root. Give the folder to the site's user first, e.g. "
+                              f"sudo chown -R www-data: {path}")
         rlog.step(f"Updating {path} in place (as {owner})")
 
         def git(*args: str, env: dict | None = None) -> None:
             self._cmd(rlog, ["git", "-C", self._r(path), *args], env=env, user=owner, timeout=600)
 
         status = self.host.run(["runuser", "-u", owner, "--", "git", "-C", self._r(path), "status", "--porcelain",
-                                "--untracked-files=no"] if owner != "root" else
-                               ["git", "-C", self._r(path), "status", "--porcelain", "--untracked-files=no"])
+                                "--untracked-files=no"])
         if status is None or not status.ok:
             raise DeployError("cannot read the git status of the folder")
         if status.stdout.strip():
             raise DeployError("the folder has uncommitted changes; commit or discard them first:\n" + status.stdout)
-        head = self.host.run(["git", "-C", self._r(path), "rev-parse", "HEAD"])
+        head = self.host.run(["runuser", "-u", owner, "--", "git", "-C", self._r(path), "rev-parse", "HEAD"])
         previous = head.stdout.strip() if head is not None and head.ok else None
 
         if reset_to:
@@ -1470,10 +1484,23 @@ class Deployer:
             self.db.update_release(release["id"], sha=commit["sha"], message=commit["message"],
                                    author=commit["author"])
             rlog.line(f"commit {commit['sha'][:7]} {commit['message']}")
-            git("fetch", "--depth", "50", clone_url(gh, app["repo"]), app["branch"],
-                env=clone_env(gh, gh.token(installation)))
+            # The token never reaches the folder's user (its processes could read it from git's environment, or
+            # send it elsewhere through the folder's git config): root fetches into a clean folder of its own, and
+            # the user fetches from there, with no token.
+            relay = f"{self.config.apps_dir.rstrip('/')}/.fetch-{app['id']}-{release['id']}"
+            self.host.remove(relay)
+            self._mkdir_public(self.config.apps_dir)
+            try:
+                self._cmd(rlog, ["git", "init", "--quiet", "--bare", self._r(relay)])
+                self._cmd(rlog, ["git", "-C", self._r(relay), "fetch", "--quiet", "--depth", "50",
+                                 clone_url(gh, app["repo"]), f"+refs/heads/{app['branch']}:refs/heads/mas-deploy"],
+                          env=clone_env(gh, gh.token(installation)), timeout=600)
+                self._system(rlog, ["chown", "-R", f"{owner}:", self._r(relay)])
+                git("fetch", "--depth", "50", self._r(relay), "mas-deploy")
+            finally:
+                self.host.remove(relay)
             git("reset", "--hard", "FETCH_HEAD")
-        head = self.host.run(["git", "-C", self._r(path), "rev-parse", "HEAD"])
+        head = self.host.run(["runuser", "-u", owner, "--", "git", "-C", self._r(path), "rev-parse", "HEAD"])
         sha = head.stdout.strip() if head is not None and head.ok else release["sha"]
         self.db.update_release(release["id"], sha=sha, path=path)
 
