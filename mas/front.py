@@ -53,10 +53,21 @@ def behind(content: str, port: int) -> str:
     return content.replace("X-Forwarded-Proto $scheme", "X-Forwarded-Proto $mas_forwarded_proto")
 
 
+def _cloudflare() -> list[str]:
+    from mas.cdn import CLOUDFLARE
+    return [str(n) for n in CLOUDFLARE]
+
+
 def caddy_site(names: list[str], port: int) -> str:
+    """X-Real-IP is the address of the connection, whatever the visitor sent (the dashboard goes straight to Mas,
+    which reads it); CF-Connecting-IP is dropped unless the connection comes from Cloudflare (nginx may read it)."""
     return (f"# Written by Mas: {names[0]} → its nginx. Changes are overwritten.\n"
             f"{', '.join(names)} {{\n"
-            f"    reverse_proxy 127.0.0.1:{port}\n"
+            f"    @not_cloudflare not remote_ip {' '.join(_cloudflare())}\n"
+            "    request_header @not_cloudflare -CF-Connecting-IP\n"
+            f"    reverse_proxy 127.0.0.1:{port} {{\n"
+            "        header_up X-Real-IP {remote_host}\n"
+            "    }\n"
             "}\n")
 
 
@@ -64,7 +75,10 @@ def apache_site(names: list[str], port: int, cert: str | None) -> str:
     """Port 80 proxies until a certificate exists (certbot's apache plugin answers its challenge there); then
     80 redirects to 443, which proxies (websockets included)."""
     alias = f"    ServerAlias {' '.join(names[1:])}\n" if len(names) > 1 else ""
-    proxy = (f"    ProxyPreserveHost On\n"
+    cloudflare = " || ".join(f"-R '{n}'" for n in _cloudflare())
+    proxy = ("    RequestHeader set X-Real-IP \"expr=%{REMOTE_ADDR}\"\n"  # never the visitor's own header
+             f"    <If \"! ({cloudflare})\">\n        RequestHeader unset CF-Connecting-IP\n    </If>\n"
+             f"    ProxyPreserveHost On\n"
              f"    ProxyPass / http://127.0.0.1:{port}/ upgrade=websocket\n"
              f"    ProxyPassReverse / http://127.0.0.1:{port}/\n")
     head = f"# Written by Mas: {names[0]} → its nginx. Changes are overwritten.\n"
@@ -255,6 +269,16 @@ def dashboard_domain(host: Host) -> tuple[str | None, str | None]:
             m = re.search(r"server_name\s+([^;\s]+);", text)
             return (m.group(1) if m else None), path
     return None, None
+
+
+def outdated_files(front: Front) -> list[str]:
+    """Files of Mas on the front server written before X-Real-IP was set from the connection."""
+    out = []
+    for f in sorted(front.own_files()):
+        text = front.host.read_text(f) or ""
+        if ("reverse_proxy" in text or "ProxyPass" in text) and "X-Real-IP" not in text:
+            out.append(f)
+    return out
 
 
 def switch(front: Front, deployer, supabase, server: str | None, port: int, mas_port: int, log=print) -> list[str]:

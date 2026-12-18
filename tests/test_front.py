@@ -7,7 +7,7 @@ from test_deploy import SHA1, deploy_once, env  # noqa: F401 - the deploy fixtur
 
 from mas import templates
 from mas.front import (CADDY_IMPORT, CADDYFILE, REALIP_PATH, Front, FrontError, apache_site, behind,
-                       blocking_sites, switch)
+                       blocking_sites, caddy_site, outdated_files, switch)
 
 DASHBOARD = "server {\n    listen 443 ssl;\n    server_name mas.example.com;\n}\n"
 
@@ -38,8 +38,10 @@ def test_caddy_files_are_checked_and_put_back_when_refused(env):  # noqa: F811
     assert "set_real_ip_from 127.0.0.1;" in host.read_text(REALIP_PATH)
     host._commands = {"caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile": {"output": "Valid"}, **host._commands}
     path = front.site("web", ["web.example.com", "www.web.example.com"])
-    assert host.read_text(path) == ("# Written by Mas: web.example.com → its nginx. Changes are overwritten.\n"
-                                    "web.example.com, www.web.example.com {\n    reverse_proxy 127.0.0.1:8088\n}\n")
+    written = host.read_text(path)
+    assert written.startswith("# Written by Mas: web.example.com → its nginx. Changes are overwritten.\n"
+                              "web.example.com, www.web.example.com {\n")
+    assert "reverse_proxy 127.0.0.1:8088 {\n        header_up X-Real-IP {remote_host}\n    }" in written
     assert CADDY_IMPORT in host.read_text(CADDYFILE) and "other.example.org" in host.read_text(CADDYFILE)
     assert ["systemctl", "reload", "caddy"] in host.executed
     # Caddy refuses the next version: the previous one stays, nothing reloads
@@ -108,3 +110,39 @@ def test_health_follows_the_front_mode(tmp_path):
     assert "nginx does not listen on 127.0.0.1:8088" in titles and not any("web ports" in t for t in titles)
     ok = caddy + [ListeningSocket(8088, "127.0.0.1", "nginx", [11])]
     assert not [c for c in check_nginx(host, [], ok, front) if "8088" in c.title]
+
+
+def test_the_front_server_sets_the_visitor_address_itself(tmp_path):
+    """The dashboard goes straight from Caddy / Apache to Mas, which believes X-Real-IP from them: a visitor's own
+    X-Real-IP must never get through (it would dodge the sign-in limits per address), nor a CF-Connecting-IP
+    unless the connection comes from Cloudflare (nginx reads it when the Cloudflare snippet is installed)."""
+    caddy = caddy_site(["mas.example.com"], 7070)
+    assert "header_up X-Real-IP {remote_host}" in caddy
+    assert "@not_cloudflare not remote_ip 173.245.48.0/20 " in caddy and "2606:4700::/32" in caddy
+    assert "request_header @not_cloudflare -CF-Connecting-IP" in caddy
+    for cert in (None, "/etc/letsencrypt/live/mas.example.com"):
+        apache = apache_site(["mas.example.com"], 7070, cert)
+        assert apache.count('RequestHeader set X-Real-IP "expr=%{REMOTE_ADDR}"') == 1
+        assert "<If \"! (-R '173.245.48.0/20' || " in apache and "RequestHeader unset CF-Connecting-IP" in apache
+        assert apache.index("X-Real-IP") < apache.index("ProxyPass ")
+
+
+def test_health_names_front_files_written_before_the_fix(tmp_path):
+    import server
+
+    from mas.db import Database
+    from mas.front import CADDY_DIR, SETTING
+    from mas.health import run_checks
+    from mas.host import FixtureHost
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    db = Database(tmp_path / "mas.db")
+    db.set_setting(SETTING, '{"server": "caddy", "port": 8088, "target": 7070}')
+    front = Front(host, db)
+    host.write_text(f"{CADDY_DIR}/web.caddy", "web.example.com {\n    reverse_proxy 127.0.0.1:8088\n}\n")
+    host.write_text(f"{CADDY_DIR}/dashboard.caddy", caddy_site(["mas.example.com"], 7070))
+    assert outdated_files(front) == [f"{CADDY_DIR}/web.caddy"]
+    found = [c for c in run_checks(host, dns=False, db=db) if "need rewriting" in c.title]
+    assert found and found[0].level == "error" and found[0].fix == "sudo mas front caddy"
+    host.write_text(f"{CADDY_DIR}/web.caddy", caddy_site(["web.example.com"], 8088))
+    assert outdated_files(front) == []
+    assert not [c for c in run_checks(host, dns=False, db=db) if "need rewriting" in c.title]

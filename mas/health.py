@@ -405,10 +405,20 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     sockets = ports_collector.collect(ctx)
     lineages = load_lineages(host)
     front = None
+    outdated: list[str] = []
     if db is not None:
-        from mas.front import Front
-        front = Front(host, db).get()
+        from mas.front import Front, outdated_files
+        manager = Front(host, db)
+        front = manager.get()
+        outdated = outdated_files(manager) if front else []
     checks = check_nginx(host, sites, sockets, front) + check_certificates(host, sites, lineages) + check_memory(host)
+    if outdated:
+        checks.append(Check(
+            "error", "nginx", f"The sites of Mas on {front['server'].capitalize()} need rewriting (security update)",
+            f"{', '.join(outdated[:5])}{' …' if len(outdated) > 5 else ''}: written before this version, they pass "
+            "on the address a visitor claims (X-Real-IP), so the limits on sign-in attempts per address can be "
+            "dodged. Writing them again takes a few seconds and changes nothing else.",
+            fix=f"sudo mas front {front['server']}"))
     checks += check_platform(host)
     if db is not None:
         from mas.depaudit import checks_from

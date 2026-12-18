@@ -164,6 +164,15 @@ Found by an internal review and fixed:
   limit on their number: now 200 per person and 1 GB for everyone. Images added to a site's media library are
   committed to its repository, where they stay in the history for good: a folder is now capped at 1000 images or
   500 MB, and a site at 300 additions a day. Rescan requests that arrive together now share one scan instead of queuing one each.
+- **Behind Caddy or Apache (`mas front`), the visitor chose their own address.** The dashboard goes straight
+  from the front server to Mas, which believes `X-Real-IP` from the web server's own connections, and Caddy and
+  Apache passed on the header the visitor sent: a different made-up address for each attempt dodged the
+  sign-in limits per address (without the header, every visitor shared one address, so one could lock the
+  others out). The front server now sets `X-Real-IP` from the connection itself, and drops `CF-Connecting-IP`
+  unless the connection comes from Cloudflare (nginx reads it when the Cloudflare snippet is installed: a
+  visitor reaching the server directly could claim `127.0.0.1` and pass the local-only rules). Checked with real
+  Caddy 2 and Apache 2.4. Files written before are named on the Health page; `sudo mas front caddy` (or
+  `apache`) writes them again.
 - **Large request bodies**: uvicorn sets no limit, and a route that reads its body (or a JSON model) keeps it all
   in memory before any check. An agent of a cluster listens on its private address without nginx, so anyone on
   that network could send gigabytes before the join token was even checked. Mas now refuses bodies over 8 MB on
