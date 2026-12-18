@@ -603,7 +603,15 @@ def _doctor_fix(env: "Env", checks: list, yes: bool, dns: bool) -> list:
         console.print(f"  • {ACTIONS[c.action]['label']} — {c.target}", highlight=False)
     if not yes and not typer.confirm(f"Apply {len(safe)} fix(es)?", default=True):
         return checks
-    fixer = HealthFixer(env.host, env.config, Path(env.db.path).parent / "backups")
+    def redeploy_now(app_ids: list[str]) -> str:
+        deployer, done = _deployer(env), []
+        for app_id in app_ids:
+            rid = env.db.create_release(app_id, "manual", actor())
+            ok = deployer.run(rid, echo=lambda line: console.print(line, markup=False, highlight=False))
+            done.append(f"{app_id} {'deployed' if ok else f'failed (#{rid})'}")
+        return ", ".join(done)
+
+    fixer = HealthFixer(env.host, env.config, Path(env.db.path).parent / "backups", redeploy_now)
     for c in safe:
         try:
             result = fixer.apply(c.action, c.target)

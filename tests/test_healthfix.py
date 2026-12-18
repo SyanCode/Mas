@@ -170,3 +170,31 @@ def test_doctor_fix_applies_the_safe_fixes_from_the_command_line(tmp_path):
     assert "Create a swap file — swapfile" in r.output and "✓ Create a swap file" not in r.output  # declined
     r = runner.invoke(cli_app, [*base, "--fix", "--yes"], env={"COLUMNS": "200"})
     assert "✓ Create a swap file (swapfile)" in r.output and "Checking again" in r.output, r.output
+
+
+def test_localtime_folder_and_old_openrc_variables_have_their_fix(env):
+    client, host, db, h = env
+    host.makedirs("/etc/localtime")
+    host._commands["systemd-run *"] = {"returncode": 0}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    lt = next(c for c in checks if c["title"] == "/etc/localtime is a folder")
+    assert lt["action"]["id"] == "localtime-fix" and not lt["action"]["danger"]
+    host.write_text("/etc/localtime/stray", "x")  # not what Docker leaves: a person looks first
+    assert "holds files" in fix(client, h, "localtime-fix", "localtime").json()["detail"]
+    host.real("/etc/localtime/stray").unlink()
+    r = fix(client, h, "localtime-fix", "localtime")
+    assert r.status_code == 200 and r.json()["ok"]
+    run = next(a for a in host.executed if a[0] == "systemd-run")
+    assert run[-1].startswith("rmdir /etc/localtime && ")
+
+    # OpenRC: apps whose variables file predates the _masenv_ prefix are deployed again
+    for path in ("/run/openrc/softlevel", "/sbin/openrc-run"):
+        host.write_text(path, "default")
+    db.create_app("shop", name="shop", repo="acme/shop", branch="main", type="node", port=7300, installation_id=1)
+    host.write_text("/etc/mas/apps/shop.env.sh", "API='1'\n")
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    old = next(c for c in checks if c["category"] == "security")
+    assert old["action"]["id"] == "apps-redeploy"
+    r = fix(client, h, "apps-redeploy", "openrc-env")
+    assert r.status_code == 200 and "shop" in r.json()["output"], r.json()
+    assert db.list_releases("shop", 1)[0]["actor"] == "health"

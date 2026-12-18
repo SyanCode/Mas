@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from mas.config import Config
@@ -36,7 +37,15 @@ ACTIONS: dict[str, dict] = {
                     "confirm": "Mas creates /swapfile (1 or 2 GB, if the disk keeps 2 GB free), turns it on now and "
                                "at boot (swapfile.swap) and sets vm.swappiness=10: it is only used when the memory "
                                "is full."},
+    "localtime-fix": {"label": "Repair /etc/localtime", "danger": False,
+                      "confirm": "Mas removes the folder (only if it is empty, as Docker leaves it) and, when time "
+                                 "zones are installed, points /etc/localtime to UTC."},
+    "apps-redeploy": {"label": "Deploy these apps again", "danger": False,
+                      "confirm": "Each app is deployed again from its branch, one after the other, as with Deploy: "
+                                 "its variables are rewritten in the new format."},
 }
+LOCALTIME_SCRIPT = ("rmdir /etc/localtime && if [ -f /usr/share/zoneinfo/UTC ]; then "
+                    "ln -s /usr/share/zoneinfo/UTC /etc/localtime; fi")
 # Run by systemd (PID 1) through systemd-run: mas.service cannot write /etc nor kernel settings.
 SWAP_SCRIPT = """set -e
 fail() { swapoff /swapfile 2>/dev/null || true; rm -f /swapfile /etc/systemd/system/swapfile.swap; exit 1; }
@@ -78,8 +87,10 @@ def tail(text: str, size: int = 3000) -> str:
 
 
 class HealthFixer:
-    def __init__(self, host: Host, config: Config, backups_dir: Path) -> None:
+    def __init__(self, host: Host, config: Config, backups_dir: Path,
+                 redeploy: Callable[[list[str]], str] | None = None) -> None:
         self.host, self.config = host, config
+        self.redeploy = redeploy  # deploys apps again (the API queues them, the CLI runs them)
         self.backups = backups_dir / "certbot"
 
     def apply(self, action: str, target: str) -> dict:
@@ -90,6 +101,26 @@ class HealthFixer:
         if not any(c.action == action and c.target == target for c in current):
             raise FixError("this problem is not reported anymore: check again")
         return getattr(self, "_" + action.replace("-", "_"))(target)
+
+    # -- this server ------------------------------------------------------------------
+
+    def _localtime_fix(self, target: str) -> dict:
+        if not self.host.is_dir("/etc/localtime"):
+            raise FixError("/etc/localtime is not a folder anymore")
+        if self.host.listdir("/etc/localtime"):
+            raise FixError("/etc/localtime holds files: look at them before removing it")
+        # through systemd-run: mas.service cannot write /etc (on OpenRC, run as is)
+        ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c", LOCALTIME_SCRIPT])
+        return {"ok": ok, "output": out or ("/etc/localtime repaired" if ok else "failed")}
+
+    def _apps_redeploy(self, target: str) -> dict:
+        from mas.health import openrc_old_env
+        apps = openrc_old_env(self.host)
+        if not apps:
+            raise FixError("every app is in the new format already")
+        if self.redeploy is None:
+            raise FixError("run: sudo mas deploy --all")
+        return {"ok": True, "output": self.redeploy(apps)}
 
     def _run(self, argv: list[str], timeout: float = 120) -> tuple[bool, str]:
         res = self.host.run(argv, timeout=timeout)

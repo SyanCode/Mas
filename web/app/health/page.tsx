@@ -18,6 +18,8 @@ const FIX_TEXTS = [
   msg("Turn on automatic renewal"), msg("Runs systemctl enable --now certbot.timer."),
   msg("Restart nginx under systemd"), msg("Every site is down for about a second while the stray nginx is stopped and systemd starts it again."),
   msg("Create a swap file"), msg("Mas creates /swapfile (1 or 2 GB, if the disk keeps 2 GB free), turns it on now and at boot (swapfile.swap) and sets vm.swappiness=10: it is only used when the memory is full."),
+  msg("Repair /etc/localtime"), msg("Mas removes the folder (only if it is empty, as Docker leaves it) and, when time zones are installed, points /etc/localtime to UTC."),
+  msg("Deploy these apps again"), msg("Each app is deployed again from its branch, one after the other, as with Deploy: its variables are rewritten in the new format."),
 ];
 
 type Result = { ok: boolean; output: string };

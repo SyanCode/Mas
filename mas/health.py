@@ -358,6 +358,12 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
     return out
 
 
+def openrc_old_env(host: Host) -> list[str]:
+    """Apps whose OpenRC variables file predates the _masenv_ prefix (written by root's shell as is)."""
+    return sorted(p.rsplit("/", 1)[-1][:-len(".env.sh")] for p in host.glob("/etc/mas/apps/*.env.sh")
+                  if (host.read_text(p) or "").strip() and not (host.read_text(p) or "").startswith("_masenv_"))
+
+
 def check_platform(host: Host) -> list[Check]:
     """What this kind of machine cannot do (mas.platform), so nobody discovers it at the first deployment."""
     from mas.platform import detect_init
@@ -372,18 +378,18 @@ def check_platform(host: Host) -> list[Check]:
                          "service (container)."))
         # Before the _masenv_ prefix, an app variable such as command_user reached openrc-run's root shell:
         # those files stay as they were until the app is deployed again.
-        old = sorted(p.rsplit("/", 1)[-1][:-len(".env.sh")] for p in host.glob("/etc/mas/apps/*.env.sh")
-                     if (host.read_text(p) or "").strip() and not (host.read_text(p) or "").startswith("_masenv_"))
-        if old:
+        if old := openrc_old_env(host):
             out.append(Check("error", "security", "Deploy these apps again (security update)",
                              f"{', '.join(old)}: their variables are still in the old format, which let a variable "
                              "named like an OpenRC setting (command_user...) change who runs the app.",
-                             "sudo mas deploy --all   # or Apps → each one → Deploy"))
+                             "sudo mas deploy --all   # or Apps → each one → Deploy",
+                             action="apps-redeploy", target="openrc-env"))
     if host.is_dir("/etc/localtime"):
         out.append(Check("warning", "platform", "/etc/localtime is a folder",
                          "Docker made it one when a container mounted the time zone of a server that had none (Alpine "
                          "without tzdata): containers that mount it fail to start, and installing a time zone fails.",
-                         "sudo rmdir /etc/localtime && sudo apk add tzdata && sudo setup-timezone -z UTC"))
+                         "sudo rmdir /etc/localtime && sudo apk add tzdata && sudo setup-timezone -z UTC",
+                         action="localtime-fix", target="localtime"))
     if host.exists("/sys/fs/cgroup") and not host.exists("/sys/fs/cgroup/cgroup.controllers") \
             and host.is_dir("/sys/fs/cgroup/memory"):
         out.append(Check("info", "platform", "cgroup v1: only Mas apps are measured",

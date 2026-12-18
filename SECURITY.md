@@ -144,7 +144,8 @@ Found by an internal review and fixed:
   agent's API token with the "create" scope) replaced the app's user. The variables are now written as
   `_masenv_NAME` and only renamed inside the app's own shell, after it has dropped to the app's user. Apps
   deployed before this change keep the old file until their next deploy: the Health page names them
-  (`sudo mas deploy --all`). A test runs the generated script in a real shell to check it.
+  (*Deploy these apps again* there, `sudo mas doctor --fix` or `sudo mas deploy --all`). A test runs the generated
+  script in a real shell to check it.
 - The Minecraft console passed a command starting with `-` to `rcon-cli` as an option (`--host=elsewhere`
   would send it the RCON password): refused.
 - `docker compose` expanded `$VARIABLE` written in a value of a ready-made service (Mas's own environment could

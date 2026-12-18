@@ -252,7 +252,17 @@ def register(
                 for c in checks])
         return {"checked_at": health_cache["at"], "checks": health_cache["checks"]}
 
-    fixer = HealthFixer(host, config, Path(db.path).parent / "backups")
+    def redeploy_queued(app_ids: list[str]) -> str:
+        queued = []
+        for app_id in app_ids:
+            try:
+                deployer.enqueue(app_id, "manual", "health")
+                queued.append(app_id)
+            except DeployError as exc:
+                queued.append(f"{app_id} (not queued: {exc})")
+        return "Deploying again: " + ", ".join(queued) + ". Follow them on each app's page."
+
+    fixer = HealthFixer(host, config, Path(db.path).parent / "backups", redeploy_queued)
 
     @app.post("/api/health/fix")
     async def health_fix(body: HealthFix, s=Depends(current_session)) -> dict:

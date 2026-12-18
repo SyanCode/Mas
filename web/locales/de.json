@@ -2328,5 +2328,9 @@
   "The last copy could not be read back ({when}): {error}": "Die letzte Kopie konnte nicht zurückgelesen werden ({when}): {error}",
   "Check the last copy": "Letzte Kopie prüfen",
   "A copy of {app} was also read back {when}.": "Eine Kopie von {app} wurde ebenfalls {when} zurückgelesen.",
-  "The copy of {app} could not be read back ({when}): {error}": "Die Kopie von {app} konnte nicht zurückgelesen werden ({when}): {error}"
+  "The copy of {app} could not be read back ({when}): {error}": "Die Kopie von {app} konnte nicht zurückgelesen werden ({when}): {error}",
+  "Repair /etc/localtime": "/etc/localtime reparieren",
+  "Mas removes the folder (only if it is empty, as Docker leaves it) and, when time zones are installed, points /etc/localtime to UTC.": "Mas entfernt den Ordner (nur wenn er leer ist, wie Docker ihn hinterlässt) und lässt /etc/localtime auf UTC zeigen, wenn Zeitzonen installiert sind.",
+  "Deploy these apps again": "Diese Apps erneut bereitstellen",
+  "Each app is deployed again from its branch, one after the other, as with Deploy: its variables are rewritten in the new format.": "Jede App wird nacheinander aus ihrem Branch neu bereitgestellt, wie mit Bereitstellen: ihre Variablen werden im neuen Format geschrieben."
 }
