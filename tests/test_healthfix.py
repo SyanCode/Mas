@@ -389,3 +389,27 @@ def test_root_signing_in_over_ssh_with_a_password(env):
     host.write_text("/etc/ssh/sshd_config", "Port 22\n")  # an old sshd without the folder of extra files
     [c] = check_ssh(host, sshd)
     assert c.action is None
+
+
+def test_a_disk_almost_full_is_reported_and_cleaned(env, monkeypatch):
+    from mas import health
+    client, host, db, h = env
+    usage = {"/": (100 * 2 ** 30, 50 * 2 ** 30, 1000, 900)}
+    monkeypatch.setattr(health, "disk_usage", lambda host, path: usage.get(path))
+    host._commands = {"systemd-run *": {"returncode": 0, "output": "apt: package cache emptied\nfreed on /: 812 MB"},
+                      **host._commands}
+    assert health.check_disk(host) == []
+    usage["/"] = (100 * 2 ** 30, 7 * 2 ** 30, 1000, 900)
+    [c] = health.check_disk(host)
+    assert c.level == "warning" and "93%" in c.title and c.action == "disk-cleanup"
+    usage["/"] = (100 * 2 ** 30, 3 * 2 ** 30, 1000, 900)
+    assert health.check_disk(host)[0].level == "error"
+    r = fix(client, h, "disk-cleanup", "root")
+    assert r.status_code == 200 and "812 MB" in r.json()["output"], r.json()
+    script = next(a for a in host.executed if a[0] == "systemd-run")[-1]
+    assert "journalctl --vacuum-time=30d" in script and "image prune" in script and "volume" not in script
+    usage["/"] = (100 * 2 ** 30, 50 * 2 ** 30, 1000, 40)  # space left, but no inode
+    [c] = health.check_disk(host)
+    assert "inodes" in c.detail and c.action is None
+    usage["/"] = (100 * 2 ** 30, 50 * 2 ** 30, 1000, 900)
+    assert fix(client, h, "disk-cleanup", "root").status_code != 200  # not reported anymore

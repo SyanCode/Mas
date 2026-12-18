@@ -53,6 +53,10 @@ ACTIONS: dict[str, dict] = {
                                       "its SSH key only. Open sessions stay open. Check first that the key in "
                                       "/root/.ssh/authorized_keys is yours and on this computer. sshd checks the "
                                       "file first; nothing changes if it refuses it."},
+    "disk-cleanup": {"label": "Free disk space", "danger": False,
+                     "confirm": "Mas removes what can be made again: system logs older than 30 days (the last 200 MB "
+                                "are kept), the package manager's cache, container images no service uses (untagged) "
+                                "and the build cache. Sites, databases, uploads, backups and releases are not touched."},
     "updates-auto": {"label": "Install security updates automatically", "danger": False,
                      "confirm": "Debian and Ubuntu: unattended-upgrades is installed and turned on (security updates "
                                 "only, every day). Fedora, RHEL and Amazon Linux: dnf-automatic is installed, set to "
@@ -103,6 +107,30 @@ esac
 systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || rc-service sshd reload 2>/dev/null \
   || { echo "saved, but sshd could not be reloaded: it applies at its next restart"; exit 0; }
 echo "root now signs in with its SSH key only"
+"""
+
+DISK_CLEANUP_SCRIPT = r"""set +e
+avail() { df -Pk / | awk 'NR==2 {print $4}'; }
+before=$(avail)
+if command -v journalctl >/dev/null 2>&1 && journalctl --vacuum-time=30d --vacuum-size=200M >/dev/null 2>&1; then
+  echo "system logs: the last 30 days kept (200 MB at most)"
+fi
+if command -v apt-get >/dev/null 2>&1; then apt-get clean && echo "apt: package cache emptied"
+elif command -v dnf >/dev/null 2>&1; then dnf clean packages >/dev/null && echo "dnf: package cache emptied"
+elif command -v yum >/dev/null 2>&1; then yum clean packages >/dev/null && echo "yum: package cache emptied"
+elif command -v zypper >/dev/null 2>&1; then zypper --non-interactive clean >/dev/null && echo "zypper: package cache emptied"
+elif command -v pacman >/dev/null 2>&1; then pacman -Sc --noconfirm >/dev/null && echo "pacman: old packages removed from the cache"
+elif command -v apk >/dev/null 2>&1; then apk cache clean >/dev/null 2>&1 && echo "apk: package cache emptied"
+fi
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  docker image prune -f >/dev/null 2>&1 && docker builder prune -f >/dev/null 2>&1 \
+    && echo "docker: untagged images and build cache removed"
+fi
+if command -v podman >/dev/null 2>&1; then
+  podman image prune -f >/dev/null 2>&1 && echo "podman: untagged images removed"
+fi
+after=$(avail)
+echo "freed on /: $(( (after - before) / 1024 )) MB"
 """
 
 AUTO_UPDATES_SCRIPTS = {
@@ -208,6 +236,12 @@ class HealthFixer:
         # through systemd-run: mas.service cannot write /etc (on OpenRC, run as is)
         ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c", SSH_ROOT_SCRIPT],
                             timeout=60)
+        return {"ok": ok, "output": tail(out) or ("done" if ok else "failed")}
+
+    def _disk_cleanup(self, _target: str) -> dict:
+        # through systemd-run: outside mas.service's sandbox (on OpenRC, run as is)
+        ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c", DISK_CLEANUP_SCRIPT],
+                            timeout=900)
         return {"ok": ok, "output": tail(out) or ("done" if ok else "failed")}
 
     def _clock_ntp(self, _target: str) -> dict:

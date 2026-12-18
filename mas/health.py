@@ -8,6 +8,7 @@ dashboard names its fix (``action``, ``target``), which mas.healthfix applies.
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import time
@@ -736,6 +737,43 @@ def check_php_pools(host: Host, db) -> list[Check]:
                   "PHP user, which can read the files of every other site.", "Deploy them again (Apps → Deploy)")]
 
 
+def disk_usage(host: Host, path: str) -> tuple[int, int, int, int] | None:
+    """(total, free bytes, total inodes, free inodes) of the disk holding ``path``, or None."""
+    try:
+        st = os.statvfs(host.real(path))
+    except OSError:
+        return None
+    return st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize, st.f_files, st.f_favail
+
+
+def check_disk(host: Host, paths: tuple[str, ...] = ("/", "/var")) -> list[Check]:
+    """A full disk stops everything at once (databases, uploads, deploys, logins): reported before it happens,
+    with a cleanup of what can be made again (old logs, package caches, unused images)."""
+    out, seen = [], set()
+    for path in paths:
+        usage = disk_usage(host, path)
+        if usage is None:
+            continue
+        total, free, files, ffree = usage
+        if (total, free) in seen or not total:
+            continue
+        seen.add((total, free))
+        percent = round((total - free) * 100 / total)
+        if percent >= 90:
+            out.append(Check("error" if percent >= 95 else "warning", "platform", f"The disk is {percent}% full ({path})",
+                             f"{free / 1024 ** 3:.1f} GB left: once it is full, databases stop writing, uploads and "
+                             "deploys fail and the sites go down. The cleanup only removes what can be made again: logs "
+                             "older than 30 days (200 MB kept), the package cache, unused container images and build "
+                             "cache.", "Clean up, then look at the Resources page for what takes room",
+                             action="disk-cleanup", target="root"))
+        if files and ffree * 10 < files:
+            out.append(Check("warning", "platform", f"Almost no file can be created anymore ({path})",
+                             f"{100 - round(ffree * 100 / files)}% of the disk's inodes are used (many small files: "
+                             "caches, sessions, node_modules): a full table stops every write even with free space.",
+                             "Find the folder with the most files: sudo du --inodes -x / | sort -n | tail"))
+    return out
+
+
 def run_checks(host: Host, config: Config | None = None, dns: bool = True, public_ip: str | None = None,
                db=None) -> list[Check]:
     ctx = ScanContext(host, config or Config())
@@ -760,7 +798,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             "dodged. Writing them again takes a few seconds and changes nothing else.",
             fix=f"sudo mas front {front['server']}"))
     checks += check_platform(host) + check_firewall(host) + check_updates(host) + check_clock(host)
-    checks += check_ssh(host, sockets)
+    checks += check_ssh(host, sockets) + check_disk(host)
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)
