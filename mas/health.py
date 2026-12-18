@@ -8,6 +8,7 @@ dashboard names its fix (``action``, ``target``), which mas.healthfix applies.
 from __future__ import annotations
 
 import json
+import re
 import socket
 import time
 from collections import Counter
@@ -517,6 +518,18 @@ def _ufw_allows(status: str, port: str) -> bool:
     return False
 
 
+def firewalld_zone(host: Host) -> str | None:
+    """The zone of the interface the default route leaves by (the one visitors come in on); None: the default zone."""
+    route = host.run(["ip", "route", "show", "default"], timeout=10)
+    words = route.stdout.split() if route is not None and route.ok else []
+    device = words[words.index("dev") + 1] if "dev" in words[:-1] else None
+    if not device or not re.fullmatch(r"[A-Za-z0-9_.@:-]{1,32}", device):
+        return None
+    found = host.run(["firewall-cmd", f"--get-zone-of-interface={device.split('@')[0]}"], timeout=10)
+    zone = found.stdout.strip() if found is not None and found.ok else ""
+    return zone if re.fullmatch(r"[A-Za-z0-9_-]{1,32}", zone) else None
+
+
 def web_ports_closed(host: Host) -> tuple[str, list[str]] | None:
     """(firewall, ports it blocks among 80 and 443) for an active firewalld or ufw that blocks one of them."""
     from mas.platform import _firewall
@@ -525,7 +538,8 @@ def web_ports_closed(host: Host) -> tuple[str, list[str]] | None:
         state = host.run(["firewall-cmd", "--state"], timeout=10)
         if state is None or state.stdout.strip() != "running":
             return None
-        listing = host.run(["firewall-cmd", "--list-all"], timeout=10)
+        zone = firewalld_zone(host)
+        listing = host.run(["firewall-cmd", "--list-all", *([f"--zone={zone}"] if zone else [])], timeout=10)
         if listing is None or not listing.ok:
             return None
         fields = {}
@@ -552,7 +566,9 @@ def check_firewall(host: Host) -> list[Check]:
         return []
     firewall, closed = found
     if firewall == "firewalld":
-        fix = ("sudo firewall-cmd --permanent --add-service=http --add-service=https && sudo firewall-cmd --reload")
+        zone = firewalld_zone(host)
+        flag = f" --zone={zone}" if zone else ""
+        fix = (f"sudo firewall-cmd --permanent{flag} --add-service=http --add-service=https && sudo firewall-cmd --reload")
     else:
         fix = "sudo ufw allow 80/tcp && sudo ufw allow 443/tcp"
     return [Check("error", "platform", f"The firewall blocks the web port{'s' if len(closed) > 1 else ''} "

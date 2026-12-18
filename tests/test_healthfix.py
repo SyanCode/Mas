@@ -263,8 +263,18 @@ def test_a_firewall_that_blocks_the_web_ports_is_reported_and_opened(env):
     assert r.status_code == 200 and r.json()["ok"], r.json()
     assert ["firewall-cmd", "--permanent", "--add-service=http", "--add-service=https"] in host.executed
     assert ["firewall-cmd", "--reload"] in host.executed
+    assert not any("--zone=" in " ".join(a) for a in host.executed)  # no default route: the default zone
+    # the zone of the interface the default route leaves by is the one opened
+    host._commands = {"ip route show default": {"output": "default via 10.0.0.1 dev eth0 proto dhcp\n"},
+                      "firewall-cmd --get-zone-of-interface=eth0": {"output": "external\n"},
+                      "firewall-cmd --list-all --zone=external": {"output": zone}, **host._commands}
+    fw = next(c for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+              if c["title"].startswith("The firewall blocks"))
+    assert "--zone=external" in fw["fix"]
+    assert fix(client, h, "firewall-open-web", "firewalld").json()["ok"]
+    assert ["firewall-cmd", "--permanent", "--zone=external", "--add-service=http", "--add-service=https"] in host.executed
+    host._commands["firewall-cmd --list-all --zone=external"] = {"output": zone.replace("ssh", "ssh http https")}
     # once open, nothing is reported (and the fix is refused)
-    host._commands["firewall-cmd --list-all"] = {"output": zone.replace("ssh", "ssh http https")}
     checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
     assert not any(c["title"].startswith("The firewall blocks") for c in checks)
     assert fix(client, h, "firewall-open-web", "firewalld").status_code != 200

@@ -124,7 +124,10 @@ class HealthFixer:
 
     def _firewall_open_web(self, target: str) -> dict:
         if target == "firewalld":
-            steps = [["firewall-cmd", "--permanent", "--add-service=http", "--add-service=https"],
+            from mas.health import firewalld_zone
+            zone = firewalld_zone(self.host)
+            steps = [["firewall-cmd", "--permanent", *([f"--zone={zone}"] if zone else []),
+                      "--add-service=http", "--add-service=https"],
                      ["firewall-cmd", "--reload"]]
         elif target == "ufw":  # ufw writes /etc/ufw, which mas.service cannot: through systemd-run
             steps = [["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", port]
