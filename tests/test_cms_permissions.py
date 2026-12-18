@@ -157,3 +157,14 @@ def test_an_administrator_sees_the_cms_as_an_editor_and_changes_nothing(env):
     client.cookies.clear()
     bearer = make_token(db, db.get_user("admin")["id"], "write")
     assert client.get("/api/session", headers={**bearer, "x-mas-view-as": str(uid)}).json()["username"] != "client"
+
+
+def test_a_drafts_only_author_cannot_put_an_image_on_the_live_site(env):
+    client, db, gh = env
+    admin = {"x-csrf-token": login(client)}
+    token = invite(client, admin, {"site": ["content"]}, role="author")
+    signup(client, token, "writer")
+    client.cookies.clear()
+    h = {"x-csrf-token": login(client, "writer", PW)}
+    r = client.post(f"{BASE}/media", params={"folder": "public/img", "name": "x.png"}, content=b"\x89PNG\r\n", headers=h)
+    assert r.status_code == 403  # committed to the live branch: an editor publishes

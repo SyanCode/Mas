@@ -66,9 +66,9 @@ function Row({ s, onChange, onDelete }: { s: Share; onChange: () => void; onDele
         </div>
         {editing && (
           <div className="mt-2 space-y-2 text-left">
-            <Input type="text" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("New password (at least 6 characters)")} />
+            <Input type="text" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("New password (at least 8 characters)")} />
             <div className="flex gap-2">
-              <Button variant="primary" disabled={password.length < 6} onClick={() => patch({ password })}>{t("Save")}</Button>
+              <Button variant="primary" disabled={password.length < 8} onClick={() => patch({ password })}>{t("Save")}</Button>
               {s.has_password && <Button onClick={() => patch({ remove_password: true })}>{t("Remove password")}</Button>}
             </div>
           </div>
@@ -147,10 +147,10 @@ function Files() {
               <div className="text-xs text-zinc-500">{t("Uploading… {percent}% ({sent} of {total})", { percent: String(percent), sent: size(sent), total: size(file.size) })}</div>
             </div>
           )}
-          <Button variant="primary" disabled={!file || sent !== null || (password.length > 0 && password.length < 6)} onClick={send}>
+          <Button variant="primary" disabled={!file || sent !== null || (password.length > 0 && password.length < 8)} onClick={send}>
             {sent !== null ? <Spinner /> : null}{t("Upload and create the link")}
           </Button>
-          {password.length > 0 && password.length < 6 && <p className="text-xs text-zinc-500">{t("The password needs at least 6 characters.")}</p>}
+          {password.length > 0 && password.length < 8 && <p className="text-xs text-zinc-500">{t("The password needs at least 8 characters.")}</p>}
         </div>
       </Card>
       <div className="overflow-x-auto glass rounded-2xl">

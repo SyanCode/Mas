@@ -119,6 +119,13 @@ class SeoPage(HTMLParser):
             self.paragraphs[-1] += data
 
 
+
+def _port(url: str) -> int | None:
+    try:
+        return urlsplit(url).port
+    except ValueError:
+        return -1
+
 def read(html: str) -> SeoPage:
     page = SeoPage()
     try:
@@ -302,12 +309,17 @@ def audit(domain: str, fetch: Callable[..., Response] = http_fetch, site_name: s
     plain = fetch(f"http://{host}/", follow=False)
     if plain.status not in (301, 308) and plain.status != 0:
         site.append(issue("http-redirect", "warn", "http:// does not redirect to https://", "Search engines should only see one version of the site."))
-    todo = [home.url] + [u for u in locs if (urlsplit(u).hostname or "").lower() == host]
+    # Only the site's own pages: same host, on https's default port (a sitemap listing http://site:8080/ would
+    # have the server fetch its own ports).
+    listed = bool(locs)
+    locs = [u for u in locs if (urlsplit(u).hostname or "").lower() == host and urlsplit(u).scheme == "https"
+            and _port(u) in (None, 443)]
+    todo = [home.url] + locs
     seen, pages = set(), []
     status_of: dict[str, int] = {}  # path → status, for the pages already fetched
     links_of: dict[str, set[str]] = {}  # page url → internal paths it links to
     parsed: dict[str, SeoPage] = {}
-    paths: set[str] = {urlsplit(u).path or "/" for u in locs if (urlsplit(u).hostname or "").lower() == host}
+    paths: set[str] = {urlsplit(u).path or "/" for u in locs}
     for url in todo:
         key = url.split("#")[0].rstrip("/")
         if key in seen or len(pages) >= MAX_PAGES:
@@ -369,7 +381,7 @@ def audit(domain: str, fetch: Callable[..., Response] = http_fetch, site_name: s
     per_page = max(1, len(pages))
     penalty = sum(weight[i["level"]] for i in site) + sum(weight[i["level"]] for pg in pages for i in pg["issues"]) / per_page
     return {"domain": host, "reachable": True, "score": max(0, round(100 - penalty)), "site": site, "pages": pages,
-            "paths": sorted(paths)[:300], "has_robots": bool(robots_text), "has_sitemap": bool(locs),
+            "paths": sorted(paths)[:300], "has_robots": bool(robots_text), "has_sitemap": listed,
             "counts": {lv: sum(1 for i in all_issues if i["level"] == lv) for lv in ("error", "warn", "info")},
             "checklist": checklist({i["id"] for i in all_issues})}
 

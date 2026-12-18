@@ -917,7 +917,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     @app.post("/api/cms/sites/{app_id}/media")
     async def media_add(app_id: str, request: Request, folder: str = Query(max_length=300),
                         name: str = Query("image", max_length=200), s=Depends(any_session)) -> dict:
-        site(s, app_id, "content")
+        site(s, app_id, "content", "publish")  # committed to the live branch: a drafts-only author cannot
         limit = MAX_UPLOAD_KB * 1024
         data = bytearray()
         async for chunk in request.stream():

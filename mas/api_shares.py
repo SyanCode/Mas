@@ -62,6 +62,9 @@ CHECK_EVERY = 64 * 1024 * 1024  # bytes between two looks at the free disk space
 
 def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip: Callable) -> None:
     limiter = auth.RateLimiter(max_hits=8, window_seconds=600)  # wrong passwords per address and share
+    # Wrong passwords per share, from every address together: guesses spread over many addresses stop too.
+    share_limiter = auth.RateLimiter(max_hits=50, window_seconds=3600)
+    LOCKED = "Too many wrong passwords for this link: it is locked for an hour."
     # "address|share" -> (when that address began a counted download, bytes it may still resume for free)
     started: dict[str, tuple[float, int]] = {}
 
@@ -175,10 +178,14 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip
         if limiter.blocked(key):
             return HTMLResponse(shares.page(row, error="Too many attempts. Try again in a few minutes."),
                                 status_code=429, headers={**PAGE_HEADERS, "Retry-After": "600"})
+        if share_limiter.blocked(share_id):
+            return HTMLResponse(shares.page(row, error=LOCKED), status_code=429,
+                                headers={**PAGE_HEADERS, "Retry-After": "3600"})
         if not row["password_hash"]:
             return RedirectResponse(f"/d/{share_id}", status_code=303)
         if not shares.check_password(row, password):
             limiter.hit(key)
+            share_limiter.hit(share_id)
             return HTMLResponse(shares.page(row, error="Wrong password."), status_code=403, headers=PAGE_HEADERS)
         # The page it answers carries the signed link: GET, so that it can be refreshed, copied, resumed.
         return HTMLResponse(shares.page(row, token=shares.make_link_token(db, row)), headers=PAGE_HEADERS)
@@ -195,12 +202,13 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip
             if not allowed:
                 supplied = shares.basic_password(request.headers.get("authorization", ""))
                 if supplied is not None:
-                    if limiter.blocked(key):
+                    if limiter.blocked(key) or share_limiter.blocked(share_id):
                         return Response("Too many attempts.", status_code=429, media_type="text/plain",
                                         headers={**FILE_HEADERS, "Retry-After": "600"})
                     allowed = shares.check_password(row, supplied)
                     if not allowed:
                         limiter.hit(key)
+                        share_limiter.hit(share_id)
             if not allowed:
                 return Response("Password required.", status_code=401, media_type="text/plain",
                                 headers={**FILE_HEADERS, "WWW-Authenticate": 'Basic realm="download", charset="UTF-8"'})

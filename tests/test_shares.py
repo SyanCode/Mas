@@ -76,7 +76,7 @@ def test_a_range_alone_is_not_a_free_download(env):
 
 def test_password(env):
     client, db, _, admin = env
-    item = share(client, admin, password="s3cret!")
+    item = share(client, admin, password="s3cret!!")
     assert item["has_password"] and "s3cret" not in str(shares.listing(db))
     anonymous = TestClient(client.app)
     url = item["url_path"]
@@ -85,12 +85,12 @@ def test_password(env):
     assert anonymous.get(f"{url}/file", params={"t": "1.forged"}).status_code == 401
     bad = anonymous.post(url, data={"password": "nope"})
     assert bad.status_code == 403 and "Wrong password" in bad.text and "?t=" not in bad.text
-    good = anonymous.post(url, data={"password": "s3cret!"})
+    good = anonymous.post(url, data={"password": "s3cret!!"})
     assert good.status_code == 200 and "?t=" in good.text
     link = good.text.split('href="')[1].split('"')[0].replace("&amp;", "&")
     assert anonymous.get(link).content == DATA
     # curl -u :password
-    assert anonymous.get(f"{url}/file", auth=("", "s3cret!")).content == DATA
+    assert anonymous.get(f"{url}/file", auth=("", "s3cret!!")).content == DATA
     assert anonymous.get(f"{url}/file", auth=("", "wrong")).status_code == 401
 
 
@@ -109,11 +109,11 @@ def test_changing_the_password_revokes_signed_links(env):
 
 def test_wrong_passwords_are_rate_limited(env):
     client, db, _, admin = env
-    item = share(client, admin, password="s3cret!")
+    item = share(client, admin, password="s3cret!!")
     anonymous = TestClient(client.app)
     codes = [anonymous.post(item["url_path"], data={"password": f"bad{i}"}).status_code for i in range(10)]
     assert codes[:8] == [403] * 8 and codes[8:] == [429, 429]
-    assert anonymous.post(item["url_path"], data={"password": "s3cret!"}).status_code == 429
+    assert anonymous.post(item["url_path"], data={"password": "s3cret!!"}).status_code == 429
 
 
 def test_download_limit_and_expiry(env):
@@ -232,3 +232,29 @@ def test_uploads_never_eat_the_disk_reserve(env, monkeypatch):
     r = client.put(f"/api/shares/{three['id']}/content", headers=admin, content=body())
     assert r.status_code == 507 and "nearly full" in r.json()["detail"]
     assert not list(shares.folder(db).glob("*.part"))
+
+
+def test_guesses_spread_over_many_addresses_still_stop():
+    from mas.auth import RateLimiter, limit_key
+    # one machine holds a whole IPv6 /64: its addresses count as one
+    assert limit_key("2001:db8:1:2::1|abc") == limit_key("2001:db8:1:2:ffff::9|abc") == "2001:db8:1:2::/64|abc"
+    assert limit_key("2001:db8:1:3::1") != limit_key("2001:db8:1:2::1")
+    assert limit_key("203.0.113.7|x") == "203.0.113.7|x" and limit_key("::ffff:203.0.113.7") == "::ffff:203.0.113.7"
+    lim = RateLimiter(max_hits=2, window_seconds=60)
+    lim.hit("2001:db8::1")
+    lim.hit("2001:db8::2")
+    assert lim.blocked("2001:db8::3") and not lim.blocked("2001:db8:0:1::1")
+
+
+def test_a_share_locks_after_many_wrong_passwords_from_any_address(env):
+    client, db, _, admin = env
+    item = share(client, admin, password="s3cret!!")
+    codes = []
+    for i in range(52):
+        visitor = TestClient(client.app, client=(f"198.51.100.{i}", 4000))
+        codes.append(visitor.post(item["url_path"], data={"password": f"bad{i}"}).status_code)
+    assert codes[:50] == [403] * 50 and codes[50:] == [429, 429]
+    fresh = TestClient(client.app, client=("192.0.2.200", 4000))
+    r = fresh.post(item["url_path"], data={"password": "s3cret!!"})
+    assert r.status_code == 429 and "locked for an hour" in r.text
+    assert fresh.get(item["url_path"] + "/file", auth=("", "s3cret!!")).status_code == 429

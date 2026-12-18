@@ -2041,7 +2041,6 @@
   "Unlimited": "Unbegrenzt",
   "Uploading… {percent}% ({sent} of {total})": "Hochladen… {percent} % ({sent} von {total})",
   "Upload and create the link": "Hochladen und Link erstellen",
-  "The password needs at least 6 characters.": "Das Passwort muss mindestens 6 Zeichen haben.",
   "Created": "Erstellt",
   "No shared file yet.": "Noch keine geteilten Dateien.",
   "Delete this file?": "Diese Datei löschen?",
@@ -2051,7 +2050,6 @@
   "downloads": "Downloads",
   "Copied": "Kopiert",
   "Copy link": "Link kopieren",
-  "New password (at least 6 characters)": "Neues Passwort (mindestens 6 Zeichen)",
   "Remove password": "Passwort entfernen",
   "Upload interrupted": "Upload abgebrochen",
   "upload interrupted": "Upload abgebrochen",
@@ -2377,5 +2375,7 @@
   "Refuse root's password over SSH": "Root-Passwort über SSH ablehnen",
   "Mas writes PermitRootLogin prohibit-password in /etc/ssh/sshd_config.d/00-mas-root.conf and reloads sshd: root signs in with its SSH key only. Open sessions stay open. Check first that the key in /root/.ssh/authorized_keys is yours and on this computer. sshd checks the file first; nothing changes if it refuses it.": "Mas schreibt PermitRootLogin prohibit-password in /etc/ssh/sshd_config.d/00-mas-root.conf und lädt sshd neu: root meldet sich nur noch mit seinem SSH-Schlüssel an. Offene Sitzungen bleiben offen. Prüfen Sie vorher, dass der Schlüssel in /root/.ssh/authorized_keys Ihrer ist und auf diesem Computer liegt. sshd prüft die Datei zuerst: Lehnt er sie ab, ändert sich nichts.",
   "Free disk space": "Speicherplatz freigeben",
-  "Mas removes what can be made again: system logs older than 30 days (the last 200 MB are kept), the package manager's cache, container images no service uses (untagged) and the build cache. Sites, databases, uploads, backups and releases are not touched.": "Mas entfernt, was sich neu erzeugen lässt: Systemprotokolle, die älter als 30 Tage sind (die letzten 200 MB bleiben), den Cache des Paketmanagers, Container-Images, die kein Dienst nutzt (ohne Tag), und den Build-Cache. Websites, Datenbanken, Uploads, Sicherungen und Versionen bleiben unberührt."
+  "Mas removes what can be made again: system logs older than 30 days (the last 200 MB are kept), the package manager's cache, container images no service uses (untagged) and the build cache. Sites, databases, uploads, backups and releases are not touched.": "Mas entfernt, was sich neu erzeugen lässt: Systemprotokolle, die älter als 30 Tage sind (die letzten 200 MB bleiben), den Cache des Paketmanagers, Container-Images, die kein Dienst nutzt (ohne Tag), und den Build-Cache. Websites, Datenbanken, Uploads, Sicherungen und Versionen bleiben unberührt.",
+  "New password (at least 8 characters)": "Neues Passwort (mindestens 8 Zeichen)",
+  "The password needs at least 8 characters.": "Das Passwort muss mindestens 8 Zeichen haben."
 }

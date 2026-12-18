@@ -382,6 +382,8 @@ API_TOKEN_SCOPES = ("read", "write", "create")  # create: write + new apps (allo
 FOLDER_COLORS = ("zinc", "red", "orange", "amber", "emerald", "teal", "sky", "indigo", "violet", "pink")
 FOLDER_KINDS = ("app", "service")
 
+GOAL_VISITORS_PER_DAY = 50_000  # distinct visitors counted per site, goal and day
+
 APP_FIELDS = {"name", "repo", "branch", "installation_id", "domain", "type", "port", "mode", "service_id",
               "path", "root_dir", "build_command", "start_command", "env", "auto_deploy", "environment",
               "current_release", "extra_ports", "backends", "stack", "aliases", "replaces", "cluster",
@@ -931,10 +933,16 @@ class Database:
             if goal not in known and len(known) >= max_goals:
                 return False
             for name in (goal, "_any"):
-                before = c.total_changes
-                c.execute("INSERT OR IGNORE INTO goal_visitors (app_id, day, goal, hash) VALUES (?, ?, ?, ?)",
-                          (app_id, day, name, who))
-                new = c.total_changes - before
+                row = c.execute("SELECT visitors FROM site_goals WHERE app_id = ? AND day = ? AND goal = ?",
+                                (app_id, day, name)).fetchone()
+                new = 0
+                # Past the cap, a made-up visitor (a new User-Agent each time) only counts as a hit: the table of
+                # visitors of a day stays bounded whatever a script sends.
+                if row is None or row[0] < GOAL_VISITORS_PER_DAY:
+                    before = c.total_changes
+                    c.execute("INSERT OR IGNORE INTO goal_visitors (app_id, day, goal, hash) VALUES (?, ?, ?, ?)",
+                              (app_id, day, name, who))
+                    new = c.total_changes - before
                 c.execute("INSERT INTO site_goals (app_id, day, goal, hits, visitors) VALUES (?, ?, ?, 1, ?) "
                           "ON CONFLICT(app_id, day, goal) DO UPDATE SET hits = hits + 1, visitors = visitors + ?",
                           (app_id, day, name, new, new))

@@ -164,10 +164,14 @@ def test_seo_audit_reads_the_live_site(env):
     good = page("A clear title for the home page", "x" * 80, extra='<link rel="canonical" href="/"><meta property="og:title" content="t"><meta property="og:image" content="i">')
     pages[f"{d}/"] = html(f"{d}/", good)
     pages[f"{d}/robots.txt"] = html(f"{d}/robots.txt", f"User-agent: *\nAllow: /\nSitemap: {d}/sitemap.xml\n", ctype="text/plain")
-    pages[f"{d}/sitemap.xml"] = html(f"{d}/sitemap.xml", f"<urlset><url><loc>{d}/</loc></url></urlset>", ctype="application/xml")
+    pages[f"{d}/sitemap.xml"] = html(f"{d}/sitemap.xml", f"<urlset><url><loc>{d}/</loc></url>"
+                                     "<url><loc>https://client.example.com:8080/admin</loc></url>"
+                                     "<url><loc>http://client.example.com:7070/api</loc></url></urlset>",
+                                     ctype="application/xml")
     db.set_setting("seo_audit:site", None)
     out = client.post(f"{BASE}/seo/audit", headers=h).json()
     assert out["score"] >= 90, out
+    assert not any(":8080" in p["url"] or ":7070" in p["url"] for p in out["pages"])  # never the server's own ports
     assert client.get(f"{BASE}/seo", headers=h).json()["audit"]["score"] == out["score"]
 
 

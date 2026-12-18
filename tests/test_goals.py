@@ -167,3 +167,16 @@ def test_consent_proofs_cannot_be_flooded(tmp_path, monkeypatch):
         c.execute("UPDATE consent_log SET at = '2026-01-01T00:00:00+00:00'")
     cookies.record(db, "shop.example.com", "accept", None, "a" * 16)
     assert db.consent_log_count("shop") == 33
+
+
+def test_made_up_visitors_only_count_as_hits_past_the_cap(tmp_path, monkeypatch):
+    from mas import db as db_mod
+    db = Database(tmp_path / "g.db")
+    monkeypatch.setattr(db_mod, "GOAL_VISITORS_PER_DAY", 3)
+    for i in range(6):
+        assert db.add_goal("site", "2026-12-18", "signup", f"who{i}".encode(), 50)
+    with db.tx() as c:
+        rows = {r[0]: (r[1], r[2]) for r in c.execute("SELECT goal, hits, visitors FROM site_goals WHERE app_id = 'site'")}
+        stored = c.execute("SELECT COUNT(*) FROM goal_visitors").fetchone()[0]
+    assert rows["signup"] == (6, 3)
+    assert stored == 6  # 3 for the goal, 3 for _any

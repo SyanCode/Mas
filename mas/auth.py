@@ -201,6 +201,22 @@ def api_token_allowed(path: str) -> bool:
 # -- rate limiting -------------------------------------------------------------
 
 
+def limit_key(key: str) -> str:
+    """The key a limiter counts under: an IPv6 address stands for its /64, which one machine (one attacker) usually
+    holds whole; counting each address apart would give it billions of fresh allowances."""
+    parts = []
+    for part in key.split("|"):
+        try:
+            ip = ipaddress.ip_address(part)
+        except ValueError:
+            parts.append(part)
+            continue
+        if ip.version == 6 and ip.ipv4_mapped is None:
+            part = str(ipaddress.ip_network(f"{ip}/64", strict=False))
+        parts.append(part)
+    return "|".join(parts)
+
+
 class RateLimiter:
     """Sliding window counter, in memory (single process), with bounded key storage."""
 
@@ -228,6 +244,7 @@ class RateLimiter:
             self._prune(key, now)
 
     def blocked(self, key: str) -> bool:
+        key = limit_key(key)
         with self._lock:
             now = time.monotonic()
             hits = self._prune(key, now)
@@ -238,6 +255,7 @@ class RateLimiter:
             return len(hits or ()) >= self.max_hits
 
     def hit(self, key: str) -> None:
+        key = limit_key(key)
         with self._lock:
             now = time.monotonic()
             hits = self._prune(key, now)
@@ -250,6 +268,7 @@ class RateLimiter:
             hits.append(now)
 
     def reset(self, key: str) -> None:
+        key = limit_key(key)
         with self._lock:
             self._hits.pop(key, None)
 

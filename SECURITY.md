@@ -441,3 +441,15 @@ Found by an internal review and fixed:
 - PHP sites left in the server's shared PHP-FPM pool run as the user (www-data, apache…) whose group reads every
   other site's release: the Health page now reports them (deploy again, or install a packaged php-fpm), the release
   log says so, and Remi's PHP (`/etc/opt/remi/php*/`) is now a known layout, so its sites get a pool of their own.
+- Review of the public routes (December 2026):
+  - Every rate limit counts an IPv6 address under its /64 (one machine usually holds the whole /64): a script can no
+    longer pick a fresh address for each try.
+  - A share link locks for an hour after 50 wrong passwords from any addresses together; new share passwords need
+    8 characters.
+  - A drafts-only author can no longer add an image to the live site (it is committed to the deployed branch): adding
+    an image needs the publish right, like removing one.
+  - The SEO audit only follows the sitemap's https links on the default port: a sitemap cannot make the server fetch
+    its own ports.
+  - Goal beacons: past 50,000 visitors per site, goal and day, a new visitor only counts as a hit.
+  - Known and kept: the consent log records what browsers send; a script can add made-up choices to it (30 per
+    address — per /64 for IPv6 — and day, 20,000 per site and day). It proves the banner worked, not each choice.

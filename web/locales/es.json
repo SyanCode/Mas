@@ -2041,7 +2041,6 @@
   "Unlimited": "Ilimitado",
   "Uploading… {percent}% ({sent} of {total})": "Subiendo… {percent} % ({sent} de {total})",
   "Upload and create the link": "Subir y crear el enlace",
-  "The password needs at least 6 characters.": "La contraseña debe tener al menos 6 caracteres.",
   "Created": "Creado",
   "No shared file yet.": "Aún no hay archivos compartidos.",
   "Delete this file?": "¿Eliminar este archivo?",
@@ -2051,7 +2050,6 @@
   "downloads": "descargas",
   "Copied": "Copiado",
   "Copy link": "Copiar enlace",
-  "New password (at least 6 characters)": "Nueva contraseña (mínimo 6 caracteres)",
   "Remove password": "Quitar la contraseña",
   "Upload interrupted": "Subida interrumpida",
   "upload interrupted": "Subida interrumpida",
@@ -2377,5 +2375,7 @@
   "Refuse root's password over SSH": "Rechazar la contraseña de root por SSH",
   "Mas writes PermitRootLogin prohibit-password in /etc/ssh/sshd_config.d/00-mas-root.conf and reloads sshd: root signs in with its SSH key only. Open sessions stay open. Check first that the key in /root/.ssh/authorized_keys is yours and on this computer. sshd checks the file first; nothing changes if it refuses it.": "Mas escribe PermitRootLogin prohibit-password en /etc/ssh/sshd_config.d/00-mas-root.conf y recarga sshd: root solo entra con su clave SSH. Las sesiones abiertas siguen abiertas. Compruebe antes que la clave de /root/.ssh/authorized_keys es suya y está en este ordenador. sshd revisa el archivo primero: nada cambia si lo rechaza.",
   "Free disk space": "Liberar espacio en disco",
-  "Mas removes what can be made again: system logs older than 30 days (the last 200 MB are kept), the package manager's cache, container images no service uses (untagged) and the build cache. Sites, databases, uploads, backups and releases are not touched.": "Mas borra lo que se puede volver a generar: los registros del sistema de más de 30 días (se guardan los últimos 200 MB), la caché del gestor de paquetes, las imágenes de contenedores que ningún servicio usa (sin etiqueta) y la caché de compilación. No se tocan los sitios, las bases de datos, los archivos subidos, las copias de seguridad ni las versiones."
+  "Mas removes what can be made again: system logs older than 30 days (the last 200 MB are kept), the package manager's cache, container images no service uses (untagged) and the build cache. Sites, databases, uploads, backups and releases are not touched.": "Mas borra lo que se puede volver a generar: los registros del sistema de más de 30 días (se guardan los últimos 200 MB), la caché del gestor de paquetes, las imágenes de contenedores que ningún servicio usa (sin etiqueta) y la caché de compilación. No se tocan los sitios, las bases de datos, los archivos subidos, las copias de seguridad ni las versiones.",
+  "New password (at least 8 characters)": "Nueva contraseña (mínimo 8 caracteres)",
+  "The password needs at least 8 characters.": "La contraseña debe tener al menos 8 caracteres."
 }
