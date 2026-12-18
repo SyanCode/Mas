@@ -7,15 +7,24 @@ reject button and checks that nothing that needs consent starts. The same visit 
 
 Optional: needs ``pip install mas[browser]`` and a Chrome / Chromium on the server (``MAS_CHROMIUM`` points
 to it when it is somewhere unusual). Without them Mas keeps using the HTML audit alone.
+
+The browser runs the site's scripts (and those of every service it includes): Mas, which runs as root, starts it
+as ``nobody`` (setpriv) with Chromium's sandbox when the kernel allows it, and the visit cannot reach a private
+address other than the audited site's own (this server's services, the cloud metadata).
 """
 
 from __future__ import annotations
 
 import glob
+import json
 import logging
 import os
+import pwd
 import re
 import shutil
+import subprocess
+import sys
+import tempfile
 from urllib.parse import urlsplit
 
 from mas.compliance import TRACKING_COOKIES, _find_tracker, finding
@@ -89,6 +98,32 @@ def available() -> bool:
     return find_chromium() is not None
 
 
+UNPRIVILEGED_USER = "nobody"
+
+
+def _guard(site_host: str):
+    """A route handler: requests to a private address (this server's services, the cloud metadata, the local
+    network) are aborted, except to the audited site itself (which may live on a private network)."""
+    from mas.notify import internal_address
+
+    verdicts: dict[str, bool] = {}
+
+    def handle(route) -> None:
+        parts = urlsplit(route.request.url)
+        host = parts.hostname or ""
+        if parts.scheme in ("http", "https", "ws", "wss") and host and host != site_host:
+            if host not in verdicts:
+                try:
+                    verdicts[host] = internal_address(host) is not None
+                except OSError:
+                    verdicts[host] = False
+            if verdicts[host]:
+                route.abort("blockedbyclient")
+                return
+        route.continue_()
+    return handle
+
+
 class BrowserAudit:
     def __init__(self, executable: str | None = None, extra_args: list[str] | None = None) -> None:
         self.executable = executable or find_chromium()
@@ -97,6 +132,7 @@ class BrowserAudit:
     # one clean visit; ``act`` may click something after the first settle
     def _visit(self, browser, url: str, act=None) -> tuple[dict, object]:
         ctx = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US", ignore_https_errors=False)
+        ctx.route("**/*", _guard(urlsplit(url).hostname or ""))
         page = ctx.new_page()
         requests: list[tuple[str, str, float]] = []
         sizes: dict[str, int] = {}
@@ -140,13 +176,53 @@ class BrowserAudit:
         return False
 
     def run(self, base_url: str) -> dict:
-        """Findings (same shape as the HTML audit) plus the measures; raises on browser failure."""
+        """Findings (same shape as the HTML audit) plus the measures; raises on browser failure. As root, the
+        visit runs in a process of ``nobody``."""
+        if os.geteuid() == 0:
+            return self._run_unprivileged(base_url)
+        return self._run(base_url)
+
+    def _run_unprivileged(self, base_url: str) -> dict:
+        setpriv = shutil.which("setpriv")
+        try:
+            user = pwd.getpwnam(UNPRIVILEGED_USER)
+        except KeyError:
+            user = None
+        if not setpriv or user is None:
+            raise RuntimeError(f"the browser audit needs setpriv and a {UNPRIVILEGED_USER} user, not to run as root")
+        home = tempfile.mkdtemp(prefix="mas-browser-")
+        try:
+            os.chown(home, user.pw_uid, user.pw_gid)
+            os.chmod(home, 0o700)
+            package_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            env = {"HOME": home, "TMPDIR": home, "LANG": "C.UTF-8", "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                   "PYTHONPATH": package_dir}
+            job = json.dumps({"url": base_url, "executable": self.executable, "extra_args": self.extra_args})
+            res = subprocess.run([setpriv, f"--reuid={user.pw_uid}", f"--regid={user.pw_gid}", "--clear-groups", "--",
+                                  sys.executable, "-m", "mas.browser_audit", job],
+                                 capture_output=True, text=True, timeout=300, env=env, cwd=home)
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"browser audit failed: {(res.stderr or res.stdout).strip()[-500:]}")
+        return json.loads(res.stdout.strip().splitlines()[-1])
+
+    def _launch(self, pw):
+        """With Chromium's sandbox when the kernel lets an unprivileged process use it, without otherwise."""
+        common = ["--disable-dev-shm-usage", *self.extra_args]
+        if os.geteuid() != 0:
+            try:
+                return pw.chromium.launch(executable_path=self.executable, headless=True, args=common)
+            except Exception as exc:  # noqa: BLE001 - no user namespaces: retry unsandboxed, still not root
+                log.info("Chromium sandbox unavailable (%s): running without it as an unprivileged user", exc)
+        return pw.chromium.launch(executable_path=self.executable, headless=True, args=["--no-sandbox", *common])
+
+    def _run(self, base_url: str) -> dict:
         from playwright.sync_api import sync_playwright
         host = urlsplit(base_url).hostname or ""
         out: list[dict] = []
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(executable_path=self.executable, headless=True,
-                                         args=["--no-sandbox", "--disable-dev-shm-usage", *self.extra_args])
+            browser = self._launch(pw)
             try:
                 first, ctx = self._visit(browser, base_url)
                 out += self._before_consent(base_url, host, first)
@@ -250,3 +326,9 @@ class BrowserAudit:
         if not out:
             out.append(finding("perf-ok", "pass", "performance", f"The page loads quickly (main content in {p['lcp'] / 1000:.1f} s)", "", "", url))
         return out
+
+
+if __name__ == "__main__":  # the unprivileged side of BrowserAudit.run: one job in, one JSON line out
+    job = json.loads(sys.argv[1])
+    result = BrowserAudit(job["executable"], job["extra_args"])._run(job["url"])
+    print(json.dumps(result))

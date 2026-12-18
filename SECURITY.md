@@ -183,9 +183,14 @@ Found by an internal review and fixed:
   now lead to a public address, and only `http(s)` is fetched (uptime checks and the SEO audit share that fetcher).
 - The SXN Mail import read the `/data` folder of whatever container it was given: only an `analogic/poste.io`
   container is accepted now.
-- Known and kept: the browser audit runs Chromium as root without its sandbox; drafts-only CMS writers can add an
-  image (a commit); a cluster sends its whole state, secrets included, to the servers it drives (use https or a
-  private network you trust between them).
+- The browser audit ran Chromium as root without its sandbox, on the site's scripts and those it includes. It now
+  runs in a process of `nobody` (`setpriv`), with Chromium's sandbox when the kernel allows unprivileged user
+  namespaces (without it otherwise, still not root), and every request to a private address other than the audited
+  site's own is aborted.
+- Known and kept: drafts-only CMS writers can add an image (a commit). A cluster sends its whole state, secrets
+  included, to the servers it drives, and a server trusts whoever holds its join token as its primary: on plain
+  `http://`, that token and the state cross the private network in clear, so use https, or an encrypted private
+  network (WireGuard, Tailscale) rather than a shared VPC you do not trust.
 
 - A process on the server itself (an app, under its own user) could send `X-Real-IP` to `127.0.0.1:7070` and spread
   its login, token or share-password attempts over made-up addresses. The header is now believed only when the local

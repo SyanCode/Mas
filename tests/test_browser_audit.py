@@ -86,3 +86,27 @@ def test_missing_reject_and_accessibility_problems(site):
     assert ids["refuse-missing"] == "warning"
     assert {"a11y-alt", "a11y-labels", "a11y-names", "a11y-title", "a11y-zoom", "a11y-contrast"} <= set(ids)
     assert ids["a11y-h1"] == "info" and ids["a11y-headings"] == "info"
+
+
+def test_the_visit_runs_as_nobody_and_cannot_reach_another_private_address(site):
+    """The site's scripts run in the browser: they must not reach this server's own services."""
+    hits = []
+
+    class Spy(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            hits.append(self.path)
+            self.send_response(200); self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    spy = HTTPServer(("127.0.0.1", 0), Spy)
+    threading.Thread(target=spy.serve_forever, daemon=True).start()
+    PAGES["/probe"] = (f'<!doctype html><html lang="en"><head><title>P</title></head><body><h1>P</h1>'
+                       f'<img alt="x" src="http://localhost:{spy.server_port}/secret"></body></html>')
+    try:
+        run(site, "/probe")
+    finally:
+        spy.shutdown()
+        PAGES.pop("/probe")
+    assert hits == []  # localhost is not the audited host (127.0.0.1): blocked
