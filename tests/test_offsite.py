@@ -303,7 +303,13 @@ def test_a_service_backup_is_sampled_and_read_back(tmp_path):
     off.upload(archive("gone", "20261201-030000", ["data/x"]))
     db.delete_app("gone")  # a removed service is not sampled
 
-    first = off.verify_sample(1000)
+    import tempfile as tempmod
+    real = tempmod.TemporaryDirectory
+    tempmod.TemporaryDirectory = None  # a service copy is checked without writing anything to disk
+    try:
+        first = off.verify_sample(1000)
+    finally:
+        tempmod.TemporaryDirectory = real
     second = off.verify_sample(2000)
     assert {first["app_id"], second["app_id"]} == {"game", "mail"}  # the one checked longest ago goes next
     bad = first if first["app_id"] == "game" else second

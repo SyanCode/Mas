@@ -45,6 +45,20 @@ REGION_RE = __import__("re").compile(r"^[a-z0-9-]{2,30}$")
 BUCKET_RE = __import__("re").compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 
 
+class _Capped:
+    """A response body that refuses to go past limit bytes."""
+
+    def __init__(self, resp, limit: int) -> None:
+        self.resp, self.left = resp, limit
+
+    def read(self, n: int = -1) -> bytes:
+        chunk = self.resp.read(1024 * 1024 if n is None or n < 0 else n)
+        self.left -= len(chunk)
+        if self.left < 0:
+            raise OffsiteError("the copy is larger than expected")
+        return chunk
+
+
 class OffsiteError(Exception):
     pass
 
@@ -158,12 +172,12 @@ class Offsite:
                 if resp.status >= 300:
                     raise OffsiteError(f"the storage answered {resp.status}")
                 if sink is not None:
-                    total = 0
-                    while chunk := resp.read(1024 * 1024):
-                        total += len(chunk)
-                        if total > limit:
-                            raise OffsiteError("the copy is larger than expected")
-                        sink.write(chunk)
+                    capped = _Capped(resp, limit)
+                    if callable(sink):
+                        sink(capped)  # reads the body as it arrives
+                    else:
+                        while chunk := capped.read(1024 * 1024):
+                            sink.write(chunk)
                     return dict(getattr(resp, "headers", None) or {}), b""
                 return dict(getattr(resp, "headers", None) or {}), resp.read() if hasattr(resp, "read") else b""
         except urllib.error.HTTPError as exc:
@@ -319,8 +333,9 @@ class Offsite:
             return {}
 
     def verify_sample(self, now: float | None = None) -> dict | None:
-        """Read back one service backup (under SAMPLE_MAX, the one checked longest ago): decrypted, its whole
-        tar.gz read (gzip checks every byte) and its data/ folder present. None when there is none to check."""
+        """Read back one service backup (under SAMPLE_MAX, the one checked longest ago): decrypted and read as it
+        downloads (nothing written to disk), every byte authenticated, its data/ folder present. None when there
+        is none to check."""
         import tarfile
         import time
         now = now or time.time()
@@ -335,15 +350,21 @@ class Offsite:
             cfg = self._ready(None)
             # the sealed copy is the archive plus 33 bytes per MiB: a little room above the size sent
             limit = copy.get("size", 0) + copy.get("size", 0) // 1000 + 1024 * 1024
-            with self._tmp() as tmp:
-                plain = self._fetch_and_open(cfg, copy["key"], limit, Path(tmp), limit)
+            names: list[str] = []
+
+            def read_through(body) -> None:
+                """Decrypt and read the archive as it downloads: no copy on disk, a few MiB in memory."""
+                plain = sealedfile.PlainReader(body, self._key())
                 try:
-                    with tarfile.open(plain, "r:gz") as tar:
-                        names = [m.name for m in tar]  # reads to the end: a damaged archive fails here
-                except (tarfile.TarError, EOFError, OSError) as exc:
+                    with tarfile.open(fileobj=plain, mode="r|gz") as tar:
+                        names.extend(m.name for m in tar)  # a damaged archive fails here
+                    while plain.read(1024 * 1024):  # to the sealed end: every byte authenticated, a cut seen
+                        pass
+                except (sealedfile.SealError, tarfile.TarError, EOFError, OSError) as exc:
                     raise OffsiteError(f"not readable: {exc}") from None
-                if not any(n == "data" or n.startswith("data/") for n in names):
-                    raise OffsiteError("the archive holds no data/ folder")
+            self._send("GET", self._url(cfg, copy["key"]), b"", cfg, sink=read_through, limit=limit)
+            if not any(n == "data" or n.startswith("data/") for n in names):
+                raise OffsiteError("the archive holds no data/ folder")
         except (OffsiteError, EnvError, OSError) as exc:
             result = {"at": now, "name": name, "app_id": app_id, "ok": False, "error": str(exc)[:300]}
             self.db.audit("offsite", "stack-backup-verify", False, service_id=app_id, detail=f"{name}: {exc}"[:300])

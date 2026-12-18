@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import io
 import os
 import struct
 from pathlib import Path
@@ -87,32 +88,67 @@ def is_sealed(path: str | Path) -> bool:
         return False
 
 
-def decrypt_file(src: str | Path, dst: str | Path, key: str) -> None:
+def decrypt_stream(fin, key: str):
+    """Yield the plain bytes of a sealed stream chunk by chunk (each one authenticated before it is given out).
+    Raises SealError on a wrong key, a changed byte, a cut or anything after the end."""
     aes = AESGCM(_raw(key))
+
+    def read(n: int) -> bytes:
+        buf = b""
+        while len(buf) < n and (part := fin.read(n - len(buf))):
+            buf += part
+        return buf
+    if read(len(MAGIC)) != MAGIC:
+        raise SealError("not an encrypted copy made by Mas")
+    index = 0
+    while True:
+        header = read(_HEADER.size)
+        if len(header) != _HEADER.size:
+            raise SealError("the file is cut short")
+        size, last = _HEADER.unpack(header)
+        if size > CHUNK + 16 or last not in (0, 1):
+            raise SealError("the file is damaged")
+        nonce, sealed = read(12), read(size)
+        if len(nonce) != 12 or len(sealed) != size:
+            raise SealError("the file is cut short")
+        try:
+            plain = aes.decrypt(nonce, sealed, _aad(index, bool(last)))
+        except InvalidTag:
+            raise SealError("wrong recovery key, or the file was changed") from None
+        if last:
+            if read(1):
+                raise SealError("the file is damaged (data after its end)")
+            yield plain
+            return
+        yield plain
+        index += 1
+
+
+class PlainReader(io.RawIOBase):
+    """A readable file over decrypt_stream, for tarfile's stream mode: nothing is written to disk."""
+
+    def __init__(self, fin, key: str) -> None:
+        self._chunks, self._buf = decrypt_stream(fin, key), b""
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, b) -> int:
+        while not self._buf:
+            try:
+                self._buf = next(self._chunks)
+            except StopIteration:
+                return 0
+        n = min(len(b), len(self._buf))
+        b[:n], self._buf = self._buf[:n], self._buf[n:]
+        return n
+
+
+def decrypt_file(src: str | Path, dst: str | Path, key: str) -> None:
     try:
         with open(src, "rb") as fin, _private(Path(dst)) as out:
-            if fin.read(len(MAGIC)) != MAGIC:
-                raise SealError("not an encrypted copy made by Mas")
-            index = 0
-            while True:
-                header = fin.read(_HEADER.size)
-                if len(header) != _HEADER.size:
-                    raise SealError("the file is cut short")
-                size, last = _HEADER.unpack(header)
-                if size > CHUNK + 16 or last not in (0, 1):
-                    raise SealError("the file is damaged")
-                nonce, sealed = fin.read(12), fin.read(size)
-                if len(nonce) != 12 or len(sealed) != size:
-                    raise SealError("the file is cut short")
-                try:
-                    out.write(aes.decrypt(nonce, sealed, _aad(index, bool(last))))
-                except InvalidTag:
-                    raise SealError("wrong recovery key, or the file was changed") from None
-                if last:
-                    if fin.read(1):
-                        raise SealError("the file is damaged (data after its end)")
-                    return
-                index += 1
+            for plain in decrypt_stream(fin, key):
+                out.write(plain)
     except SealError:
         Path(dst).unlink(missing_ok=True)
         raise
