@@ -246,6 +246,12 @@ Found by an internal review and fixed:
   an administrator viewing the CMS as an editor does not see that editor's devices.
 - An administrator without two-factor authentication is one leaked or reused password away from a root shell: the
   Health page now names such accounts.
+- **A stolen password went unnoticed**: a sign-in with the right password (and code) looked like any other. With
+  the server alerts on (*Settings → Server alerts*, "Tell me when an administrator signs in from a new device", on
+  by default), a sign-in of an administrator from a network (/24, or /48 in IPv6) and a browser family never seen
+  for that account is sent to the alert e-mails and webhook, with the address, the browser and what to do. The 30
+  latest devices of each account are remembered; the very first sign-in of an account is only remembered. The
+  message leaves in its own thread, so a slow mail server never delays a sign-in.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.

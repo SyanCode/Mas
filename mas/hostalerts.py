@@ -38,7 +38,31 @@ STREAK = "hostalerts:streak"  # {"seen": {key: looks in a row}, "missing": {key:
 CONFIRM = 2  # looks in a row before a problem is announced or called gone
 RUNNING = "hostalerts:running"  # ids of the services seen running: only those can "fall"
 APP_UNIT = re.compile(r"^mas-app-(.+?)(?:\.\d+)?(?:\.service)?$")
-DEFAULTS = {"enabled": False, "emails": [], "disk_percent": 90, "services": True}
+DEFAULTS = {"enabled": False, "emails": [], "disk_percent": 90, "services": True, "sign_ins": True}
+KNOWN_DEVICES = "signin:known:{}"  # per account: the devices it already signed in from (network + browser)
+MAX_KNOWN = 30
+
+
+def _browser(agent: str) -> str:
+    """Browser and system families of a User-Agent: what stays the same across its updates."""
+    browser = next((name for mark, name in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"),
+                                            ("CriOS/", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari"))
+                    if mark in agent), "other")
+    system = next((name for mark, name in (("iPhone", "iOS"), ("iPad", "iOS"), ("Android", "Android"),
+                                           ("Windows", "Windows"), ("Mac OS X", "macOS"), ("CrOS", "ChromeOS"),
+                                           ("Linux", "Linux")) if mark in agent), "other")
+    return f"{browser} on {system}"
+
+
+def device_key(ip: str | None, agent: str | None) -> str:
+    """The network a sign-in came from (/24, or /48 for IPv6: a home box renumbers inside it) and its browser."""
+    import ipaddress
+    try:
+        addr = ipaddress.ip_address(ip or "")
+        net = str(ipaddress.ip_network(f"{addr}/{24 if addr.version == 4 else 48}", strict=False))
+    except ValueError:
+        net = ip or "?"
+    return f"{net}|{_browser(agent or '')}"
 
 
 class HostAlerts:
@@ -79,7 +103,8 @@ class HostAlerts:
             sealed = ""
         self.db.set_setting(SETTING, json.dumps({
             "enabled": bool(body.get("enabled")), "emails": [e.strip() for e in emails],
-            "disk_percent": percent, "services": bool(body.get("services", True)), "webhook_sealed": sealed}))
+            "disk_percent": percent, "services": bool(body.get("services", True)),
+            "sign_ins": bool(body.get("sign_ins", True)), "webhook_sealed": sealed}))
         return self.settings()
 
     # -- what is wrong right now ------------------------------------------------------------------------
@@ -254,6 +279,37 @@ class HostAlerts:
             except (NotifyError, EnvError) as exc:
                 log.warning("host alert e-mail failed: %s", exc)
         return reached
+
+    def sign_in(self, user_id: int, username: str, role: str, ip: str | None, agent: str | None) -> bool:
+        """A successful sign-in: remembered for the account, and announced when an administrator signs in from a
+        network and browser never seen before (the very first sign-in of an account is only remembered).
+        True when someone was told."""
+        key = device_key(ip, agent)
+        setting = KNOWN_DEVICES.format(user_id)
+        stored = self.db.get_setting(setting)
+        try:
+            known = [k for k in json.loads(stored or "[]") if isinstance(k, str)]
+        except ValueError:
+            known = []
+        if key in known:
+            known.remove(key)
+            self.db.set_setting(setting, json.dumps([*known, key]))  # most recent last
+            return False
+        self.db.set_setting(setting, json.dumps([*known, key][-MAX_KNOWN:]))
+        if stored is None or role != "admin":
+            return False
+        cfg = self.settings(reveal=True)
+        if not cfg["enabled"] or not cfg["sign_ins"] or not (cfg["emails"] or cfg["webhook"]):
+            return False
+        when = datetime.now().strftime("%Y-%m-%d %H:%M")
+        text = (f"{username} signed in to Mas on {socket.gethostname()} from a new device: {_browser(agent or '')}, "
+                f"address {ip or '?'}, at {when} (server time).\n\nNot you? In Settings → Signed-in devices, sign "
+                "that device out, then change your password and turn on two-factor authentication.")
+        html = mailhtml.render(title=f"New sign-in for {username}", level="alert", text=text,
+                               context=socket.gethostname(),
+                               facts=[("Account", username), ("Address", ip or "?"),
+                                      ("Browser", _browser(agent or "")), ("When", when)])
+        return self._send(cfg, f"new sign-in for {username}", text, html)
 
     def test(self) -> bool:
         cfg = self.settings(reveal=True)

@@ -186,7 +186,9 @@ The Health page warns about tokens unused for 60 days (or never used) and revoke
 
 **Signed-in devices** (Settings, and the account page of the CMS) lists every browser signed in to your
 account, with its address and when it was last seen: sign one out, or every one but this. The Health page
-also names administrator accounts without two-factor authentication.
+also names administrator accounts without two-factor authentication. With the server alerts on, an
+administrator signing in from a new device (a network and a browser never seen for that account) is announced
+by e-mail and webhook.
 
 ### Claude (MCP)
 

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hmac
 import json
 import logging
+import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -684,6 +686,12 @@ def create_app(
     def health() -> dict:
         return {"ok": True}  # unauthenticated: no version disclosure
 
+    def sign_in_alert(*args) -> None:
+        try:
+            host_alerts.sign_in(*args)
+        except Exception:  # noqa: BLE001 - an alert must never break or slow a sign-in
+            log.exception("sign-in alert failed")
+
     @app.post("/api/login")
     def login(body: LoginBody, request: Request, response: Response) -> dict:
         ip, username = client_ip(request), body.username.strip().lower()
@@ -698,7 +706,13 @@ def create_app(
                 db.audit(username or "?", "login", False, detail=f"{exc.code} from {ip}")
             raise HTTPException(401, exc.code) from None
         user_limiter.reset(username)
-        new = auth.create_session(db, user["id"], session_ttl, ip, request.headers.get("user-agent"))
+        agent = request.headers.get("user-agent")
+        new = auth.create_session(db, user["id"], session_ttl, ip, agent)
+        announce = functools.partial(sign_in_alert, user["id"], username, user["role"], ip, agent)
+        if background:  # e-mail and webhook can take seconds: not on the way of the sign-in
+            threading.Thread(target=announce, name="mas-sign-in-alert", daemon=True).start()
+        else:
+            announce()
         response.set_cookie(cookie_name, new.token, max_age=session_ttl, httponly=True,
                             secure=config.cookie_secure, samesite="strict", path="/")
         db.audit(username, "login", True, detail=f"from {ip}")

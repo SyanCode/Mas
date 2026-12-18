@@ -119,3 +119,41 @@ def test_the_site_of_a_sleeping_app_is_not_down(tmp_path):
     db.set_setting("asleep:clippy", None)
     assert alerts.tick(now=3000, force=True) == []
     assert alerts.tick(now=4000, force=True) == ["service:clippy.example.com"]  # stopped while awake: a real problem
+
+
+def test_sign_in_from_a_new_device_is_announced(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from mas import auth
+    from mas.hostalerts import device_key
+    client, db, alerts, state, hooks, h = setup(tmp_path)
+    app = client.app
+    body = {"username": "admin", "password": "correct horse battery"}
+    firefox = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+
+    def login(ip, agent, user=body):
+        r = TestClient(app, client=(ip, 1)).post("/api/login", json=user, headers={"User-Agent": agent})
+        assert r.status_code == 200, r.text
+
+    hooks.clear()
+    h = {"x-csrf-token": client.post("/api/login", json=body).json()["csrf"]}  # setup's device: known
+    assert hooks == []
+    login("198.51.100.7", firefox)
+    assert len(hooks) == 1 and "new sign-in for admin" in hooks[0][1]["text"]
+    assert "198.51.100.7" in hooks[0][1]["text"] and "Firefox on Windows" in hooks[0][1]["text"]
+    login("198.51.100.42", firefox.replace("133", "134"))  # same network, browser updated: the same device
+    assert len(hooks) == 1
+
+    # an editor is not announced; nor anyone when sign-in alerts are off
+    db.create_user("ed", auth.hash_password("correct horse battery"), role="editor")
+    ed = {"username": "ed", "password": "correct horse battery"}
+    login("203.0.113.1", firefox, ed)
+    login("192.0.2.1", firefox, ed)
+    assert len(hooks) == 1
+    r = client.put("/api/host-alerts", headers=h, json={"enabled": True, "emails": ["me@example.com"], "sign_ins": False})
+    assert r.status_code == 200, r.text
+    login("192.0.2.9", "curl/8.0")
+    assert len(hooks) == 1 and client.get("/api/host-alerts").json()["sign_ins"] is False
+
+    assert device_key("2001:db8:1:2::5", "x") == device_key("2001:db8:1:ffff::9", "x")
+    assert device_key("10.0.0.1", "Chrome/1 Safari/1") != device_key("10.0.0.1", "Firefox/1")

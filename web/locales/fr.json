@@ -2368,5 +2368,6 @@
   "seen {when}": "vu {when}",
   "Sign out": "Déconnecter",
   "Sign out everywhere else?": "Déconnecter partout ailleurs ?",
-  "Every other browser signed in to your account has to sign in again. This one stays signed in.": "Tous les autres navigateurs connectés à votre compte devront se reconnecter. Celui-ci reste connecté."
+  "Every other browser signed in to your account has to sign in again. This one stays signed in.": "Tous les autres navigateurs connectés à votre compte devront se reconnecter. Celui-ci reste connecté.",
+  "Tell me when an administrator signs in from a new device": "Me prévenir quand un administrateur se connecte depuis un nouvel appareil"
 }
