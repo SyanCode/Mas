@@ -621,19 +621,42 @@ def test_supabase_of_this_server(env):
     # no variable on the app: the instance of this server, reached on its loopback port, links on its domain
     info = client.get("/api/apps/site/cms").json()["collections"][0]
     assert info["local"] is True and info["url"] == "https://db.example.com" and info["error"] is None
+    # the instance is shared by every site: a table Mas did not create for this one is not reached
+    r = client.post("/api/cms/sites/site/collections/news/entries", json={"values": {"title": "Hello"}}, headers=h)
+    assert r.status_code == 400 and "not linked to this site" in r.json()["detail"] and not fake.rows
+    # the table is created with psql in the database container, and recorded as this site's
+    host = cms.deployer.host
+    host._commands = {"docker exec supabase-db psql *-qAt*": {"returncode": 0, "output": ""},
+                      "docker exec supabase-db psql *": {"returncode": 0, "output": "CREATE TABLE"}, **host._commands}
+    r = client.post("/api/apps/site/cms/collections/news/table", headers=h)
+    assert r.status_code == 200, r.text
+    psql = [argv for argv in host.executed if argv[:4] == ["docker", "exec", "supabase-db", "psql"]]
+    assert "information_schema.tables" in psql[0][-1] and "create table if not exists public.news" in psql[1][-1]
+    assert cms.table_owners() == {"news": "site"}
     assert fake.urls[-1].startswith("http://127.0.0.1:7100/rest/v1/news?")
     r = client.post("/api/cms/sites/site/collections/news/entries", json={"values": {"title": "Hello"}}, headers=h)
     assert r.status_code == 200 and fake.rows["hello"]["title"] == "Hello"
-    # the table is created with psql in the database container
-    host = cms.deployer.host
-    host._commands["docker exec supabase-db psql *"] = {"returncode": 0, "output": "CREATE TABLE"}
-    r = client.post("/api/apps/site/cms/collections/news/table", headers=h)
-    assert r.status_code == 200, r.text
-    psql = next(argv for argv in host.executed if argv[:4] == ["docker", "exec", "supabase-db", "psql"])
-    assert "create table if not exists public.news" in psql[-1]
     host._commands["docker exec supabase-db psql *"] = {"returncode": 1, "stderr": "ERROR: boom"}
     r = client.post("/api/apps/site/cms/collections/news/table", headers=h)
     assert r.status_code == 400 and "boom" in r.json()["detail"]
+
+    # another site naming the same table in its repository gets nothing: neither the table nor its rows
+    if db.get_app("other") is None:
+        db.create_app("other", name="other", repo="acme/other", branch="main", type="static", port=7301,
+                      installation_id=1)
+    r = client.post("/api/apps/other/cms/collections/news/table", headers=h)
+    assert r.status_code == 400 and "belongs to the site site" in r.json()["detail"]
+    assert client.get("/api/cms/sites/other/collections/news/entries/hello").status_code == 400
+    assert cms.table_owners() == {"news": "site"}
+
+    # a table that exists already (not made by Mas for this site) is only taken once a person confirms it
+    cms.db.set_setting("supabase:tables", None)
+    host._commands["docker exec supabase-db psql *-qAt*"] = {"returncode": 0, "output": "1\n"}
+    host._commands["docker exec supabase-db psql *"] = {"returncode": 0, "output": "CREATE TABLE"}
+    r = client.post("/api/apps/other/cms/collections/news/table", headers=h)
+    assert r.status_code == 409 and "already exists" in r.json()["detail"] and cms.table_owners() == {}
+    r = client.post("/api/apps/other/cms/collections/news/table", params={"adopt": 1}, headers=h)
+    assert r.status_code == 200 and cms.table_owners() == {"news": "other"}
 
 
 def test_repository_compatibility_badge(env):

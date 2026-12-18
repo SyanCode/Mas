@@ -73,6 +73,7 @@ def test_unknown_expired_and_revoked(env):
     ("put", "/api/resources/auto"),  # the economy mode changes every app: an administrator signed in only
     ("post", "/api/self-backup/remote/verify"), ("post", "/api/self-backup/remote/key"),  # downloads; the key
     ("get", "/api/self-backup/remote"),
+    ("post", "/api/apps/x/supabase"), ("post", "/api/apps/x/database/import"),  # Supabase keys; superuser import
 ])
 def test_token_never_reaches_accounts_or_secrets(env, method, path):
     client, db, uid = env
@@ -157,6 +158,9 @@ def test_write_token_cannot_move_dns_grant_editors_or_copy_variables_to_previews
     assert client.put("/api/apps/site/cms/editors", headers=h, json={"user_ids": []}).status_code == 403
     r = client.put("/api/apps/site/previews", headers=h, json={"enabled": True, "env": True, "allow": ["203.0.113.4"]})
     assert r.status_code == 403 and "dashboard" in r.json()["detail"]
+    # linking an existing Supabase table to a site opens its rows to everyone: a person confirms that
+    r = client.post("/api/apps/site/cms/collections/news/table", params={"adopt": 1}, headers=h)
+    assert r.status_code == 403 and "dashboard" in r.json()["detail"]
 
 
 # -- every route a write token reaches, decided on purpose ----------------------------------------------------------
@@ -188,7 +192,6 @@ TOKEN_WRITABLE = {
     "POST /api/apps/freeze",
     "POST /api/apps/{app_id}/cms/collections/{cid}/table",
     "POST /api/apps/{app_id}/cms/generate",
-    "POST /api/apps/{app_id}/database/import",
     "POST /api/apps/{app_id}/deploy",
     "POST /api/apps/{app_id}/domain",
     "POST /api/apps/{app_id}/mirror/sync",
@@ -199,7 +202,6 @@ TOKEN_WRITABLE = {
     "POST /api/apps/{app_id}/stack/backups/{name}/restore",
     "POST /api/apps/{app_id}/stack/backups/{name}/verify",
     "POST /api/apps/{app_id}/stack/{op}",
-    "POST /api/apps/{app_id}/supabase",
     "POST /api/cms/compatibility",
     "POST /api/cms/geo/install",
     "POST /api/cms/sites/{app_id}/backups",

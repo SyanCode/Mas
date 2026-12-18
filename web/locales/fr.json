@@ -2376,5 +2376,6 @@
   "Install security updates automatically": "Installer les mises à jour de sécurité automatiquement",
   "Debian and Ubuntu: unattended-upgrades is installed and turned on (security updates only, every day). Fedora, RHEL and Amazon Linux: dnf-automatic is installed, set to apply security updates, and its timer turned on. The server is never restarted by it.": "Debian et Ubuntu : unattended-upgrades est installé et activé (mises à jour de sécurité seulement, chaque jour). Fedora, RHEL et Amazon Linux : dnf-automatic est installé, réglé pour appliquer les mises à jour de sécurité, et son minuteur activé. Le serveur n'est jamais redémarré par lui.",
   "Keep the clock on time": "Garder l'horloge à l'heure",
-  "Runs timedatectl set-ntp true: the time service of the system (systemd-timesyncd or chrony) starts now and at every boot.": "Lance timedatectl set-ntp true : le service de temps du système (systemd-timesyncd ou chrony) démarre maintenant et à chaque démarrage."
+  "Runs timedatectl set-ntp true: the time service of the system (systemd-timesyncd or chrony) starts now and at every boot.": "Lance timedatectl set-ntp true : le service de temps du système (systemd-timesyncd ou chrony) démarre maintenant et à chaque démarrage.",
+  "It is this site's table: use it": "C'est la table de ce site : l'utiliser"
 }

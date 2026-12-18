@@ -318,11 +318,13 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         return await asyncio.to_thread(call, manager.compatibility, [r.model_dump() for r in body.repos])
 
     @app.post("/api/apps/{app_id}/cms/collections/{cid}/table")
-    async def create_table(app_id: str, cid: str, s=Depends(current_session)) -> dict:
+    async def create_table(app_id: str, cid: str, adopt: bool = False, s=Depends(current_session)) -> dict:
         if db.get_app(app_id) is None:
             raise HTTPException(404, f"unknown app {app_id}")
-        result = await asyncio.to_thread(call, manager.create_table, app_id, cid)
-        db.audit(s.username, "cms-table", True, service_id=app_id, detail=cid)
+        if adopt and s.token_id is not None:  # opens an existing table to everyone: a person confirms it
+            raise HTTPException(403, "linking an existing table is confirmed in the dashboard, not with an API token")
+        result = await asyncio.to_thread(call, manager.create_table, app_id, cid, adopt)
+        db.audit(s.username, "cms-table", True, service_id=app_id, detail=cid + (" (existing table linked)" if adopt else ""))
         return result
 
     # -- editing (editors and administrators) ------------------------------

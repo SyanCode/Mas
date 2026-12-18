@@ -82,6 +82,10 @@ IMAGE_MIME = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp
               "avif": "image/avif"}
 
 
+TABLE_OWNERS = "supabase:tables"  # setting: JSON {table: app id} of the tables of the shared Supabase
+TABLE_LOCK = threading.Lock()
+
+
 class CmsError(Exception):
     pass
 
@@ -709,6 +713,26 @@ class CmsManager:
         store.local = is_local  # type: ignore[attr-defined]
         return store
 
+    # The Supabase of this server is shared by every site: a collection reaches only a table Mas created for its
+    # site (or one an administrator linked to it), never another site's table named in a repository.
+    def table_owners(self) -> dict[str, str]:
+        try:
+            owners = json.loads(self.db.get_setting(TABLE_OWNERS) or "{}")
+        except ValueError:
+            return {}
+        return {k: v for k, v in owners.items() if isinstance(k, str) and isinstance(v, str)} \
+            if isinstance(owners, dict) else {}
+
+    def _table(self, app: dict, c: dict) -> cms_supabase.SupabaseStore:
+        store = self._store(app)
+        if store.local:  # type: ignore[attr-defined]
+            owner = self.table_owners().get(c["table"])
+            if owner != app["id"]:
+                raise CmsError(f"the table {c['table']} belongs to the site {owner}, not to this one" if owner else
+                               f"the table {c['table']} is not linked to this site yet: an administrator creates or "
+                               "links it on the app's page (CMS → Create the table)")
+        return store
+
     def _consume(self, uploads: list[str]) -> None:
         for token in uploads:
             (self.staging / f"{token}.bin").unlink(missing_ok=True)
@@ -810,7 +834,7 @@ class CmsManager:
                 collections.append({**c, "entries": entries, "error": None})
                 continue
             try:  # a missing table must not hide the pages
-                collections.append({**c, "entries": self._store(app).list(c), "error": None})
+                collections.append({**c, "entries": self._table(app, c).list(c), "error": None})
             except CmsError as exc:
                 collections.append({**c, "entries": [], "error": str(exc)})
         return {"head": head, "pages": pages, "collections": collections}
@@ -828,18 +852,37 @@ class CmsManager:
                 out["error"] = str(exc)
         return out
 
-    def create_table(self, app_id: str, cid: str) -> dict:
-        """Create or complete the table of a Supabase collection, on the instance of this server."""
+    def create_table(self, app_id: str, cid: str, adopt: bool = False) -> dict:
+        """Create or complete the table of a Supabase collection, on the instance of this server. A table that
+        exists already and that Mas did not create for this site is only taken with ``adopt`` (an administrator
+        confirmed it is this site's): completing it opens its rows to everyone (read)."""
         gh, app = self._target(app_id)
         c = self._collection(self.schema(app_id)[0], cid)
         if c["storage"] != "supabase":
             raise CmsError(f"{cid} is stored in the repository, not in Supabase")
         if not self._store(app).local:  # type: ignore[attr-defined]
             raise CmsError("this app uses its own Supabase project: run the SQL in its SQL editor")
-        try:
-            self.supabase.run_sql(cms_supabase.table_sql(c))
-        except SupabaseError as exc:
-            raise CmsError(str(exc)) from None
+        table = c["table"]  # COLUMN_RE: lowercase letters, digits and _
+        with TABLE_LOCK:
+            owners = self.table_owners()
+            owner = owners.get(table)
+            if owner is not None and owner != app_id and self.db.get_app(owner) is None:
+                owner = None  # its site was removed: the table is taken again only by confirming it
+            if owner is not None and owner != app_id:
+                raise CmsError(f"the table {table} belongs to the site {owner}: choose another \"table\" in "
+                               f"{SCHEMA_FILE}")
+            try:
+                if owner is None and not adopt and self.supabase.run_sql(
+                        "select 1 from information_schema.tables where table_schema = 'public' "
+                        f"and table_name = '{table}'", rows=True).strip():
+                    raise CmsConflict(f"public.{table} already exists and Mas did not create it for this site. Use it "
+                                      "only if it is this site's: its rows become readable by everyone.")
+                self.supabase.run_sql(cms_supabase.table_sql(c))
+            except SupabaseError as exc:
+                raise CmsError(str(exc)) from None
+            if owner is None:
+                owners[table] = app_id
+                self.db.set_setting(TABLE_OWNERS, json.dumps(owners, sort_keys=True))
         return self._check_collection(app, c)
 
     @staticmethod
@@ -1004,7 +1047,7 @@ class CmsManager:
         if not SLUG_RE.fullmatch(slug):
             raise CmsError("unknown entry")
         if c["storage"] == "supabase":
-            row = self._store(app).get(c, slug)
+            row = self._table(app, c).get(c, slug)
             if row is None:
                 raise CmsError(f"{slug} does not exist anymore: reload the list")
             return {"slug": slug, "values": {f["key"]: _empty(f) if row.get(f["key"]) is None else row[f["key"]]
@@ -1089,7 +1132,7 @@ class CmsManager:
     def _save_row(self, app: dict, c: dict, slug: str | None, values: dict, version: str | None, user_id: int,
                   new_slug: str | None) -> dict:
         """Supabase collection: images go to Storage, the entry is one row, online at once (no commit, no build)."""
-        store = self._store(app)
+        store = self._table(app, c)
         prefix = store.public_prefix(c["id"])
         stored = {**c, "fields": [cms_supabase.media_field(f, prefix, c["id"]) for f in c["fields"]]}
         existing: dict = {}
@@ -1126,7 +1169,7 @@ class CmsManager:
             schema, head = self.schema(app_id)
             c = self._collection(schema, cid)
             if c["storage"] == "supabase":
-                self._store(app).delete(c, slug, base_sha)
+                self._table(app, c).delete(c, slug, base_sha)
                 self._overviews.pop(app_id, None)
                 return {"commit": None, "unchanged": False, "release_id": None, "instant": True}
             files, index = self._entries(gh, app, c, head)
@@ -1239,7 +1282,7 @@ class CmsManager:
                     jobs.append(("entry", c, c["id"], e["slug"], f"{c['dir']}/{e['slug']}.json"))
             else:
                 try:
-                    for row in self._store(app).list(c)[: self.SEARCH_ENTRIES]:
+                    for row in self._table(app, c).list(c)[: self.SEARCH_ENTRIES]:
                         parts: list[str] = []
                         self._flat({k: v for k, v in row.items() if k not in ("slug", "updated_at")}, parts)
                         docs.append({"kind": "entry", "cid": c["id"], "collection": c["label"], "slug": row["slug"],
@@ -1432,7 +1475,7 @@ class CmsManager:
             recent, error = [], None
             try:
                 entries = (self._entries(gh, app, c, head)[1] if c["storage"] == "git"
-                           else self._store(app).list(c))
+                           else self._table(app, c).list(c))
                 for e in entries:
                     counts[e.get("status") if e.get("status") in STATUSES else "published"] += 1
                 recent = entries[:5]

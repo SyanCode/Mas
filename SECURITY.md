@@ -282,6 +282,18 @@ Found by an internal review and fixed:
   database. Two pushes to a branch delivered out of order no longer deploy the older one last either. GitLab signs
   nothing (a shared token): its deliveries are now remembered by body too, but whoever holds the token can forge any
   push, so keep it secret like a password.
+- **One site's CMS could open another site's Supabase table**: the Supabase of a server is shared by its sites, and
+  a CMS collection named its table in the repository's `mas.cms.json`, unchecked. A repository that named another
+  site's table (`profiles`) had it changed and opened to everyone for reading the next time an administrator
+  clicked *Create the table*, and that site's editors could change its rows through the CMS (with the server's
+  service key). Mas now records which site each table was created for: a collection reaches only its own, a table
+  that exists already is taken only once a person confirms it is this site's (never with an API token), and
+  another site's is refused.
+- **API tokens and the Supabase superuser**: `POST /api/apps/<id>/supabase` (connect an app, which writes the
+  service key and the superuser password into its variables) and `POST /api/apps/<id>/database/import` (a dump
+  run as superuser, from any address) were open to write tokens. A token that could deploy an app whose code its
+  holder controls could read those secrets, which `/api/supabase/credentials` refuses to tokens. Both are now for
+  a person signed in to the dashboard.
 - **Security updates nobody installs**: Mas kept the apps up to date but said nothing about the system under them.
   Health now reports a server whose security updates are not automatic (and turns on unattended-upgrades or
   dnf-automatic, security updates only, in one click) and a server that still runs an older kernel than the one

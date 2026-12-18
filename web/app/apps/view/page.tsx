@@ -471,15 +471,18 @@ function SupabaseTable({ appId, collection, onDone }: { appId: string; collectio
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [exists, setExists] = useState(false); // the table is there already, not created by Mas for this site
 
-  async function create() {
+  async function create(adopt = false) {
     setBusy(true);
     setError("");
     try {
-      await api(`/apps/${encodeURIComponent(appId)}/cms/collections/${encodeURIComponent(collection.id)}/table`, { method: "POST" });
+      await api(`/apps/${encodeURIComponent(appId)}/cms/collections/${encodeURIComponent(collection.id)}/table${adopt ? "?adopt=1" : ""}`, { method: "POST" });
+      setExists(false);
       onDone();
     } catch (e) {
       setError((e as ApiError).detail);
+      setExists((e as ApiError).status === 409);
     } finally {
       setBusy(false);
     }
@@ -493,9 +496,12 @@ function SupabaseTable({ appId, collection, onDone }: { appId: string; collectio
       </div>
       {collection.error && <p className="text-zinc-500">{collection.error}</p>}
       {collection.local && (
-        <Button onClick={create} disabled={busy}>{busy ? <Spinner /> : null}{collection.error ? t("Create the table") : t("Update the table")}</Button>
+        <Button onClick={() => create()} disabled={busy}>{busy ? <Spinner /> : null}{collection.error ? t("Create the table") : t("Update the table")}</Button>
       )}
       <ErrorText>{error}</ErrorText>
+      {exists && (
+        <Button variant="danger" onClick={() => create(true)} disabled={busy}>{t("It is this site's table: use it")}</Button>
+      )}
       <details>
         <summary className="cursor-pointer text-zinc-500">
           {collection.local ? t("SQL run by Mas") : t("Run this SQL in the SQL editor of your Supabase project (again after adding fields)")}
