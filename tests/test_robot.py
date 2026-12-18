@@ -495,3 +495,17 @@ def test_a_question_can_run_beside_a_task(env):
         return db.get_robot_run(task), db.get_robot_run(question)
     task, question = asyncio.run(go())
     assert task["status"] == question["status"] == "done"
+
+
+def test_ids_cannot_climb_to_another_route(env):
+    """`../../apps/x/deploy?` as an id would reach another route of the API, past the tool's approval."""
+    robot, db, pool, gh, mas, uid = env
+    pool.opener = script([tool("seo_report", app_id="../../apps/shop/stack/stop?")],
+                         [tool("service_logs", service_id="../apps/shop/rollback?q=")],
+                         [{"type": "text", "text": "ok"}])
+
+    async def go():
+        return await finish(robot, robot.start("How is the SEO?", "", "read", uid), db)
+    asyncio.run(go())
+    assert not any("stop" in c[1] or "rollback" in c[1] or ".." in c[1] for c in mas.calls)
+    assert "unknown app" in json.dumps(pool.opener.seen[1]["messages"])

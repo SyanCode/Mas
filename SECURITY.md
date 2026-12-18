@@ -174,6 +174,18 @@ Found by an internal review and fixed:
 - Found by testing on a real Alpine: the OpenRC script of an app replaced OpenRC's own `PATH` (it could not start),
   and Alpine includes `/etc/nginx/conf.d` outside the `http` block. The installer moves that top-level include to
   `/etc/nginx/main.d` and includes `conf.d` in `http`, like on the other distributions.
+- The robot put the ids it was given into API paths as they were: `../../apps/x/deploy?` as an app id reached
+  another route than the tool's, past its approval and even in a run that only answers a question. App and service
+  ids are now plain names (no `/`, `?`, `#`, `%`). The pages and sources of the site statistics (what visitors
+  asked for) reach it marked as untrusted, like logs and repository files.
+- The compliance audit followed any link named like a legal page, and every redirect: a CMS editor could make root
+  fetch `http://127.0.0.1:…` or the cloud metadata. A link or a redirect to another host than the audited one must
+  now lead to a public address, and only `http(s)` is fetched (uptime checks and the SEO audit share that fetcher).
+- The SXN Mail import read the `/data` folder of whatever container it was given: only an `analogic/poste.io`
+  container is accepted now.
+- Known and kept: the browser audit runs Chromium as root without its sandbox; drafts-only CMS writers can add an
+  image (a commit); a cluster sends its whole state, secrets included, to the servers it drives (use https or a
+  private network you trust between them).
 
 - A process on the server itself (an app, under its own user) could send `X-Real-IP` to `127.0.0.1:7070` and spread
   its login, token or share-password attempts over made-up addresses. The header is now believed only when the local

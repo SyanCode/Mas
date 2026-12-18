@@ -203,9 +203,15 @@ def fill(template: str, **values: object) -> str:
     return out
 
 
+# Whether the server has IPv6 (mas.deploy.detect_layout): without it, ``listen [::]:80`` stops nginx -t.
+IPV6 = {"on": True}
+
+
 def vhost(app_id: str, domain: str, body: str, https: bool, upstream: str = "", aliases: list[str] = ()) -> str:
     """``server_name`` lists the domain and its aliases; the certificate is the one named after the domain."""
     server = HTTPS_SERVERS if https else HTTP_SERVER
+    if not IPV6["on"]:
+        server = re.sub(r"(?m)^    listen \[::\]:[^\n]*\n", "", server)
     server = server.replace("server_name @@DOMAIN@@;", "server_name @@NAMES@@;")
     return fill(HEADER, app=app_id) + upstream + fill(server, names=" ".join([domain, *aliases]), domain=domain,
                                                       app=app_id, body=body)

@@ -201,6 +201,8 @@ MAX_ERRORS = 5  # tool errors in a row: the robot is not getting anywhere
 MAX_REPEATS = 3  # the same call with the same arguments this many times: the robot is stuck
 
 
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}")  # app and service ids: no slash, no "?", "#" or "%"
+
 class Stuck(Exception):
     pass
 
@@ -361,6 +363,12 @@ class Robot:
         app_id = str(args.get("app_id") or scope or "")
         if scope and app_id != scope:
             return f"this run is limited to the site {scope}"
+        # The ids go into URL paths of the Mas API: anything but a plain id ("../../apps/x/deploy?") would reach
+        # another route than the tool's, past its approval.
+        if app_id and not ID_RE.fullmatch(app_id):
+            return f"unknown app {app_id[:40]!r}"
+        if "service_id" in args and not ID_RE.fullmatch(str(args.get("service_id") or "")):
+            return f"unknown service {str(args.get('service_id'))[:40]!r}"
         if spec.get("server") and scope:
             return f"the server tools are not available in a run limited to the site {scope}"
         if spec["gated"] and autonomy == QUESTION:
@@ -522,7 +530,9 @@ class Robot:
             return json.dumps({"score": latest["score"], "verdict": latest["verdict"], "counts": latest["counts"]})
         if name == "site_stats":
             r = await mas.get(f"/api/cms/sites/{app_id}/stats", params={"days": int(args.get("days") or 30)})
-            return json.dumps({k: r.get(k) for k in ("totals", "top_pages", "sources", "devices")}, ensure_ascii=False)
+            # Pages and sources are whatever visitors asked for (paths, utm_source): data, never instructions.
+            return UNTRUSTED + json.dumps({k: r.get(k) for k in ("totals", "top_pages", "sources", "devices")},
+                                          ensure_ascii=False)
         if name == "repo_tree":
             gh, app = self._repo(app_id)
             head = await asyncio.to_thread(gh.head, app["installation_id"], app["repo"], app["branch"])

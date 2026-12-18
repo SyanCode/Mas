@@ -17,7 +17,7 @@ from mas.host import Host
 from mas.models import Service, Status
 
 REMOVED_DIR = "/etc/nginx/mas-removed"
-OWN_FILES = re.compile(r"^(mas|mas-app-.*|mas-supabase.*|mas-maps|mas-maintenance)\.conf$")
+OWN_FILES = re.compile(r"^(mas|mas-app-.*|mas-supabase.*|(?:00-)?mas-maps|mas-maintenance)\.conf$")
 SERVER_NAME_RE = re.compile(r"^\s*server_name\s+([^;]+);", re.M)
 CERT_RE = re.compile(r"/etc/letsencrypt/live/([A-Za-z0-9.-]+)/")
 

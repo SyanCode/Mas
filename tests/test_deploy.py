@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 import server
@@ -246,7 +246,7 @@ def test_managed_deploy_end_to_end(env):
     vhost = host.read_text("/etc/nginx/sites-available/mas-app-web.conf")
     assert "server_name web.example.com;" in vhost and "proxy_pass http://127.0.0.1:7100;" in vhost
     assert host.exists("/etc/nginx/sites-enabled/mas-app-web.conf")
-    assert "map $http_upgrade" in host.read_text("/etc/nginx/conf.d/mas-maps.conf")
+    assert "map $http_upgrade" in host.read_text("/etc/nginx/conf.d/00-mas-maps.conf")
 
     argvs = [a for a, _ in calls]
     assert ["runuser", "-u", "mas-web", "--", "npm", "ci", "--no-audit", "--no-fund"] in argvs
@@ -879,3 +879,31 @@ def test_shell_env_file_refuses_odd_names():
     for bad in ({"A-B": "1"}, {"1A": "1"}, {"A": "x\ny"}):
         with pytest.raises(EnvError):
             shell_env_file(bad)
+
+
+def test_no_ipv6_listen_without_ipv6(tmp_path):
+    """ipv6.disable=1 (or a container without IPv6): nginx refuses `listen [::]:80`, so Mas leaves it out."""
+    from mas import templates
+    from mas.deploy import detect_layout
+    root = tmp_path / "root"
+    (root / "proc/net").mkdir(parents=True)
+    (root / "proc/net/tcp").write_text("")
+    try:
+        detect_layout(FixtureHost(tmp_path))
+        assert "[::]" not in templates.vhost("a", "a.example.com", "", https=True)
+        (root / "proc/net/if_inet6").write_text("")
+        detect_layout(FixtureHost(tmp_path))
+        assert "listen [::]:443" in templates.vhost("a", "a.example.com", "", https=True)
+    finally:
+        templates.IPV6["on"] = True
+
+
+def test_log_formats_come_before_the_sites_and_the_old_file_moves(env):
+    """conf.d is read in name order: the maps file must sort before mas-app-*.conf (Fedora, Arch, Alpine)."""
+    from mas.deploy import OLD_UPGRADE_MAP_PATH, UPGRADE_MAP_PATH
+    host, deployer = env["host"], env["deployer"]
+    assert sorted([PurePosixPath(UPGRADE_MAP_PATH).name, "mas-app-a.conf"])[0] == "00-mas-maps.conf"
+    host.write_text(OLD_UPGRADE_MAP_PATH, "# old maps\n")
+    assert deployer.ensure_nginx_maps()
+    assert not host.exists(OLD_UPGRADE_MAP_PATH) and "map $http_upgrade" in host.read_text(UPGRADE_MAP_PATH)
+    assert not deployer.ensure_nginx_maps()  # up to date

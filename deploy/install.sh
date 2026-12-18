@@ -307,6 +307,8 @@ if [ "$WITH_NGINX" -eq 1 ] && [ -n "$DOMAIN" ]; then
         cp "$NGINX_CONF" "$BACKUP"
     fi
     sed "s/__DOMAIN__/$DOMAIN/g" "$SRC/deploy/nginx-mas.conf" > "$NGINX_CONF.tmp"
+    # No IPv6 on this server (ipv6.disable=1): a [::] listen would make nginx refuse the whole configuration.
+    [ -e /proc/net/if_inet6 ] || sed -i '/listen \[::\]/d' "$NGINX_CONF.tmp"
     mv "$NGINX_CONF.tmp" "$NGINX_CONF"
     [ -z "$NGINX_LINK" ] || ln -sf "$NGINX_CONF" "$NGINX_LINK"
 

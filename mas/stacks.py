@@ -348,10 +348,21 @@ def _poste_data(mgr: "StackManager", container: str) -> str:
         if len(names) != 1:
             raise StackError(f"name the poste.io container ({len(names)} found)")
         container = names[0]
-    res = mgr.host.run(["docker", "inspect", "--format", "{{json .Mounts}}", container], timeout=30)
+    res = mgr.host.run(["docker", "inspect", "--format", "{{json .Config.Image}} {{json .Mounts}}", container],
+                       timeout=30)
     if res is None or not res.ok:
         raise StackError(f"no container named {container}")
-    for m in json.loads(res.stdout or "[]"):
+    try:
+        text = (res.stdout or "").strip()
+        image, end = json.JSONDecoder().raw_decode(text)
+        mounts = json.loads(text[end:])
+    except (ValueError, IndexError):
+        raise StackError(f"cannot read the container {container}") from None
+    # Only a poste.io server: its data is copied into this mail server, so naming any other container (a database,
+    # another site) must not copy that one's files.
+    if not str(image).split("@")[0].split(":")[0].endswith("analogic/poste.io"):
+        raise StackError(f"{container} is not a poste.io container (image {image})")
+    for m in mounts or []:
         if m.get("Destination") == "/data" and m.get("Source"):
             return m["Source"]
     raise StackError(f"{container} has no /data folder")

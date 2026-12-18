@@ -69,7 +69,10 @@ REPO_RE = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+){1,10}")  # owner/name, 
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$")
 PROXY_TYPES = {ServiceType.NEXTJS, ServiceType.NODE, ServiceType.PYTHON}
 BASE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-UPGRADE_MAP_PATH = "/etc/nginx/conf.d/mas-maps.conf"
+# 00-: conf.d is read in name order, and its log formats must come before the sites that use them (on the conf.d
+# layout of Fedora, Arch, openSUSE and Alpine, the sites of Mas are in the same folder: mas-app-* < mas-maps).
+UPGRADE_MAP_PATH = "/etc/nginx/conf.d/00-mas-maps.conf"
+OLD_UPGRADE_MAP_PATH = "/etc/nginx/conf.d/mas-maps.conf"
 ENV_DIR = "/etc/mas/apps"
 
 
@@ -168,6 +171,8 @@ LAYOUT = {"debian": True}
 def detect_layout(host: Host) -> str:
     debian = host.is_dir("/etc/nginx/sites-enabled") or not host.is_dir("/etc/nginx/conf.d")
     LAYOUT["debian"] = debian
+    # IPv6 turned off (ipv6.disable=1, some containers): no [::] listen, or nginx refuses the whole configuration.
+    templates.IPV6["on"] = host.exists("/proc/net/if_inet6") or not host.is_dir("/proc/net")
     return "sites-enabled" if debian else "conf.d"
 
 
@@ -895,14 +900,35 @@ class Deployer:
         rlog.line(f"wrote {path} (nginx -t ok)")
         self._system(rlog, ["systemctl", "reload", "nginx"])
 
+    def apply_maps(self, rlog: ReleaseLog) -> None:
+        """conf.d/00-mas-maps.conf up to date; the former mas-maps.conf (read after the sites) goes away."""
+        old = self.host.exists(OLD_UPGRADE_MAP_PATH)
+        if not old and self.host.read_text(UPGRADE_MAP_PATH) == templates.UPGRADE_MAP:
+            return
+        backup = None
+        if old:
+            backup = self.host.backup(OLD_UPGRADE_MAP_PATH)
+            self.host.remove(OLD_UPGRADE_MAP_PATH)
+            rlog.line(f"moved {OLD_UPGRADE_MAP_PATH} to {UPGRADE_MAP_PATH} (read before the sites)")
+        try:
+            if self.host.read_text(UPGRADE_MAP_PATH) == templates.UPGRADE_MAP:
+                self.host.remove(UPGRADE_MAP_PATH)  # written again below, so nginx is tested and reloaded
+            self._nginx_apply(rlog, UPGRADE_MAP_PATH, templates.UPGRADE_MAP, None)
+        except DeployError:
+            if backup:
+                self.host.write_text(OLD_UPGRADE_MAP_PATH, self.host.read_text(backup) or "")
+            raise
+
     def ensure_nginx_maps(self) -> bool:
-        """conf.d/mas-maps.conf up to date (websocket map, log formats, the per-site log of the sites
+        """conf.d/00-mas-maps.conf up to date (websocket map, log formats, the per-site log of the sites
         without one). Restored if nginx -t refuses it."""
-        if not self.host.is_dir("/etc/nginx/conf.d") or self.host.read_text(UPGRADE_MAP_PATH) == templates.UPGRADE_MAP:
+        if not self.host.is_dir("/etc/nginx/conf.d") or (
+                self.host.read_text(UPGRADE_MAP_PATH) == templates.UPGRADE_MAP
+                and not self.host.exists(OLD_UPGRADE_MAP_PATH)):
             return False
         rlog = ReleaseLog(Path(self.db.path).parent / "logs" / "nginx.log")
         try:
-            self._nginx_apply(rlog, UPGRADE_MAP_PATH, templates.UPGRADE_MAP, None)
+            self.apply_maps(rlog)
         finally:
             rlog.close()
         return True
@@ -949,8 +975,8 @@ class Deployer:
                 conflict = self.front.conflict(name)
             if conflict:
                 raise DeployError(f"{name} is already served by {conflict}")
-        if app_type in PROXY_TYPES and self.host.read_text(UPGRADE_MAP_PATH) != templates.UPGRADE_MAP:
-            self._nginx_apply(rlog, UPGRADE_MAP_PATH, templates.UPGRADE_MAP, None)
+        if app_type in PROXY_TYPES:
+            self.apply_maps(rlog)
         self._ensure_pages()
         body = self._vhost_body(app, app_type, paths, page)
         servers = self._upstream_servers(app)

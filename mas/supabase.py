@@ -29,7 +29,7 @@ from mas import templates
 from mas.config import Config
 from mas.db import Database
 from mas.deploy import (
-    UPGRADE_MAP_PATH, DeployError, Deployer, ReleaseLog, domain_conflict, used_ports, vhost_paths,
+    DeployError, Deployer, ReleaseLog, domain_conflict, used_ports, vhost_paths,
 )
 from mas.envcrypt import decrypt_env, encrypt_env, load_fernet
 from mas.host import Host
@@ -562,8 +562,7 @@ class SupabaseManager:
         self.db.save_supabase(INSTANCE_ID, status="running", error=None)
 
     def _install_vhost(self, domain: str, port: int, rlog: ReleaseLog) -> None:
-        if self.host.read_text(UPGRADE_MAP_PATH) != templates.UPGRADE_MAP:
-            self.deployer._nginx_apply(rlog, UPGRADE_MAP_PATH, templates.UPGRADE_MAP, None)
+        self.deployer.apply_maps(rlog)
         self.deployer._ensure_pages()
         available, enabled = vhost_paths(INSTANCE_ID)
         allow = LOCAL_NETWORKS + self.studio_access(self.get())

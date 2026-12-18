@@ -196,3 +196,34 @@ def test_browser_findings_are_merged_and_a_failure_is_not_fatal(tmp_path):
     result = Compliance(db, auditor, browser=Broken()).run(app, None, "manual")
     assert result["verdict"] == "ok" and "browser-failed" in ids(result, "info")  # the HTML audit still stands
     assert Compliance(db, auditor, browser=None).run(app, None, "manual")["browser"] == {"used": False}
+
+
+def test_legal_links_never_lead_root_to_a_private_address():
+    """A CMS editor writes the links: one to 127.0.0.1 or the cloud metadata is not fetched by the audit."""
+    home = ('<html lang="fr"><body><a href="http://127.0.0.1:6379/privacy">Politique de confidentialité</a>'
+            '<a href="http://169.254.169.254/latest/meta-data/?mentions">Mentions légales</a>'
+            '<a href="file:///etc/shadow">CGV</a></body></html>')
+    asked = []
+    fetch = site({"https://shop.example.com/": (home, [])}, plain_redirect=False)
+    result = Auditor(lambda url, follow=True: asked.append(url) or fetch(url, follow)).audit("shop.example.com")
+    assert not any("127.0.0.1" in u or "169.254" in u or u.startswith("file:") for u in asked)
+    assert {"privacy-missing", "legal-missing"} <= ids(result)
+
+
+def test_redirects_to_another_private_host_are_not_followed(monkeypatch):
+    from mas import compliance
+    import urllib.error
+
+    class Opener:
+        def __init__(self):
+            self.urls = []
+
+        def open(self, req, timeout):
+            self.urls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 302, "found", {"location": "http://10.0.0.5/admin"}, None)
+
+    opener = Opener()
+    monkeypatch.setattr(compliance.urllib.request, "build_opener", lambda *a: opener)
+    r = compliance.http_fetch("https://shop.example.com/")
+    assert r.error == "blocked" and opener.urls == ["https://shop.example.com/"]
+    assert compliance.http_fetch("file:///etc/shadow").error == "network"

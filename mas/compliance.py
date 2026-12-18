@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlparse, urlsplit
 
 from mas.db import Database
 
@@ -123,10 +123,25 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _internal(hostname: str) -> bool:
+    from mas.notify import internal_address
+    return internal_address(hostname) is not None
+
+
 def http_fetch(url: str, follow: bool = True) -> Response:
-    """GET a URL (TLS verified), following up to 4 redirects, body capped."""
+    """GET a URL (TLS verified), following up to 4 redirects, body capped. Only http(s); the first host is the one
+    an administrator configured (it may be on a private network), but a redirect to another host must lead to a
+    public address: a site must not make root fetch this server's own services or the cloud metadata."""
+    from mas.notify import internal_address
+
     opener = urllib.request.build_opener(_NoRedirect)
+    first = urlparse(url).hostname
     for _ in range(5):
+        parts = urlparse(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return Response(url, 0, error="network")
+        if parts.hostname != first and internal_address(parts.hostname):
+            return Response(url, 0, error="blocked")
         req = urllib.request.Request(url, headers={"User-Agent": "MasComplianceAudit/1.0 (+https://github.com/SyanCode/Mas)",
                                                    "Accept": "text/html,application/xhtml+xml,*/*;q=0.5"})
         try:
@@ -426,7 +441,12 @@ class Auditor:
                 label = link["text"] + " " + link["href"]
                 for key, rx in (("privacy", PRIVACY_RE), ("legal", LEGAL_RE), ("terms", TERMS_RE)):
                     if rx.search(label) and key not in found:
-                        found[key] = urljoin(page.url, link["href"].split("#")[0])
+                        target = urljoin(page.url, link["href"].split("#")[0])
+                        other = urlparse(target).hostname
+                        # A link to another host is only followed to a public address (a CMS editor writes links).
+                        if urlparse(target).scheme in ("http", "https") and other and (
+                                other == urlparse(page.url).hostname or not _internal(other)):
+                            found[key] = target
         shop = bool(SHOP_RE.search(" ".join(home.text) + " ".join(s["src"] for s in home.scripts)))
         texts: dict[str, str] = {}
         for key in ("privacy", "legal", "terms"):

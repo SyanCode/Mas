@@ -355,8 +355,12 @@ def test_sxnmail(env):
 
     # read-only inspection of a poste.io server
     host._commands["docker ps --filter ancestor=analogic/poste.io --format {{.Names}}"] = {"output": "poste\n"}
-    host._commands["docker inspect --format {{json .Mounts}} poste"] = {
-        "output": json.dumps([{"Source": "/var/lib/poste", "Destination": "/data"}])}
+    host._commands["docker inspect --format {{json .Config.Image}} {{json .Mounts}} poste"] = {
+        "output": '"analogic/poste.io:2.4" ' + json.dumps([{"Source": "/var/lib/poste", "Destination": "/data"}])}
+    host._commands["docker inspect --format {{json .Config.Image}} {{json .Mounts}} db"] = {
+        "output": '"postgres:16" ' + json.dumps([{"Source": "/var/lib/pg", "Destination": "/data"}])}
+    other = client.post("/api/apps/sxnmail/stack/actions/inspect-poste", json={"values": {"container": "db"}}, headers=h)
+    assert other.status_code == 400 and "not a poste.io" in other.text
     host._commands["docker run --rm --network none -v /var/lib/poste:/migrate:ro --entrypoint *"] = {"output": "== Bases SQLite ==\nusers"}
     r = client.post("/api/apps/sxnmail/stack/actions/inspect-poste", json={"values": {}}, headers=h)
     assert r.status_code == 200, r.text
@@ -545,8 +549,12 @@ def test_sxnmail_checks(env):
             "ports": {"smtp": 2527, "submissions": 4467, "submission": 5589, "imaps": 9995, "sieve": 4193}}
     assert client.post("/api/stacks", json=body, headers=h).status_code == 200
     host._commands["docker ps --filter ancestor=analogic/poste.io --format {{.Names}}"] = {"output": "poste\n"}
-    host._commands["docker inspect --format {{json .Mounts}} poste"] = {
-        "output": json.dumps([{"Source": "/var/lib/poste", "Destination": "/data"}])}
+    host._commands["docker inspect --format {{json .Config.Image}} {{json .Mounts}} poste"] = {
+        "output": '"analogic/poste.io:2.4" ' + json.dumps([{"Source": "/var/lib/poste", "Destination": "/data"}])}
+    host._commands["docker inspect --format {{json .Config.Image}} {{json .Mounts}} db"] = {
+        "output": '"postgres:16" ' + json.dumps([{"Source": "/var/lib/pg", "Destination": "/data"}])}
+    other = client.post("/api/apps/sxc/stack/actions/inspect-poste", json={"values": {"container": "db"}}, headers=h)
+    assert other.status_code == 400 and "not a poste.io" in other.text
     host._commands["docker run --rm --network none -v /var/lib/poste:/migrate:ro -v *"] = {
         "output": "FOLDER\ta@example.com\tINBOX\t1\t17\nPASSWORD\ta@example.com\tsame\n"}
     host._commands["docker compose -p mas-sxc * exec -T mail doveadm *"] = {
