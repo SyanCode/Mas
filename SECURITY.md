@@ -223,6 +223,12 @@ Found by an internal review and fixed:
   routes now refuse tokens (syncing from the project's recorded repository stays open: that file is the
   repository's, like its code). `tests/test_api_tokens.py` keeps a list of routes refused inside their handler and
   checks each one really answers 403.
+- **API tokens limited to some apps**: a token given to a CI job or to an agent working on one site reached the
+  whole server (every app, every service, nginx). A token can now be limited to a list of apps (*Settings → Claude*,
+  or `mas token create ci --write --app shop`): it then reaches only `/api/apps/<one of them>/…`, its own session, and
+  a list of apps cut down to its own; every other route answers 403, and the MCP tools follow (`overview` shows only
+  those apps). A limited token cannot have the create scope, and a limit that cannot be read closes everything
+  rather than opening it. Unknown apps are refused when the token is created.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.

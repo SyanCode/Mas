@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import ipaddress
+import json
 import logging
 import os
 import shlex
@@ -503,6 +504,8 @@ def token_create(
     create: Annotated[bool, typer.Option("--create", help="--write, plus creating apps from the repositories "
                                                           "allowed in Settings → Claude.")] = False,
     days: Annotated[int, typer.Option("--days", help="Expires after N days (0: never).")] = 90,
+    apps: Annotated[list[str] | None, typer.Option("--app", help="Only this app (repeat for several). "
+                                                                 "Default: every app and the whole server.")] = None,
 ) -> None:
     """Create a token. It is shown once: Mas only keeps its hash."""
     import time
@@ -515,8 +518,15 @@ def token_create(
     token = auth.new_api_token()
     expires = time.time() + days * 86400 if days > 0 else None
     scope = "create" if create else "write" if write else "read"
-    env.db.create_api_token(name, auth.hash_token(token), account["id"], scope, expires)
-    env.db.audit(actor(), "api-token-create", True, detail=f"{name} ({scope}, {user})")
+    apps = sorted(set(apps or []))
+    unknown = [a for a in apps if env.db.get_app(a) is None]
+    if unknown:
+        fail(f"unknown apps: {', '.join(unknown)}")
+    if apps and create:
+        fail("a token limited to some apps cannot create new ones: drop --create or --app")
+    env.db.create_api_token(name, auth.hash_token(token), account["id"], scope, expires, apps or None)
+    env.db.audit(actor(), "api-token-create", True,
+                 detail=f"{name} ({scope}, {user}{'; apps: ' + ', '.join(apps) if apps else ''})")
     console.print(f"[green]✓[/] token [bold]{name}[/] ({scope}"
                   f"{f', {days} days' if expires else ', no expiry'}). Copy it now, it will not be shown again:")
     console.print(token, soft_wrap=True, highlight=False)
@@ -530,10 +540,14 @@ def token_list(ctx: typer.Context) -> None:
     if not rows:
         console.print("no API token")
         return
-    table = Table("id", "name", "scope", "user", "created", "expires", "last used")
+    table = Table("id", "name", "scope", "apps", "user", "created", "expires", "last used")
     for r in rows:
         exp = datetime.fromtimestamp(r["expires_at"], timezone.utc).strftime("%Y-%m-%d") if r["expires_at"] else "never"
-        table.add_row(str(r["id"]), r["name"], r["scope"], r["username"], r["created_at"][:10], exp,
+        try:
+            limited = ", ".join(json.loads(r["apps"])) if r.get("apps") else "all"
+        except ValueError:
+            limited = "none (unreadable)"
+        table.add_row(str(r["id"]), r["name"], r["scope"], limited, r["username"], r["created_at"][:10], exp,
                       (r["last_used"] or "never")[:16])
     console.print(table)
 

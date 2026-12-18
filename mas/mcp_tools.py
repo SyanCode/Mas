@@ -130,6 +130,8 @@ async def _call(coro):
             hint = " (this token is read-only: create a write token in Settings → Claude, or `mas token create <name> --write`)"
         elif exc.status == 403 and "create scope" in exc.detail:
             hint = " (needs a token with the create scope, Settings → Claude)"
+        elif exc.status == 403 and "limited to" in exc.detail:
+            hint = " (this token only reaches the apps it names: use `list_apps`, `get_app` and the app tools)"
         elif exc.status == 401:
             hint = " (token unknown, expired or revoked: see Settings → Claude)"
         raise ToolError(f"{exc}{hint}") from None
@@ -154,7 +156,13 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
         """What runs on the server and what needs attention: stopped or failing services, certificates
         expiring soon, apps whose last deploy failed, and problems found by Mas health checks."""
         async with mas(ctx) as m:
-            services, apps = await asyncio.gather(_call(m.get("/api/services")), _call(m.get("/api/apps")))
+            apps = await _call(m.get("/api/apps"))
+            try:
+                services = await m.get("/api/services")
+            except MasError as exc:
+                if not (exc.status == 403 and "limited to" in exc.detail):
+                    raise ToolError(str(exc)) from None
+                services = {"services": [], "warnings": ["this token is limited to some apps: no services shown"]}
             try:
                 checks = (await m.get("/api/health/checks")).get("checks", [])
             except MasError:

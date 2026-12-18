@@ -246,3 +246,15 @@ class RateLimiter:
     def reset(self, key: str) -> None:
         with self._lock:
             self._hits.pop(key, None)
+
+
+TOKEN_APP_RE = re.compile(r"^/api/apps/([^/]+)(/.*)?$")
+
+
+def token_app_allowed(path: str, method: str, apps: list[str]) -> bool:
+    """A token limited to some apps: their own routes only, plus who it is and the (filtered) list of apps.
+    Everything that reaches the whole server (services, settings, a new app, history) stays out."""
+    if path == "/api/session" or (path == "/api/apps" and method in ("GET", "HEAD")):
+        return True
+    m = TOKEN_APP_RE.match(path)
+    return bool(m and m.group(1) in apps)

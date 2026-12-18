@@ -2348,5 +2348,11 @@
   "A stolen access key could delete the copies, and the bucket keeps no previous versions. Mas never deletes a copy: turn on versioning or Object Lock on the bucket, and give Mas a key without the right to delete.": "Une clé d'accès volée pourrait effacer les copies, et le bucket ne garde pas d'anciennes versions. Mas n'efface jamais une copie : activez le versioning ou l'Object Lock sur le bucket, et donnez à Mas une clé sans droit de suppression.",
   "A stolen access key could overwrite the copies, and the bucket keeps no previous versions: turn on versioning or Object Lock on the bucket.": "Une clé d'accès volée pourrait écraser les copies, et le bucket ne garde pas d'anciennes versions : activez le versioning ou l'Object Lock sur le bucket.",
   "The bucket locks the copies (Object Lock): a stolen key cannot erase them.": "Le bucket verrouille les copies (Object Lock) : une clé volée ne peut pas les effacer.",
-  "The bucket keeps previous versions: a stolen key cannot erase the copies for good.": "Le bucket garde les anciennes versions : une clé volée ne peut pas effacer les copies pour de bon."
+  "The bucket keeps previous versions: a stolen key cannot erase the copies for good.": "Le bucket garde les anciennes versions : une clé volée ne peut pas effacer les copies pour de bon.",
+  "Pick at least one app.": "Choisissez au moins une app.",
+  "Reach": "Portée",
+  "The token only sees these apps: no other app, service or server setting.": "Le jeton ne voit que ces apps : aucune autre app, aucun service, aucun réglage du serveur.",
+  "The whole server": "Tout le serveur",
+  "Only some apps": "Seulement certaines apps",
+  "only {apps}": "seulement {apps}"
 }

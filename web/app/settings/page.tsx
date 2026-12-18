@@ -547,6 +547,9 @@ function ClaudeCard({ totp }: { totp: boolean }) {
   const [scope, setScope] = useState<"read" | "write" | "create">("write");
   const [repos, setRepos] = useState<string | null>(null);
   const [days, setDays] = useState(90);
+  const [allApps, setAllApps] = useState<string[]>([]);
+  const [limit, setLimit] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [created, setCreated] = useState<string | null>(null);
@@ -561,6 +564,7 @@ function ClaudeCard({ totp }: { totp: boolean }) {
       setRepos((current) => current ?? r.allowed_repos.join("\n"));
     }).catch((e: ApiError) => setError(e.detail));
     api<ApiToken[]>("/tokens").then(setTokens).catch(() => {});
+    api<{ id: string }[]>("/apps").then((a) => setAllApps(a.map((x) => x.id))).catch(() => {});
   };
   useEffect(load, []);
 
@@ -583,13 +587,15 @@ function ClaudeCard({ totp }: { totp: boolean }) {
 
   const connect = (e: FormEvent) => {
     e.preventDefault();
+    const apps = limit && scope !== "create" ? picked : undefined;
+    if (apps && apps.length === 0) { setError(t("Pick at least one app.")); return; }
     run("create", async () => {
       const r = await api<{ token: string }>("/tokens", {
-        method: "POST", body: { name, scope, days, password, code: totp ? code : undefined },
+        method: "POST", body: { name, scope, days, apps, password, code: totp ? code : undefined },
       });
       if (!enabled) await api("/mcp", { method: "PUT", body: { enabled: true } });
       setCreated(r.token);
-      setOpen(false); setPassword(""); setCode("");
+      setOpen(false); setPassword(""); setCode(""); setLimit(false); setPicked([]);
     });
   };
 
@@ -634,6 +640,25 @@ function ClaudeCard({ totp }: { totp: boolean }) {
                 <option value="read">{t("Read only (status, logs, health)")}</option>
               </Select>
             </Label>
+            {scope !== "create" && allApps.length > 0 && (
+              <Label title={t("Reach")} hint={limit ? t("The token only sees these apps: no other app, service or server setting.") : undefined}>
+                <Select value={limit ? "some" : "all"} onChange={(e) => setLimit(e.target.value === "some")}>
+                  <option value="all">{t("The whole server")}</option>
+                  <option value="some">{t("Only some apps")}</option>
+                </Select>
+              </Label>
+            )}
+            {scope !== "create" && limit && (
+                  <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-zinc-200/80 p-2 dark:border-white/[0.06]">
+                    {allApps.map((id) => (
+                      <label key={id} className="flex items-center gap-2">
+                        <input type="checkbox" checked={picked.includes(id)}
+                          onChange={(e) => setPicked((p) => e.target.checked ? [...p, id] : p.filter((x) => x !== id))} />
+                        <span className="mono truncate">{id}</span>
+                      </label>
+                    ))}
+                  </div>
+            )}
             <Label title={t("Expires")}>
               <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
                 <option value={30}>{t("in 30 days")}</option>
@@ -667,6 +692,7 @@ function ClaudeCard({ totp }: { totp: boolean }) {
               <Badge tone={k.scope === "create" ? "violet" : k.scope === "write" ? "amber" : "sky"}>
                 {k.scope === "create" ? t("creates apps") : k.scope === "write" ? t("read and act") : t("read only")}
               </Badge>
+              {k.apps && <Badge tone="zinc">{t("only {apps}", { apps: k.apps.join(", ") })}</Badge>}
               <span className="text-xs text-zinc-500">
                 {k.last_used ? t("used {when}", { when: timeAgo(k.last_used) }) : t("never used")} · {expiry(k)}
               </span>

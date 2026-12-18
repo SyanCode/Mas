@@ -112,6 +112,7 @@ class TokenBody(BaseModel):
     write: bool = False
     scope: Literal["read", "write", "create"] | None = None  # wins over ``write``
     days: int = Field(default=90, ge=0, le=3650)  # 0: never expires
+    apps: list[str] | None = Field(default=None, max_length=100)  # limited to these apps; empty/None: every app
     password: str = Field(max_length=1024)
     code: str | None = Field(default=None, max_length=16)
 
@@ -180,6 +181,7 @@ class SessionInfo:
     role: str = "admin"
     scope: str | None = None  # API token: read | write | create; None for a dashboard session
     token_id: int | None = None
+    apps: tuple[str, ...] | None = None  # API token limited to these apps; None: every app
     viewed_by: str | None = None  # "view as": the administrator looking through this account (read only)
 
 
@@ -626,8 +628,17 @@ def create_app(
             raise HTTPException(403, "not available with an API token")
         if row["scope"] not in ("write", "create") and request.method not in SAFE_METHODS:
             raise HTTPException(403, "read-only API token")
+        limited = None
+        if row["apps"]:
+            try:
+                limited = tuple(json.loads(row["apps"]))
+            except ValueError:
+                limited = ()  # unreadable: nothing rather than everything
+            if not auth.token_app_allowed(request.url.path, request.method, list(limited)):
+                raise HTTPException(403, f"this API token is limited to: {', '.join(limited) or 'nothing'}")
         return SessionInfo(f"token:{row['id']}", row["user_id"], f"{row['username']} (token {row['name']})",
-                           "", bool(row["totp_enabled"]), row["role"], scope=row["scope"], token_id=row["id"])
+                           "", bool(row["totp_enabled"]), row["role"], scope=row["scope"], token_id=row["id"],
+                           apps=limited)
 
     def current_session(request: Request) -> SessionInfo:
         """Administrators only: every route that touches the server uses this one."""
@@ -1204,7 +1215,7 @@ def create_app(
 
     @app.get("/api/tokens")
     def list_tokens(_: SessionInfo = Depends(current_session)) -> list[dict]:
-        return db.list_api_tokens()
+        return [{**t, "apps": json.loads(t["apps"]) if t.get("apps") else None} for t in db.list_api_tokens()]
 
     @app.post("/api/tokens")
     def create_token(body: TokenBody, s: SessionInfo = Depends(current_session)) -> dict:
@@ -1217,9 +1228,17 @@ def create_app(
         token = auth.new_api_token()
         scope = body.scope or ("write" if body.write else "read")
         expires = time.time() + body.days * 86400 if body.days else None
-        token_id = db.create_api_token(name, auth.hash_token(token), user["id"], scope, expires)
-        db.audit(s.username, "api-token-create", True, detail=f"{name} ({scope})")
-        return {"id": token_id, "name": name, "scope": scope, "expires_at": expires, "token": token}
+        apps = sorted(set(body.apps or []))
+        unknown = [a for a in apps if db.get_app(a) is None]
+        if unknown:
+            raise HTTPException(400, f"unknown apps: {', '.join(unknown[:5])}")
+        if apps and scope == "create":
+            raise HTTPException(400, "a token limited to some apps cannot create new ones")
+        token_id = db.create_api_token(name, auth.hash_token(token), user["id"], scope, expires, apps or None)
+        db.audit(s.username, "api-token-create", True,
+                 detail=f"{name} ({scope}{'; apps: ' + ', '.join(apps) if apps else ''})")
+        return {"id": token_id, "name": name, "scope": scope, "expires_at": expires, "apps": apps or None,
+                "token": token}
 
     @app.delete("/api/tokens/{token_id}")
     def revoke_token(token_id: int, s: SessionInfo = Depends(current_session)) -> dict:

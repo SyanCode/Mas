@@ -278,3 +278,20 @@ def test_mcp_dns_tools_need_no_app(tmp_path):
         args = {"zone": "sxn.fr", "subdomain": "srv", "type": "A", "target": "1.2.3.4"}
         clash = call(anon, write, "set_dns_record", args)
         assert clash["isError"] and "points-elsewhere" in clash["content"][0]["text"]
+
+
+def test_mcp_token_limited_to_an_app(env):
+    client, db, _, app = env
+    for a in ("site", "shop"):
+        db.create_app(a, name=a, repo=f"acme/{a}", branch="main", type="static", mode="managed")
+    csrf = login(client)
+    client.put("/api/mcp", headers=csrf, json={"enabled": True})
+    token = make_token(client, csrf, write=True, apps=["site"])
+    anon = TestClient(app)
+    listed = call(anon, token, "list_apps")
+    assert "site" in json.dumps(listed) and "shop" not in json.dumps(listed)
+    over = call(anon, token, "overview")
+    assert not over.get("isError") and "limited to some apps" in json.dumps(over)
+    denied = call(anon, token, "get_app", {"app_id": "shop"})
+    assert denied["isError"] and "limited to: site" in denied["content"][0]["text"]
+    assert not call(anon, token, "get_app", {"app_id": "site"}).get("isError")

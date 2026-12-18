@@ -311,3 +311,83 @@ def test_routes_refused_in_their_handler_really_refuse_tokens(env):
     assert client.post("/api/projects", headers=h, json=grab).status_code == 403
     assert client.put("/api/projects/grab", headers=h, json=grab).status_code == 403
     assert db.get_app("shop").get("project") is None and db.get_project("grab") is None
+
+
+def _login(client):
+    r = client.post("/api/login", json={"username": "admin", "password": "correct horse battery"})
+    return {"X-CSRF-Token": r.json()["csrf"]}
+
+
+def _two_apps(db):
+    for a in ("site", "shop"):
+        db.create_app(a, name=a, repo=f"acme/{a}", branch="main", type="static", mode="managed")
+
+
+def test_token_limited_to_some_apps(env):
+    client, db, uid = env
+    _two_apps(db)
+    csrf = _login(client)
+    r = client.post("/api/tokens", headers=csrf,
+                    json={"name": "ci", "scope": "write", "apps": ["site"], "password": "correct horse battery"})
+    assert r.status_code == 200, r.text
+    assert r.json()["apps"] == ["site"]
+    h = {"Authorization": f"Bearer {r.json()['token']}"}
+    client.cookies.clear()
+    assert [a["id"] for a in client.get("/api/apps", headers=h).json()] == ["site"]
+    assert client.get("/api/apps/site", headers=h).status_code == 200
+    assert client.get("/api/session", headers=h).status_code == 200
+    for method, path in (("GET", "/api/apps/shop"), ("GET", "/api/services"), ("POST", "/api/apps"),
+                         ("POST", "/api/nginx/reload"), ("GET", "/api/health/checks"), ("POST", "/api/apps/shop/deploy")):
+        r = client.request(method, path, headers=h, json={} if method == "POST" else None)
+        assert r.status_code == 403 and "limited to: site" in r.json()["detail"], (method, path, r.text)
+    # the dashboard shows which apps
+    csrf = _login(client)
+    listed = client.get("/api/tokens").json()
+    assert listed[0]["apps"] == ["site"]
+    with db.tx() as c:
+        detail = c.execute("SELECT detail FROM audit_log WHERE action = 'api-token-create'").fetchone()[0]
+    assert "apps: site" in detail
+
+
+def test_token_app_limits_are_checked(env):
+    client, db, uid = env
+    _two_apps(db)
+    csrf = _login(client)
+    body = {"name": "ci", "scope": "write", "password": "correct horse battery"}
+    r = client.post("/api/tokens", headers=csrf, json={**body, "apps": ["nope"]})
+    assert r.status_code == 400 and "unknown apps" in r.json()["detail"]
+    r = client.post("/api/tokens", headers=csrf, json={**body, "scope": "create", "apps": ["site"]})
+    assert r.status_code == 400
+    r = client.post("/api/tokens", headers=csrf, json={**body, "apps": []})  # empty: every app
+    assert r.status_code == 200 and r.json()["apps"] is None
+
+
+def test_unreadable_app_limit_closes_everything(env):
+    client, db, uid = env
+    _two_apps(db)
+    token = auth.new_api_token()
+    db.create_api_token("x", auth.hash_token(token), uid, "read", None, ["site"])
+    with db.tx() as c:
+        c.execute("UPDATE api_tokens SET apps = 'garbage'")
+    h = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/apps/site", headers=h).status_code == 403
+    assert client.get("/api/apps", headers=h).json() == []
+
+
+def test_cli_token_limited_to_an_app(tmp_path):
+    from typer.testing import CliRunner
+
+    from mas.cli import app as cli
+    fx = server.build(tmp_path / "srv")
+    db = Database(tmp_path / "mas.db")
+    db.create_user("admin", auth.hash_password("correct horse battery"))
+    _two_apps(db)
+    base = ["--fixture", str(fx), "--db", str(tmp_path / "mas.db"), "token"]
+    r = CliRunner().invoke(cli, [*base, "create", "ci", "--write", "--app", "nope"])
+    assert r.exit_code != 0 and "unknown apps" in r.output
+    r = CliRunner().invoke(cli, [*base, "create", "ci", "--create", "--app", "site"])
+    assert r.exit_code != 0
+    r = CliRunner().invoke(cli, [*base, "create", "ci", "--write", "--app", "site"])
+    assert r.exit_code == 0, r.output
+    r = CliRunner().invoke(cli, [*base, "list"], env={"COLUMNS": "200"})
+    assert "site" in r.output and "shop" not in r.output

@@ -2344,5 +2344,11 @@
   "A stolen access key could delete the copies, and the bucket keeps no previous versions. Mas never deletes a copy: turn on versioning or Object Lock on the bucket, and give Mas a key without the right to delete.": "Ein gestohlener Zugriffsschlüssel könnte die Kopien löschen, und der Bucket behält keine früheren Versionen. Mas löscht nie eine Kopie: Aktivieren Sie Versionierung oder Object Lock im Bucket und geben Sie Mas einen Schlüssel ohne Löschrecht.",
   "A stolen access key could overwrite the copies, and the bucket keeps no previous versions: turn on versioning or Object Lock on the bucket.": "Ein gestohlener Zugriffsschlüssel könnte die Kopien überschreiben, und der Bucket behält keine früheren Versionen: Aktivieren Sie Versionierung oder Object Lock im Bucket.",
   "The bucket locks the copies (Object Lock): a stolen key cannot erase them.": "Der Bucket sperrt die Kopien (Object Lock): Ein gestohlener Schlüssel kann sie nicht löschen.",
-  "The bucket keeps previous versions: a stolen key cannot erase the copies for good.": "Der Bucket behält frühere Versionen: Ein gestohlener Schlüssel kann die Kopien nicht endgültig löschen."
+  "The bucket keeps previous versions: a stolen key cannot erase the copies for good.": "Der Bucket behält frühere Versionen: Ein gestohlener Schlüssel kann die Kopien nicht endgültig löschen.",
+  "Pick at least one app.": "Wählen Sie mindestens eine App.",
+  "Reach": "Reichweite",
+  "The token only sees these apps: no other app, service or server setting.": "Das Token sieht nur diese Apps: keine andere App, keinen Dienst, keine Servereinstellung.",
+  "The whole server": "Der ganze Server",
+  "Only some apps": "Nur einige Apps",
+  "only {apps}": "nur {apps}"
 }

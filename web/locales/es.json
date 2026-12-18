@@ -2344,5 +2344,11 @@
   "A stolen access key could delete the copies, and the bucket keeps no previous versions. Mas never deletes a copy: turn on versioning or Object Lock on the bucket, and give Mas a key without the right to delete.": "Una clave de acceso robada podría borrar las copias, y el bucket no guarda versiones anteriores. Mas nunca borra una copia: active el versionado o Object Lock en el bucket y dé a Mas una clave sin derecho a borrar.",
   "A stolen access key could overwrite the copies, and the bucket keeps no previous versions: turn on versioning or Object Lock on the bucket.": "Una clave de acceso robada podría sobrescribir las copias, y el bucket no guarda versiones anteriores: active el versionado u Object Lock en el bucket.",
   "The bucket locks the copies (Object Lock): a stolen key cannot erase them.": "El bucket bloquea las copias (Object Lock): una clave robada no puede borrarlas.",
-  "The bucket keeps previous versions: a stolen key cannot erase the copies for good.": "El bucket guarda las versiones anteriores: una clave robada no puede borrar las copias definitivamente."
+  "The bucket keeps previous versions: a stolen key cannot erase the copies for good.": "El bucket guarda las versiones anteriores: una clave robada no puede borrar las copias definitivamente.",
+  "Pick at least one app.": "Elige al menos una app.",
+  "Reach": "Alcance",
+  "The token only sees these apps: no other app, service or server setting.": "El token solo ve estas apps: ninguna otra app, servicio ni ajuste del servidor.",
+  "The whole server": "Todo el servidor",
+  "Only some apps": "Solo algunas apps",
+  "only {apps}": "solo {apps}"
 }

@@ -469,7 +469,7 @@ def register(
 
     @app.get("/api/apps")
     def list_apps(s=Depends(current_session)) -> list[dict]:
-        return [app_payload(a, db, s) for a in db.list_apps()]
+        return [app_payload(a, db, s) for a in db.list_apps() if s.apps is None or a["id"] in s.apps]
 
     def plan_for(service_id: str) -> tuple[str, list[str], list[str]]:
         svc = scanner.get(service_id)
