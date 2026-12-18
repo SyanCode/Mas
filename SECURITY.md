@@ -138,6 +138,9 @@ looked at). `GET /api/platform` is read-only and needs a signed-in session or a 
 
 Found by an internal review and fixed:
 
+- The dashboard moves to Next.js 15.5.31 (and semver 7.8.6): the advisories they fix (image optimizer, Edge
+  runtime, server responses) do not reach Mas, whose dashboard is a static export served by nginx and the API,
+  but `npm audit` is clean again.
 - On a server without IPv6 the installer comments out the `listen [::]` lines of nginx's default server; it keeps
   its copies in `/var/backups/mas-nginx` (mode 700), never next to the file, since nginx loads every file of
   `sites-enabled` and would serve a backup copy.
