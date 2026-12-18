@@ -144,7 +144,8 @@ Found by an internal review and fixed:
   Checked against a real S3 server (SeaweedFS over TLS): signed upload, multipart upload, download, wrong key refused.
   The same weekly check also reads back one copy of a service backup (up to 2 GB, decrypted and read as it downloads with nothing written to disk, the service checked longest
   ago first): decrypted, the whole archive read and its `data/` folder present. Services whose copy is larger
-  are named on the Health page, so the gap is visible.
+  are named on the Health page, so the gap is visible. Only a signed-in administrator can start a check (never an
+  API token or a read-only account), and only one runs at a time, so a copy is never downloaded twice at once.
 - On a server without a time zone file (Alpine without `tzdata`), the mail server's mount of `/etc/localtime`
   made Docker create a **folder** there on the host: the container failed to start and installing a time zone
   failed after. The file is mounted only when it exists, and the Health page points out a folder left by Docker.

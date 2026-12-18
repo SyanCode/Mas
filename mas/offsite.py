@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -91,6 +92,7 @@ class Offsite:
         self.db, self.notifier = db, notifier
         self.opener = urllib.request.urlopen  # replaced in tests
         self.work_dir = WORK_DIR
+        self._checking = threading.Lock()  # one read-back at a time: two would download the same copy twice
 
     # -- settings ---------------------------------------------------------------------------------------
 
@@ -275,6 +277,14 @@ class Offsite:
     # -- reading a copy back -------------------------------------------------------------------------------
 
     def verify(self, now: float | None = None) -> dict:
+        if not self._checking.acquire(blocking=False):
+            raise OffsiteError("a check of the remote copies is already running")
+        try:
+            return self._verify(now)
+        finally:
+            self._checking.release()
+
+    def _verify(self, now: float | None = None) -> dict:
         """Download the last backup of Mas sent, decrypt it with the recovery key and check it as a restore would
         (manifest, database integrity). Recorded either way; raises OffsiteError when the copy is not usable."""
         import time
@@ -333,6 +343,14 @@ class Offsite:
             return {}
 
     def verify_sample(self, now: float | None = None) -> dict | None:
+        if not self._checking.acquire(blocking=False):
+            return None  # the other check is running: this one waits for next week (or the next click)
+        try:
+            return self._verify_sample(now)
+        finally:
+            self._checking.release()
+
+    def _verify_sample(self, now: float | None = None) -> dict | None:
         """Read back one service backup (under SAMPLE_MAX, the one checked longest ago): decrypted and read as it
         downloads (nothing written to disk), every byte authenticated, its data/ folder present. None when there
         is none to check."""

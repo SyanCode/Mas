@@ -366,3 +366,32 @@ def test_a_copy_larger_than_announced_is_cut_off(tmp_path):
     with pytest.raises(OffsiteError, match="larger than expected"):
         off._send("GET", off._url(cfg, "k"), b"", cfg, sink=sink, limit=1024 * 1024)
     assert len(sink.getvalue()) <= 1024 * 1024  # stopped at the limit, nothing more kept
+
+
+def test_one_check_at_a_time(tmp_path):
+    import pytest
+
+    from mas.offsite import OffsiteError
+    client, db, sent, h = setup(tmp_path)
+    off = client.app.state.offsite
+    off._checking.acquire()
+    try:
+        with pytest.raises(OffsiteError, match="already running"):
+            off.verify()
+        assert off.verify_sample() is None
+    finally:
+        off._checking.release()
+
+
+def test_a_viewer_cannot_start_a_check_or_see_the_settings(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from mas import auth
+    client, db, sent, h = setup(tmp_path)
+    db.create_user("eve", auth.hash_password("correct horse battery"), role="viewer")
+    other = TestClient(client.app)
+    login = other.post("/api/login", json={"username": "eve", "password": "correct horse battery"})
+    csrf = {"X-CSRF-Token": login.json()["csrf"]}
+    assert other.get("/api/self-backup/remote").status_code == 403
+    assert other.post("/api/self-backup/remote/verify", headers=csrf).status_code == 403
+    assert not sent  # nothing was downloaded
