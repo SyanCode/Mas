@@ -36,7 +36,7 @@ function History() {
               <tr key={r.id} className="align-top">
                 <td className="whitespace-nowrap px-4 py-2 text-zinc-500">{r.at.replace("T", " ").slice(0, 19)}</td>
                 <td className="px-4 py-2">{r.actor}</td>
-                <td className="px-4 py-2">{r.action}</td>
+                <td className="mono whitespace-nowrap px-4 py-2 text-xs">{r.action}</td>
                 <td className="px-4 py-2">
                   {r.service_id ? <Link href={`/service/?id=${encodeURIComponent(r.service_id)}`} className="hover:underline">{r.service_id}</Link> : <span className="text-zinc-400">-</span>}
                 </td>

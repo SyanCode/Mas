@@ -195,7 +195,7 @@ export function CopyCode({ text }: { text: string }) {
   const t = useT();
   return (
     <div className="group relative">
-      <pre className="mono overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-zinc-200 bg-zinc-50 p-3 pr-16 text-xs dark:border-white/[0.06] dark:bg-black/40">{text}</pre>
+      <pre className="mono overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-200 bg-zinc-50 p-3 pr-16 text-xs dark:border-white/[0.06] dark:bg-black/40">{text}</pre>
       <button
         onClick={() => navigator.clipboard?.writeText(text)}
         className="absolute right-2 top-2 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-[11px] opacity-70 transition hover:opacity-100 dark:border-white/10 dark:bg-zinc-900"

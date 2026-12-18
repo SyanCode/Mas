@@ -655,3 +655,9 @@ table {
   html[data-mascot="right"] main { padding-right: 6rem; }
   html[data-mascot="left"] main { padding-left: 6rem; }
 }
+/* phones: no room for a side strip, so the robot sits small in the bottom corner and the page ends above it */
+@media (max-width: 767px) {
+  .mascot-dock { top: auto !important; bottom: calc(0.75rem + env(safe-area-inset-bottom)) !important; }
+  .mascot-dock button svg { width: 44px; height: 44px; }
+  html[data-mascot] main { padding-bottom: 5rem; }
+}
