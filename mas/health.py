@@ -327,6 +327,18 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
         out.append(Check("error", "backup", "A remote copy of a service could not be read back",
                          f"{sample.get('app_id', '')} — {sample.get('name', '')}: {sample.get('error', '')}",
                          "Settings → Backup of Mas → Check the last copy   # then make a new backup of that service"))
+    try:
+        copies = json.loads(db.get_setting("selfbackup:remote:copies") or "{}") or {}
+    except ValueError:
+        copies = {}
+    from mas.offsite import SAMPLE_MAX
+    too_big = sorted(app_id for app_id, c in copies.items()
+                     if remote.get("enabled") and c.get("size", 0) > SAMPLE_MAX and db.get_app(app_id) is not None)
+    if too_big:
+        out.append(Check("info", "backup", "Some remote service copies are too large to be read back",
+                         f"{', '.join(too_big)}: over {SAMPLE_MAX // (1024 * 1024)} MB, the weekly check skips them. "
+                         "Restore one on a test server now and then to be sure it works.",
+                         "Apps → the service → Backups → Restore (on a test server)"))
     if remote.get("enabled") and not remote.get("key_seen"):
         out.append(Check("warning", "backup", "Write down the recovery key of the remote copies",
                          "The copies sent to the storage are encrypted with it: if this server is lost, they cannot "

@@ -315,3 +315,10 @@ def test_a_service_backup_is_sampled_and_read_back(tmp_path):
             if c.title == "A remote copy of a service could not be read back"]
     assert c.level == "error" and "mail" in c.detail
     assert client.get("/api/self-backup/remote").json()["sample"]["app_id"] == "mail"
+    assert not [c for c in check_backups(db, directory=str(tmp_path / "none")) if "too large" in c.title]
+    copies = json.loads(db.get_setting("selfbackup:remote:copies"))
+    copies["game"]["size"] = 200 * 1024 * 1024
+    db.set_setting("selfbackup:remote:copies", json.dumps(copies))
+    (big,) = [c for c in check_backups(db, directory=str(tmp_path / "none")) if "too large" in c.title]
+    assert big.level == "info" and big.detail.startswith("game:")
+    assert all(off.verify_sample()["app_id"] == "mail" for _ in range(3))  # the large one is never downloaded
