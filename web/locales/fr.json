@@ -2339,5 +2339,10 @@
   "Each app is deployed again from its branch, one after the other, as with Deploy: its variables are rewritten in the new format.": "Chaque appli est redéployée depuis sa branche, l'une après l'autre, comme avec Déployer : ses variables sont réécrites dans le nouveau format.",
   "Where to fix it:": "Où le corriger :",
   "Or on the server:": "Ou sur le serveur :",
-  "This file is too large to be sent.": "Ce fichier est trop gros pour être envoyé."
+  "This file is too large to be sent.": "Ce fichier est trop gros pour être envoyé.",
+  "Reading the backup back…": "Relecture de la sauvegarde…",
+  "This backup can be restored: every file was read back.": "Cette sauvegarde est restaurable : chaque fichier a été relu.",
+  "Read back, {n} files": "Relue, {n} fichiers",
+  "Cannot be restored: {error}": "Non restaurable : {error}",
+  "Check": "Vérifier"
 }

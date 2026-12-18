@@ -9,13 +9,16 @@ removing it keeps them.
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import re
+import tarfile
 import threading
 import time
+import zlib
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from mas.stacks import StackError, StackManager
 
@@ -24,6 +27,9 @@ log = logging.getLogger(__name__)
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,23}-\d{8}-\d{6}\.tar\.gz$")
 NIGHT = range(3, 5)  # hours of the nightly backup
 DAY = 20 * 3600  # at most one nightly backup per window
+
+
+CHECKS = "stack_backup:checks"  # {app_id: last read-back check of one of its backups}
 
 
 class BackupError(Exception):
@@ -44,11 +50,56 @@ class StackBackups:
 
     def list(self, app_id: str) -> list[dict]:
         folder = self.dir(app_id)
+        check = self.checks().get(app_id) or {}
         out = []
         for p in sorted(folder.glob(f"{app_id}-*.tar.gz"), reverse=True) if folder.is_dir() else []:
             out.append({"name": p.name, "size": p.stat().st_size,
-                        "created_at": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat()})
+                        "created_at": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat(),
+                        "check": check if check.get("name") == p.name else None})
         return out
+
+    def checks(self) -> dict:
+        try:
+            return json.loads(self.db.get_setting(CHECKS) or "{}") or {}
+        except ValueError:
+            return {}
+
+    def verify(self, app_id: str, name: str) -> dict:
+        """Read the whole backup as a restore would, without touching the service: every byte decompressed (the
+        gzip checksum), every entry inside data/, data/ present. The result is kept (Health shows a failure)."""
+        self._app(app_id)
+        archive = self.dir(app_id) / name
+        if not NAME_RE.fullmatch(name) or not name.startswith(f"{app_id}-") or not archive.is_file():
+            raise BackupError("unknown backup")
+        files = size = 0
+        seen_data = False
+        error = None
+        try:
+            # gzip checks the checksum and length at the very end: tar alone stops at its end marker before it
+            with gzip.open(archive, "rb") as gz, tarfile.open(fileobj=gz, mode="r|") as tar:
+                for member in tar:
+                    parts = PurePosixPath(member.name).parts
+                    if not parts or parts[0] != "data" or ".." in parts or member.name.startswith("/"):
+                        raise BackupError(f"unexpected entry {member.name[:200]!r}")
+                    seen_data = True
+                    if member.isfile():
+                        stream = tar.extractfile(member)
+                        while stream is not None and (chunk := stream.read(1024 * 1024)):
+                            size += len(chunk)
+                        files += 1
+                while gz.read(1024 * 1024):  # to the end of the gzip stream (its checksum)
+                    pass
+            if not seen_data:
+                raise BackupError("no data/ folder inside")
+        except BackupError as exc:
+            error = str(exc)
+        except (tarfile.TarError, EOFError, OSError, zlib.error) as exc:
+            error = f"damaged archive: {exc}"[:300]
+        result = {"name": name, "ok": error is None, "at": time.time(), "files": files, "bytes": size, "error": error}
+        checks = {k: v for k, v in self.checks().items() if self.db.get_app(k) is not None}
+        checks[app_id] = result
+        self.db.set_setting(CHECKS, json.dumps(checks))
+        return result
 
     def _app(self, app_id: str) -> dict:
         app = self.db.get_app(app_id)
@@ -135,14 +186,20 @@ class StackBackups:
         job = self.jobs.get(app_id)
         if job and job["running"]:
             raise BackupError(f"a {job['op']} is already running")
-        if op == "restore" and (not name or not NAME_RE.fullmatch(name)):
+        if op in ("restore", "verify") and (not name or not NAME_RE.fullmatch(name)):
             raise BackupError("unknown backup")
         job = {"op": op, "running": True, "started_at": time.time(), "error": None, "result": None}
         self.jobs[app_id] = job
 
         def run() -> None:
             try:
-                job["result"] = self.backup(app_id) if op == "backup" else self.restore(app_id, name or "")
+                if op == "verify":
+                    check = self.verify(app_id, name or "")
+                    if not check["ok"]:
+                        raise BackupError(f"this backup cannot be restored: {check['error']}")
+                    job["result"] = f"{name}: {check['files']} files, {check['bytes']} bytes read back"
+                else:
+                    job["result"] = self.backup(app_id) if op == "backup" else self.restore(app_id, name or "")
                 self.db.audit(actor, f"stack-{op}", True, service_id=app_id, detail=str(job["result"])[:300])
             except (BackupError, StackError) as exc:
                 job["error"] = str(exc)
@@ -174,6 +231,10 @@ class StackBackups:
                 name = self.backup(app["id"])
                 done.append(name)
                 self.db.audit("mas", "stack-backup", True, service_id=app["id"], detail="nightly")
+                check = self.verify(app["id"], name)  # read back at once: a disk that damaged it shows tonight
+                if not check["ok"]:
+                    self.db.audit("mas", "stack-backup-verify", False, service_id=app["id"],
+                                  detail=f"{name}: {check['error']}"[:300])
                 if self.offsite is not None:  # never raises: the local backup is what counts
                     self.offsite.upload(self.dir(app["id"]) / name)
             except (BackupError, StackError) as exc:

@@ -134,3 +134,53 @@ def test_nightly_backups_leave_the_server(env):
     db.update_app("mc", current_release=db.create_release("mc", "create", "admin"))
     done = backups.auto_backup(datetime(2026, 11, 24, 3, 30))
     assert len(done) == 1 and [p.name for p in sent] == done and sent[0].is_file()
+
+
+def test_a_backup_is_read_back_without_touching_the_service(env):
+    import io
+    import tarfile
+
+    from mas.health import check_backups
+    client, host, db, backups, calls, state, h = env
+    name = backups.backup("mc")
+    calls.clear()
+    check = backups.verify("mc", name)
+    assert check["ok"] and check["files"] == 1 and check["bytes"] == len("day 1") and calls == []  # never stopped
+    assert backups.list("mc")[0]["check"]["ok"] is True
+    assert not [c for c in check_backups(db) if "cannot be restored" in c.title]
+
+    # a truncated archive (a full disk, a bad sector): found, and Health says so
+    archive = backups.dir("mc") / name
+    archive.write_bytes(archive.read_bytes()[:-30])
+    check = backups.verify("mc", name)
+    assert not check["ok"] and "damaged" in check["error"]
+    found = [c for c in check_backups(db) if "cannot be restored" in c.title]
+    assert found and found[0].level == "error" and name in found[0].detail
+
+    # an archive with something outside data/ is not one of ours
+    odd = backups.dir("mc") / "mc-20200101-000000.tar.gz"
+    with tarfile.open(odd, "w:gz") as tar:
+        info = tarfile.TarInfo("../etc/cron.d/x")
+        info.size = 2
+        tar.addfile(info, io.BytesIO(b"hi"))
+    assert "unexpected entry" in backups.verify("mc", odd.name)["error"]
+    for bad in ("../../etc/passwd", "other-20260101-000000.tar.gz"):
+        with pytest.raises(BackupError, match="unknown backup"):
+            backups.verify("mc", bad)
+
+
+def test_backups_are_checked_from_the_dashboard_and_every_night(env):
+    client, host, db, backups, calls, state, h = env
+    db.update_app("mc", current_release=db.create_release("mc", "create", "admin"))
+    [name] = backups.auto_backup(datetime(2026, 10, 21, 3, 30))
+    assert backups.checks()["mc"]["name"] == name and backups.checks()["mc"]["ok"]  # read back right away
+
+    r = client.post(f"/api/apps/mc/stack/backups/{name}/verify", headers=h)
+    assert r.status_code == 200 and r.json()["job"]["op"] == "verify"
+    for _ in range(200):
+        job = client.get("/api/apps/mc/stack/backups").json()["job"]
+        if not job["running"]:
+            break
+        time.sleep(0.05)
+    assert job["error"] is None and "1 files" in job["result"]
+    assert client.post("/api/apps/mc/stack/backups/nope/verify", headers=h).status_code == 400

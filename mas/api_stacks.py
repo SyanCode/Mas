@@ -142,6 +142,12 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, manager: 
         stack_app(app_id)
         return {"job": call(backups.start, app_id, "restore", s.username, name)}
 
+    @app.post("/api/apps/{app_id}/stack/backups/{name}/verify")
+    def verify_backup(app_id: str, name: str, s=Depends(current_session)) -> dict:
+        """Read the backup back as a restore would, without touching the service."""
+        stack_app(app_id)
+        return {"job": call(backups.start, app_id, "verify", s.username, name)}
+
     @app.post("/api/apps/{app_id}/stack/{op}")
     async def control(app_id: str, op: str, s=Depends(current_session)) -> dict:
         stack_app(app_id)

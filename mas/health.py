@@ -328,6 +328,15 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
                          f"{sample.get('app_id', '')} — {sample.get('name', '')}: {sample.get('error', '')}",
                          "Settings → Backup of Mas → Check the last copy   # then make a new backup of that service"))
     try:
+        checks = json.loads(db.get_setting("stack_backup:checks") or "{}") or {}
+    except ValueError:
+        checks = {}
+    for app_id, check in sorted(checks.items()):
+        if not check.get("ok") and db.get_app(app_id) is not None:
+            out.append(Check("error", "backup", f"A backup of {app_id} cannot be restored",
+                             f"{check.get('name', '')}: {check.get('error', '')}",
+                             f"Apps → {app_id} → Backups → Back up now, then Check it   # a disk that damages files: see dmesg"))
+    try:
         copies = json.loads(db.get_setting("selfbackup:remote:copies") or "{}") or {}
     except ValueError:
         copies = {}

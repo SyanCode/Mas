@@ -66,8 +66,8 @@ function Action({ appId, action }: { appId: string; action: StackTemplate["actio
 }
 
 interface Backups {
-  backups: { name: string; size: number; created_at: string }[];
-  job: { op: "backup" | "restore"; running: boolean; error: string | null; result: string | null } | null;
+  backups: { name: string; size: number; created_at: string; check: { ok: boolean; at: number; files: number; error: string | null } | null }[];
+  job: { op: "backup" | "restore" | "verify"; running: boolean; error: string | null; result: string | null } | null;
   folder: string;
   keep: number;
 }
@@ -105,9 +105,9 @@ function BackupsCard({ appId }: { appId: string }) {
     <Card title={t("Backups")} actions={<Button disabled={running} onClick={() => start("")}>{running && job?.op === "backup" ? <Spinner /> : null}{t("Back up now")}</Button>}>
       <div className="space-y-3 text-sm">
         <p className="text-xs text-zinc-500">{t("Every night between 3 and 5 a.m., the last {n} kept in {folder}. The service is stopped during the copy, a few seconds for most.", { n: data.keep, folder: data.folder })}</p>
-        {job?.running && <p className="flex items-center gap-2 text-zinc-500"><Spinner /> {job.op === "backup" ? t("Backing up…") : t("Restoring…")}</p>}
+        {job?.running && <p className="flex items-center gap-2 text-zinc-500"><Spinner /> {job.op === "backup" ? t("Backing up…") : job.op === "verify" ? t("Reading the backup back…") : t("Restoring…")}</p>}
         {job && !job.running && job.error && <ErrorText>{job.error}</ErrorText>}
-        {job && !job.running && !job.error && job.result && <p className="text-xs text-emerald-600 dark:text-emerald-400">✓ {job.op === "backup" ? t("Backup done.") : t("Restored. The previous data is kept in data.before-restore.")}</p>}
+        {job && !job.running && !job.error && job.result && <p className="text-xs text-emerald-600 dark:text-emerald-400">✓ {job.op === "backup" ? t("Backup done.") : job.op === "verify" ? t("This backup can be restored: every file was read back.") : t("Restored. The previous data is kept in data.before-restore.")}</p>}
         <ErrorText>{error}</ErrorText>
         <ul className="space-y-1.5">
           {data.backups.map((b) => (
@@ -115,8 +115,14 @@ function BackupsCard({ appId }: { appId: string }) {
               <span className="min-w-0">
                 <span className="block text-xs">{new Date(b.created_at).toLocaleString()}</span>
                 <span className="mono block text-[11px] text-zinc-500">{(b.size / 1048576).toFixed(1)} MB</span>
+                {b.check && (b.check.ok
+                  ? <span className="block text-[11px] text-emerald-600 dark:text-emerald-400">✓ {t("Read back, {n} files", { n: b.check.files })}</span>
+                  : <span className="block text-[11px] text-red-600 dark:text-red-400">{t("Cannot be restored: {error}", { error: b.check.error || "" })}</span>)}
               </span>
-              <Button variant="ghost" disabled={running} onClick={() => setRestoring(b.name)}>{t("Restore")}</Button>
+              <span className="flex shrink-0 gap-1">
+                <Button variant="ghost" disabled={running} onClick={() => start(`/${encodeURIComponent(b.name)}/verify`)}>{t("Check")}</Button>
+                <Button variant="ghost" disabled={running} onClick={() => setRestoring(b.name)}>{t("Restore")}</Button>
+              </span>
             </li>
           ))}
           {data.backups.length === 0 && <li className="text-xs text-zinc-500">{t("No backup yet.")}</li>}

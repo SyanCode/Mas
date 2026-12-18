@@ -197,6 +197,7 @@ TOKEN_WRITABLE = {
     "POST /api/apps/{app_id}/stack/actions/{action}",
     "POST /api/apps/{app_id}/stack/backups",
     "POST /api/apps/{app_id}/stack/backups/{name}/restore",
+    "POST /api/apps/{app_id}/stack/backups/{name}/verify",
     "POST /api/apps/{app_id}/stack/{op}",
     "POST /api/apps/{app_id}/supabase",
     "POST /api/cms/compatibility",

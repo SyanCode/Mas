@@ -557,7 +557,9 @@ certificate of its address and shows how to use it.
   (a Minecraft world or a mailbox copied while written could not be restored). The last 7 are kept
   (`stacks_keep_backups` in `[deploy]`), and they outlive the service. **Back up now** and
   **Restore** are on the service's page; a restore puts the current data aside in
-  `data.before-restore` first.
+  `data.before-restore` first. Each nightly backup is **read back** right after it is made, and **Check**
+  does the same for any backup: every byte decompressed (gzip checksum and length), every entry inside `data/`,
+  without stopping the service. A backup that cannot be restored is an error on the Health page.
 - Minecraft servers start with a 512 MB heap that grows up to the memory you chose, and give it back
   when nobody plays.
 - For mail, ask your hosting provider for the reverse DNS (PTR) of the server and check that it does
