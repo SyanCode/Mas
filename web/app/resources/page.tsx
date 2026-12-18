@@ -39,6 +39,65 @@ function Bar({ value, max, className = "bg-indigo-500" }: { value: number; max: 
   );
 }
 
+interface DiskNode { path: string; bytes: number; label: string | null; params?: Record<string, string | number>; children?: DiskNode[] }
+interface DiskUsage { tree: DiskNode | null; measured_at?: number; seconds?: number; partial?: boolean }
+const gb = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`);
+
+function DiskRow({ node, total, depth }: { node: DiskNode; total: number; depth: number }) {
+  const t = useT();
+  const [open, setOpen] = useState(depth === 0);
+  const kids = node.children ?? [];
+  return (
+    <li>
+      <button type="button" disabled={!kids.length} onClick={() => setOpen(!open)}
+        className="grid w-full grid-cols-[1fr_6rem] items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-zinc-100 disabled:cursor-default dark:hover:bg-white/[0.04]">
+        <span className="min-w-0">
+          <span className="mono text-xs">{kids.length ? (open ? "▾ " : "▸ ") : "· "}{node.path}</span>
+          {node.label && <span className="ml-2 text-xs text-zinc-500">{t(node.label, node.params)}</span>}
+          <span className="mt-1 block"><Bar value={node.bytes} max={total} className={node.bytes > total * 0.3 ? "bg-amber-500" : "bg-indigo-500"} /></span>
+        </span>
+        <span className="text-right text-sm tabular-nums">{gb(node.bytes)}</span>
+      </button>
+      {open && kids.length > 0 && <ul className="ml-4 border-l border-zinc-200 pl-2 dark:border-white/[0.06]">{kids.map((k) => <DiskRow key={k.path} node={k} total={total} depth={depth + 1} />)}</ul>}
+    </li>
+  );
+}
+
+/** What takes room on the disk: measured on demand (du reads every folder), the biggest folders first. */
+function DiskCard() {
+  const t = useT();
+  const [data, setData] = useState<DiskUsage | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { api<DiskUsage>("/disk/usage").then(setData).catch(() => setData(null)); }, []);
+  async function measure() {
+    setBusy(true);
+    setError("");
+    try { setData(await api<DiskUsage>("/disk/usage?refresh=1")); }
+    catch (e) { setError((e as ApiError).detail); }
+    finally { setBusy(false); }
+  }
+  const root = data?.tree;
+  return (
+    <div id="disk"><Card title={t("What takes room on the disk")} className="mb-6"
+      actions={<Button disabled={busy} onClick={measure}>{busy ? t("Measuring…") : root ? t("Measure again") : t("Measure")}</Button>}>
+      <ErrorText>{error}</ErrorText>
+      {!root && !busy && <p className="text-sm text-zinc-500">{t("Mas reads every folder of the disk holding /, which takes up to a minute on a large disk, and shows the biggest ones.")}</p>}
+      {busy && <div className="glass shimmer h-24 rounded-xl" />}
+      {root && !busy && (
+        <>
+          <ul className="space-y-0.5"><DiskRow node={root} total={root.bytes} depth={0} /></ul>
+          <p className="mt-3 text-xs text-zinc-500">
+            {t("Measured at {time} in {s} s.", { time: new Date((data!.measured_at ?? 0) * 1000).toLocaleTimeString(), s: data!.seconds ?? 0 })}
+            {data!.partial ? ` ${t("Some folders could not be read: their size is missing.")}` : ""}
+            {" "}<Link href="/health" className="underline">{t("The Health page frees logs, package caches and unused images in one click.")}</Link>
+          </p>
+        </>
+      )}
+    </Card></div>
+  );
+}
+
 function Resources() {
   const t = useT();
   const [data, setData] = useState<Usage | null>(null);
@@ -168,6 +227,8 @@ function Resources() {
           {!data.cgroups && <p className="mt-3 text-xs text-amber-600">{t("This server does not use cgroup v2: only the apps of Mas are measured.")}</p>}
         </Card>
       )}
+
+      <DiskCard />
 
       <Card padded={false}>
         <div className="overflow-x-auto">

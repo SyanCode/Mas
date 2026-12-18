@@ -39,6 +39,34 @@ class ResourcesBody(BaseModel):
 def register(app: FastAPI, *, db: Database, current_session: Callable, deployer: Deployer,
              resources: Resources, containers: Callable[[], list[dict]] = lambda: []) -> None:
     usage_containers = containers
+    from pathlib import PurePosixPath
+
+    from mas.diskusage import DiskUsage
+
+    def labels() -> dict:
+        apps_dir = deployer.config.apps_dir.rstrip("/")
+        stacks = str(PurePosixPath(apps_dir).parent / "stacks")
+        out = {apps_dir: "Sites deployed by Mas (their releases)", stacks: "Ready-made services of Mas (their data)",
+               str(PurePosixPath(apps_dir).parent): "Mas: sites and services"}
+        for a in db.list_apps():
+            if a.get("mode") == "stack":
+                out[f"{stacks}/{a['id']}"] = ("Service {id}: its data", {"id": a["id"]})
+            elif a.get("mode") == "managed":
+                out[f"{apps_dir}/{a['id']}"] = ("Site {id}: its last {n} releases (each deploy removes older ones)",
+                                                {"id": a["id"], "n": deployer.config.keep_releases})
+        return out
+
+    disk = DiskUsage(deployer.host, labels)
+    app.state.disk_usage = disk
+
+    @app.get("/api/disk/usage")
+    async def disk_usage(refresh: bool = False, s=Depends(current_session)) -> dict:
+        if refresh and s.token_id is not None:  # du reads the whole disk: a person starts it
+            raise HTTPException(403, "measure the disk from the dashboard")
+        try:
+            return await asyncio.to_thread(disk.get, refresh) or {"tree": None}
+        except RuntimeError as exc:
+            raise HTTPException(409 if "already" in str(exc) else 502, str(exc)) from None
 
     def find(app_id: str) -> dict:
         target = db.get_app(app_id)

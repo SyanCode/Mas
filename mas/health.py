@@ -764,7 +764,7 @@ def check_disk(host: Host, paths: tuple[str, ...] = ("/", "/var")) -> list[Check
                              f"{free / 1024 ** 3:.1f} GB left: once it is full, databases stop writing, uploads and "
                              "deploys fail and the sites go down. The cleanup only removes what can be made again: logs "
                              "older than 30 days (200 MB kept), the package cache, unused container images and build "
-                             "cache.", "Clean up, then look at the Resources page for what takes room",
+                             "cache.", "Clean up, then see Resources → What takes room on the disk",
                              action="disk-cleanup", target="root"))
         if files and ffree * 10 < files:
             out.append(Check("warning", "platform", f"Almost no file can be created anymore ({path})",
