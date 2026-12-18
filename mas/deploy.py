@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from mas import phpfpm
+from mas import phpfpm, selinux
 from mas import templates
 from mas.actions import ActionError, available_actions, run_action
 from mas.collectors import ScanContext
@@ -647,6 +647,8 @@ class Deployer:
                 self._system(rlog, ["chmod", "750", path])
             else:
                 self._system(rlog, ["chmod", "755", path])
+        for problem in selinux.relabel(self.host, self._r(paths.releases)):  # files built or moved in elsewhere
+            rlog.line(f"SELinux: {problem}")
 
     def _mkdir_public(self, path: str) -> None:
         self.host.makedirs(path)
@@ -890,6 +892,8 @@ class Deployer:
         env_file = f"{paths.home}/.mas-env.php"  # the app's variables, readable by its user only
         self.host.write_text(env_file, phpfpm.env_script(env or {}), mode=0o600)
         self._system(rlog, ["chown", f"{user}:{user}", self._r(env_file)])
+        for problem in selinux.writable(self.host, self._r(paths.home)):  # PHP-FPM writes its sessions there
+            rlog.line(f"SELinux: {problem}")
         content = phpfpm.pool_conf(app["id"], user, web_user, web_group, self._r(sessions),
                                    env_file=self._r(env_file))
         try:

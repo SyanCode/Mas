@@ -229,8 +229,14 @@ svc enable nginx 2>/dev/null || true
 if command -v selinuxenabled >/dev/null && selinuxenabled; then
     log "SELinux: allowing nginx to reach the apps and read /srv/mas"
     setsebool -P httpd_can_network_connect 1 || warn "setsebool failed: nginx may not reach the apps"
+    command -v semanage >/dev/null || ! command -v dnf >/dev/null \
+        || dnf install -y -q policycoreutils-python-utils >/dev/null 2>&1 || true
     if command -v semanage >/dev/null; then
         semanage fcontext -a -t httpd_sys_content_t '/srv/mas(/.*)?' 2>/dev/null || true
+        # the app's own folder: PHP sessions and its variables file, written by PHP-FPM (mas/selinux.py HOME_RULE)
+        semanage fcontext -a -t httpd_sys_rw_content_t '/srv/mas/apps/[^/]+/\.home(/.*)?' 2>/dev/null || true
+    else
+        warn "semanage not found (dnf install policycoreutils-python-utils): Mas labels app folders at each deploy"
     fi
 fi
 # firewalld (Fedora, RHEL, openSUSE): open HTTP and HTTPS.

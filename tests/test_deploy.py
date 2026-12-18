@@ -1127,3 +1127,54 @@ def test_php_fpm_is_prepared_and_started_when_needed(tmp_path):
     assert phpfpm.apply(host, "shop", phpfpm.pool_conf("shop", "mas-shop", "wwwrun", "www", "/tmp/s2"))
     assert "edited by the owner" in host.read_text("/etc/php8/fpm/php-fpm.conf")  # never overwritten
     assert ["systemctl", "reload", "php-fpm"] in host.executed
+
+
+def test_selinux_labels_follow_every_deploy(env):
+    """On SELinux, releases get their labels back after each build, and PHP-FPM may write the app's own folder."""
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host.write_text("/etc/group", "root:x:0:\nwww-data:x:33:\n")
+    host.makedirs("/etc/php/8.2/fpm/pool.d")
+    host.write_text("/sys/fs/selinux/enforce", "1")
+    host._commands = {"restorecon *": {"returncode": 0},  # first: the fixture ends with a catch-all "*"
+                      "ls -dZ *": {"output": "system_u:object_r:httpd_sys_content_t:s0 /srv/mas/apps/web/.home\n"},
+                      "chcon *": {"returncode": 0}, **host._commands}
+    db.update_app("web", type="php")
+
+    def php(argv, cwd, env_vars):
+        if argv[:2] == ["git", "clone"]:
+            (Path(argv[-1]) / "package.json").unlink()
+            (Path(argv[-1]) / "index.php").write_text("<?php echo 'hi';")
+
+    host.stream_hooks.append(php)
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+    releases, home = str(host.real("/srv/mas/apps/web/releases")), str(host.real("/srv/mas/apps/web/.home"))
+    assert ["restorecon", "-R", releases] in host.executed
+    assert ["chcon", "-R", "-t", "httpd_sys_rw_content_t", home] in host.executed
+
+    # the rule recorded by the installer already labels it: no chcon
+    host.executed.clear()
+    host._commands["ls -dZ *"] = {"output": "system_u:object_r:httpd_sys_rw_content_t:s0 /x\n"}
+    rid, ok = deploy_once(env, SHA1)
+    assert ok and not [a for a in host.executed if a[0] == "chcon"]
+
+    # no SELinux: nothing run
+    host.remove("/sys/fs/selinux/enforce")
+    host.executed.clear()
+    deploy_once(env, SHA1)
+    assert not [a for a in host.executed if a[0] in ("restorecon", "chcon")]
+
+
+def test_selinux_missing_tools_are_said_not_fatal(tmp_path):
+    from mas import selinux
+    host = FixtureHost(server.build(tmp_path / "s"))
+    assert selinux.relabel(host, "/srv/mas") == [] and selinux.writable(host, "/x") == []  # SELinux off
+    host.write_text("/sys/fs/selinux/enforce", "0")  # permissive still labels
+    assert "restorecon is not installed" in selinux.relabel(host, "/srv/mas")[0]
+    assert any("chcon failed" in p for p in selinux.writable(host, "/x"))
+
+
+def test_installer_records_the_same_selinux_rule():
+    from mas import selinux
+    script = (Path(__file__).resolve().parent.parent / "deploy" / "install.sh").read_text()
+    assert f"semanage fcontext -a -t {selinux.RW_TYPE} '{selinux.HOME_RULE}'" in script

@@ -267,6 +267,13 @@ Found by an internal review and fixed:
   packages on Fedora 41, Arch and openSUSE Leap 15.6 as well as Debian 13 and Alpine: Mas's own code found the pool
   folder and nginx's user and group, the worker ran as the app's user, and another system user was refused the
   release, the variables file and the sessions.
+- **SELinux** (Fedora, RHEL): `/srv/mas` was labelled read-only for the web server once, at install. PHP-FPM, which
+  runs in the web server's domain there, could not write the sessions of the app's own pool, and a file moved into
+  a release from elsewhere kept a label nginx may not read (403). The installer now records a writable rule for
+  the apps' own folders only (`/srv/mas/apps/*/.home`, `httpd_sys_rw_content_t`; the releases stay read-only to
+  PHP, so a hole in an app cannot rewrite its code), and each deploy runs `restorecon` on the releases and labels
+  the app's folder (with `chcon` where `semanage` is missing). Not checked on a machine with SELinux enforcing:
+  containers share the host's kernel, which has none here.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.
