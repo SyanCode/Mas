@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from mas.cluster import Cluster, ClusterError
 from mas.db import Database
 from mas.deploy import DeployError, Deployer, validate_app, validate_commands
+from mas.envcrypt import ENV_KEY_RE
 
 
 class SelfBody(BaseModel):
@@ -152,6 +153,9 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
         try:
             validate_app(app_id, body.spec.repo, body.spec.branch, None, body.spec.type)
             validate_commands(body.spec.build_command, body.spec.start_command, (body.spec.root_dir or "").strip("/"))
+            bad = [k for k, v in body.spec.env.items() if not ENV_KEY_RE.fullmatch(k) or "\n" in v or "\r" in v]
+            if bad:
+                raise DeployError(f"invalid variables: {', '.join(repr(k) for k in bad[:5])}")
         except DeployError as exc:
             raise HTTPException(400, str(exc)) from None
         started = call(cluster.put_copy, app_id, body.model_dump())

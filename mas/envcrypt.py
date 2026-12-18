@@ -81,6 +81,8 @@ def systemd_env_file(env: dict[str, str]) -> str:
     """EnvironmentFile= content: double-quoted values, \\ and " escaped."""
     lines = []
     for key, value in sorted(env.items()):
+        if not ENV_KEY_RE.fullmatch(key):  # every way in checks it; this file is the last line of defense
+            raise EnvError(f"{key!r}: not a valid variable name")
         if "\n" in value or "\r" in value:
             raise EnvError(f"{key}: multi-line values are not supported")
         escaped = value.replace("\\", "\\\\").replace('"', '\\"')

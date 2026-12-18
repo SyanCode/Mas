@@ -149,6 +149,9 @@ Found by an internal review and fixed:
   would send it the RCON password): refused.
 - `docker compose` expanded `$VARIABLE` written in a value of a ready-made service (Mas's own environment could
   leak into a container): every `$` is now literal.
+- The variables of an app copied from another server of the cluster were written without checking their names
+  (every other way in checks them): a name holding a newline could add lines to the app's environment file.
+  They are now checked on arrival and again when the file is written.
 - A repository could make its "folder to serve" a symlink out of the release (`public -> /`): the deploy now
   refuses a folder that leads outside the release.
 - Backups were rotated by count only (the 7 newest kept): a burst of manual backups, for instance by an agent

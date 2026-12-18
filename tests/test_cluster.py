@@ -114,6 +114,10 @@ def test_join_overview_and_a_copy(pair):
     body = {**put, "spec": {**put["spec"]}}
     assert b.put("/api/cluster/copies/own", json=body, headers=hdr).status_code == 400
     assert b.delete("/api/cluster/copies/own", headers=hdr).status_code == 400
+    # variables from another server are checked like any others (names, one line each)
+    for env in ({"A\nB": "1"}, {"A=B": "1"}, {"A": "x\ny"}):
+        r = b.put("/api/cluster/copies/web2", json={**put, "spec": {**put["spec"], "env": env}}, headers=hdr)
+        assert r.status_code == 400 and "invalid variables" in r.json()["detail"], env
 
     # leaving: the copy goes away on B
     assert a.delete(f"/api/cluster/servers/{added.json()['id']}", headers=ah).status_code == 200
