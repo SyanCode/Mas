@@ -153,7 +153,7 @@ def test_a_backup_is_read_back_without_touching_the_service(env):
     archive = backups.dir("mc") / name
     archive.write_bytes(archive.read_bytes()[:-30])
     check = backups.verify("mc", name)
-    assert not check["ok"] and "damaged" in check["error"]
+    assert not check["ok"] and "cut short" in check["error"]
     found = [c for c in check_backups(db) if "cannot be restored" in c.title]
     assert found and found[0].level == "error" and name in found[0].detail
 
@@ -167,13 +167,21 @@ def test_a_backup_is_read_back_without_touching_the_service(env):
     for bad in ("../../etc/passwd", "other-20260101-000000.tar.gz"):
         with pytest.raises(BackupError, match="unknown backup"):
             backups.verify("mc", bad)
+    # each backup keeps its own result; Health looks at the newest one checked
+    listed = {b["name"]: b["check"] for b in backups.list("mc")}
+    assert listed[name]["ok"] is False and listed[odd.name]["ok"] is False
+    time.sleep(1.1)
+    newer = backups.backup("mc")
+    assert backups.verify("mc", newer)["ok"]
+    assert not [c for c in check_backups(db) if "cannot be restored" in c.title]  # the newest one is fine
+    assert {b["name"]: b["check"] for b in backups.list("mc")}[name]["ok"] is False  # still shown on its line
 
 
 def test_backups_are_checked_from_the_dashboard_and_every_night(env):
     client, host, db, backups, calls, state, h = env
     db.update_app("mc", current_release=db.create_release("mc", "create", "admin"))
     [name] = backups.auto_backup(datetime(2026, 10, 21, 3, 30))
-    assert backups.checks()["mc"]["name"] == name and backups.checks()["mc"]["ok"]  # read back right away
+    assert backups.checks()["mc"][name]["ok"]  # read back right away
 
     r = client.post(f"/api/apps/mc/stack/backups/{name}/verify", headers=h)
     assert r.status_code == 200 and r.json()["job"]["op"] == "verify"

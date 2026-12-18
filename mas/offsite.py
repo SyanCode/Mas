@@ -31,6 +31,7 @@ from mas.notify import Notifier
 log = logging.getLogger(__name__)
 
 SETTING = "selfbackup:remote"
+PROTECTION = "selfbackup:remote:protection"  # what the last storage test found a stolen key could do
 LAST = "selfbackup:remote:last"  # storage key of the last backup of Mas sent
 VERIFIED = "selfbackup:remote:verified"  # {"at", "name", "ok", "error"}: the last time a copy was read back
 COPIES = "selfbackup:remote:copies"  # service backups sent: {app_id: {"key", "size", "at", "checked"}}
@@ -61,7 +62,9 @@ class _Capped:
 
 
 class OffsiteError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _hmac(key: bytes, text: str) -> bytes:
@@ -138,6 +141,9 @@ class Offsite:
             "enabled": bool(body.get("enabled")), "endpoint": endpoint, "region": region, "bucket": bucket,
             "prefix": prefix, "access_key": access, "secret_sealed": sealed,
             "key_sealed": key_sealed, "key_seen": bool(raw.get("key_seen")) and key_sealed == raw.get("key_sealed")}))
+        if (endpoint, bucket, access) != (raw.get("endpoint"), raw.get("bucket"), raw.get("access_key")) \
+                or body.get("secret_key"):
+            self.db.set_setting(PROTECTION, None)  # found for another bucket or key: test again
         return self.settings()
 
     def _key(self) -> str:
@@ -183,7 +189,7 @@ class Offsite:
                     return dict(getattr(resp, "headers", None) or {}), b""
                 return dict(getattr(resp, "headers", None) or {}), resp.read() if hasattr(resp, "read") else b""
         except urllib.error.HTTPError as exc:
-            raise OffsiteError(f"the storage answered {exc.code}") from None
+            raise OffsiteError(f"the storage answered {exc.code}", exc.code) from None
         except OSError as exc:
             raise OffsiteError(f"cannot reach the storage: {exc}") from None
 
@@ -426,5 +432,38 @@ class Offsite:
             log.exception("remote service copy check failed")
         return True
 
-    def test(self) -> str:
-        return self.put("mas-test.txt", b"Mas can write here.\n")
+    def test(self) -> dict:
+        """Write a test file, then see what a stolen access key could do to the copies. Mas never deletes a copy
+        (only unfinished multipart uploads), so the key needs no right to delete; and without versioning or
+        Object Lock on the bucket, even a key that cannot delete can overwrite a copy with a new file."""
+        cfg = self._ready(None)
+        key = self.put("mas-test.txt", b"Mas can write here.\n", cfg)
+        try:
+            self._send("DELETE", self._url(cfg, key), b"", cfg)
+            can_delete: bool | None = True
+        except OffsiteError as exc:
+            can_delete = False if exc.status in (401, 403) else None
+        versioning = lock = None
+        try:
+            _, body = self._send("GET", f"{cfg['endpoint']}/{cfg['bucket']}?versioning=", b"", cfg)
+            m = re.search(rb"<Status>(\w+)</Status>", body)
+            versioning = m.group(1).decode() if m else "Off"
+        except OffsiteError:
+            pass  # the key may not read the bucket's settings: unknown
+        try:
+            _, body = self._send("GET", f"{cfg['endpoint']}/{cfg['bucket']}?object-lock=", b"", cfg)
+            lock = b"<ObjectLockEnabled>Enabled</ObjectLockEnabled>" in body
+        except OffsiteError as exc:
+            lock = False if exc.status == 404 else None  # 404: no Object Lock configuration
+        protected = versioning == "Enabled" or lock is True
+        result = {"key": key, "can_delete": can_delete, "versioning": versioning, "object_lock": lock,
+                  "protected": protected if (versioning is not None or lock is not None) else None,
+                  "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        self.db.set_setting(PROTECTION, json.dumps(result))
+        return result
+
+    def protection(self) -> dict | None:
+        try:
+            return json.loads(self.db.get_setting(PROTECTION) or "null")
+        except ValueError:
+            return None

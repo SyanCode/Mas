@@ -1039,7 +1039,8 @@ def create_app(
 
     @app.get("/api/self-backup/remote")
     def offsite_get(_: SessionInfo = Depends(current_session)) -> dict:
-        return {**offsite.settings(), "verified": offsite.verified(), "sample": offsite.sample()}
+        return {**offsite.settings(), "verified": offsite.verified(), "sample": offsite.sample(),
+                "protection": offsite.protection()}
 
     @app.post("/api/self-backup/remote/verify")
     async def offsite_verify(s: SessionInfo = Depends(current_session)) -> dict:
@@ -1049,7 +1050,8 @@ def create_app(
         except OffsiteError as exc:
             raise HTTPException(400, str(exc)) from None
         await asyncio.to_thread(offsite.verify_sample)  # one service backup too, recorded on its own
-        return {**offsite.settings(), "verified": offsite.verified(), "sample": offsite.sample()}
+        return {**offsite.settings(), "verified": offsite.verified(), "sample": offsite.sample(),
+                "protection": offsite.protection()}
 
     @app.put("/api/self-backup/remote")
     def offsite_put(body: dict, s: SessionInfo = Depends(current_session)) -> dict:
@@ -1073,7 +1075,7 @@ def create_app(
     @app.post("/api/self-backup/remote/test")
     async def offsite_test(_: SessionInfo = Depends(current_session)) -> dict:
         try:
-            return {"ok": True, "key": await asyncio.to_thread(offsite.test)}
+            return {"ok": True, **await asyncio.to_thread(offsite.test)}
         except (OffsiteError, EnvError) as exc:
             raise HTTPException(400, str(exc)) from None
 

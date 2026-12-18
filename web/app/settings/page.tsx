@@ -691,7 +691,8 @@ function ClaudeCard({ totp }: { totp: boolean }) {
 
 interface Remote { enabled: boolean; endpoint: string; region: string; bucket: string; prefix: string; access_key: string; has_secret: boolean; key_fingerprint: string; key_seen: boolean;
   verified?: { at: number; name: string; ok: boolean; error: string } | null;
-  sample?: { at: number; name: string; app_id: string; ok: boolean; error: string } | null }
+  sample?: { at: number; name: string; app_id: string; ok: boolean; error: string } | null;
+  protection?: { can_delete: boolean | null; versioning: string | null; object_lock: boolean | null; protected: boolean | null } | null }
 
 function RemoteCopy() {
   const t = useT();
@@ -744,6 +745,7 @@ function RemoteCopy() {
     try {
       await api("/self-backup/remote/test", { method: "POST" });
       setMsg(t("Test file written to the storage."));
+      api<Remote>("/self-backup/remote").then(setR).catch(() => {});
     } catch (err) {
       setError((err as ApiError).detail);
     }
@@ -789,6 +791,16 @@ function RemoteCopy() {
                 ? t("A copy of {app} was also read back {when}.", { app: r.sample.app_id, when: timeAgo(new Date(r.sample.at * 1000).toISOString()) })
                 : t("The copy of {app} could not be read back ({when}): {error}", { app: r.sample.app_id, when: timeAgo(new Date(r.sample.at * 1000).toISOString()), error: r.sample.error })}
             </p>
+          )}
+          {r.enabled && r.protection && r.protection.protected === false && (
+            <p className="text-amber-600 dark:text-amber-400">
+              {r.protection.can_delete
+                ? t("A stolen access key could delete the copies, and the bucket keeps no previous versions. Mas never deletes a copy: turn on versioning or Object Lock on the bucket, and give Mas a key without the right to delete.")
+                : t("A stolen access key could overwrite the copies, and the bucket keeps no previous versions: turn on versioning or Object Lock on the bucket.")}
+            </p>
+          )}
+          {r.enabled && r.protection?.protected === true && (
+            <p className="text-zinc-500">{r.protection.object_lock ? t("The bucket locks the copies (Object Lock): a stolen key cannot erase them.") : t("The bucket keeps previous versions: a stolen key cannot erase the copies for good.")}</p>
           )}
           <ErrorText>{error}</ErrorText>
           {msg && <p className="text-emerald-700 dark:text-emerald-400">{msg}</p>}

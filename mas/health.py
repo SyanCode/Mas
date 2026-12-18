@@ -328,11 +328,26 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
                          f"{sample.get('app_id', '')} — {sample.get('name', '')}: {sample.get('error', '')}",
                          "Settings → Backup of Mas → Check the last copy   # then make a new backup of that service"))
     try:
+        protection = json.loads(db.get_setting("selfbackup:remote:protection") or "null") or {}
+    except ValueError:
+        protection = {}
+    if remote.get("enabled") and protection.get("protected") is False:
+        out.append(Check(
+            "warning", "backup", "A stolen storage key could erase the remote copies",
+            ("The access key can delete files" if protection.get("can_delete") else "The access key can overwrite files")
+            + " and the bucket keeps no previous versions. Mas never deletes a copy: turn on versioning (with a rule "
+            "removing old versions after some days) or Object Lock on the bucket, and give Mas a key without the "
+            "right to delete.",
+            "Settings → Backup of Mas → Test the storage   # after changing the bucket"))
+    try:
         checks = json.loads(db.get_setting("stack_backup:checks") or "{}") or {}
     except ValueError:
         checks = {}
-    for app_id, check in sorted(checks.items()):
-        if not check.get("ok") and db.get_app(app_id) is not None:
+    for app_id, per_name in sorted(checks.items()):
+        if not isinstance(per_name, dict) or not per_name or db.get_app(app_id) is None:
+            continue
+        check = max(per_name.values(), key=lambda c: c.get("name", ""))  # the newest backup that was checked
+        if not check.get("ok"):
             out.append(Check("error", "backup", f"A backup of {app_id} cannot be restored",
                              f"{check.get('name', '')}: {check.get('error', '')}",
                              f"Apps → {app_id} → Backups → Back up now, then Check it   # a disk that damages files: see dmesg"))

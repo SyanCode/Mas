@@ -184,6 +184,13 @@ Found by an internal review and fixed:
   PHP apps deployed before keep the shared pool until their next deploy.
   Their variables are not written in the pool file (every user can read it, and PHP-FPM expands `${...}` there)
   but in a PHP file of the app's home, mode `0600`, owned by the app's user, loaded before each request.
+- **Remote copies and a stolen storage key**: whoever steals the S3 access key Mas holds could delete or
+  overwrite every remote copy. Mas never deletes a copy (only unfinished multipart uploads), so its key needs
+  no right to delete. *Test the storage* now also tries to delete its own test file and reads the bucket's
+  versioning and Object Lock settings; when the key could erase the copies and the bucket keeps no previous
+  version, Settings and the Health page say so and how to fix it (versioning with a rule removing old versions
+  after some days, or Object Lock, and a key without the right to delete). Settings the key may not read stay
+  unknown: no warning on a guess. Checked against a real S3 server (SeaweedFS, with and without versioning).
 - **Public routes without an account**: each choice on a site's cookie banner (`/t/k`) added a proof to the
   consent log, kept 13 months, up to 120 a minute per address: a script could fill the database and drown the
   real proofs a regulator may ask for. An address now counts 30 choices a day at most, a site keeps 20,000 proofs

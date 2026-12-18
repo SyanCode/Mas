@@ -50,15 +50,16 @@ class StackBackups:
 
     def list(self, app_id: str) -> list[dict]:
         folder = self.dir(app_id)
-        check = self.checks().get(app_id) or {}
+        checks = self.checks().get(app_id) or {}
         out = []
         for p in sorted(folder.glob(f"{app_id}-*.tar.gz"), reverse=True) if folder.is_dir() else []:
             out.append({"name": p.name, "size": p.stat().st_size,
                         "created_at": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat(),
-                        "check": check if check.get("name") == p.name else None})
+                        "check": checks.get(p.name)})
         return out
 
     def checks(self) -> dict:
+        """{app_id: {backup name: its last read-back check}}."""
         try:
             return json.loads(self.db.get_setting(CHECKS) or "{}") or {}
         except ValueError:
@@ -93,11 +94,15 @@ class StackBackups:
                 raise BackupError("no data/ folder inside")
         except BackupError as exc:
             error = str(exc)
-        except (tarfile.TarError, EOFError, OSError, zlib.error) as exc:
-            error = f"damaged archive: {exc}"[:300]
+        except EOFError:
+            error = "the file is cut short (a copy that did not finish, or a full disk)"
+        except (tarfile.TarError, OSError, zlib.error) as exc:
+            error = f"damaged archive ({exc})"[:300]
         result = {"name": name, "ok": error is None, "at": time.time(), "files": files, "bytes": size, "error": error}
         checks = {k: v for k, v in self.checks().items() if self.db.get_app(k) is not None}
-        checks[app_id] = result
+        present = {p.name for p in self.dir(app_id).glob(f"{app_id}-*.tar.gz")}  # rotated ones are forgotten
+        checks[app_id] = {n: c for n, c in (checks.get(app_id) or {}).items() if n in present}
+        checks[app_id][name] = result
         self.db.set_setting(CHECKS, json.dumps(checks))
         return result
 

@@ -2340,5 +2340,9 @@
   "This backup can be restored: every file was read back.": "Diese Sicherung ist wiederherstellbar: jede Datei wurde zurückgelesen.",
   "Read back, {n} files": "Zurückgelesen, {n} Dateien",
   "Cannot be restored: {error}": "Nicht wiederherstellbar: {error}",
-  "Check": "Prüfen"
+  "Check": "Prüfen",
+  "A stolen access key could delete the copies, and the bucket keeps no previous versions. Mas never deletes a copy: turn on versioning or Object Lock on the bucket, and give Mas a key without the right to delete.": "Ein gestohlener Zugriffsschlüssel könnte die Kopien löschen, und der Bucket behält keine früheren Versionen. Mas löscht nie eine Kopie: Aktivieren Sie Versionierung oder Object Lock im Bucket und geben Sie Mas einen Schlüssel ohne Löschrecht.",
+  "A stolen access key could overwrite the copies, and the bucket keeps no previous versions: turn on versioning or Object Lock on the bucket.": "Ein gestohlener Zugriffsschlüssel könnte die Kopien überschreiben, und der Bucket behält keine früheren Versionen: Aktivieren Sie Versionierung oder Object Lock im Bucket.",
+  "The bucket locks the copies (Object Lock): a stolen key cannot erase them.": "Der Bucket sperrt die Kopien (Object Lock): Ein gestohlener Schlüssel kann sie nicht löschen.",
+  "The bucket keeps previous versions: a stolen key cannot erase the copies for good.": "Der Bucket behält frühere Versionen: Ein gestohlener Schlüssel kann die Kopien nicht endgültig löschen."
 }

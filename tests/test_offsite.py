@@ -57,8 +57,8 @@ def test_test_and_nightly_upload(tmp_path):
     client, db, sent, h = setup(tmp_path)
     client.put("/api/self-backup/remote", headers=h, json=BODY)
     assert client.post("/api/self-backup/remote/test", headers=h).json()["key"] == "mas/mas-test.txt"
-    req = sent[-1]
-    assert req.full_url == "https://s3.fr-par.scw.cloud/my-backups/mas/mas-test.txt" and req.get_method() == "PUT"
+    req = next(r for r in sent if r.get_method() == "PUT")
+    assert req.full_url == "https://s3.fr-par.scw.cloud/my-backups/mas/mas-test.txt"
     assert req.get_header("Authorization").startswith("AWS4-HMAC-SHA256 Credential=SCWACCESS/")
     assert "sup3r-s3cret" not in req.get_header("Authorization")
     archive = tmp_path / "mas-20261114-030000.tar.gz"
@@ -395,3 +395,58 @@ def test_a_viewer_cannot_start_a_check_or_see_the_settings(tmp_path):
     assert other.get("/api/self-backup/remote").status_code == 403
     assert other.post("/api/self-backup/remote/verify", headers=csrf).status_code == 403
     assert not sent  # nothing was downloaded
+
+
+def test_the_storage_test_says_what_a_stolen_key_could_do(tmp_path):
+    """Mas never deletes a copy: a key that can is more than it needs, and only versioning or Object Lock stops
+    a stolen key from overwriting the copies."""
+    import io
+    import urllib.error
+
+    from mas.health import check_backups
+    client, db, sent, h = setup(tmp_path)
+    client.put("/api/self-backup/remote", headers=h, json=BODY)
+    off = client.app.state.offsite
+    bucket = {"delete": 204, "versioning": b"<VersioningConfiguration/>", "lock": 404}
+
+    class Resp:
+        def __init__(self, status=200, body=b""):
+            self.status, self.body = status, body
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n=-1): return self.body
+
+    def opener(req, timeout=0):
+        url, method = req.full_url, req.get_method()
+        def refuse(code):
+            raise urllib.error.HTTPError(url, code, "no", {}, io.BytesIO(b""))
+        if method == "DELETE":
+            return Resp(204) if bucket["delete"] == 204 else refuse(bucket["delete"])
+        if url.endswith("?versioning="):
+            return Resp(200, bucket["versioning"]) if isinstance(bucket["versioning"], bytes) else refuse(bucket["versioning"])
+        if url.endswith("?object-lock="):
+            return Resp(200, bucket["lock"]) if isinstance(bucket["lock"], bytes) else refuse(bucket["lock"])
+        return Resp()
+
+    off.opener = opener
+    r = client.post("/api/self-backup/remote/test", headers=h).json()
+    assert r["can_delete"] is True and r["versioning"] == "Off" and r["object_lock"] is False and r["protected"] is False
+    warn = [c for c in check_backups(db) if "stolen" in c.title]
+    assert warn and warn[0].level == "warning"
+    # versioning on, a key without the right to delete: protected
+    bucket.update(delete=403, versioning=b"<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
+    r = client.post("/api/self-backup/remote/test", headers=h).json()
+    assert r["can_delete"] is False and r["versioning"] == "Enabled" and r["protected"] is True
+    assert not [c for c in check_backups(db) if "stolen" in c.title]
+    # Object Lock alone protects too; settings the key cannot read stay unknown
+    bucket.update(versioning=403, lock=b"<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled></ObjectLockConfiguration>")
+    r = client.post("/api/self-backup/remote/test", headers=h).json()
+    assert r["versioning"] is None and r["object_lock"] is True and r["protected"] is True
+    bucket.update(lock=403)
+    r = client.post("/api/self-backup/remote/test", headers=h).json()
+    assert r["protected"] is None  # unknown: no warning on a guess
+    assert not [c for c in check_backups(db) if "stolen" in c.title]
+    assert client.get("/api/self-backup/remote").json()["protection"]["protected"] is None
+    client.post("/api/self-backup/remote/test", headers=h)
+    client.put("/api/self-backup/remote", headers=h, json={**BODY, "bucket": "other-bucket"})
+    assert client.get("/api/self-backup/remote").json()["protection"] is None  # another bucket: test again
