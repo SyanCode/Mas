@@ -208,6 +208,11 @@ def write(host: Host, server: MailServer, address: str, payload: dict) -> dict:
     filters = validate(payload)
     config, live = _paths(server, address)
     targets = [config] + ([live] if live and host.is_dir(live.rsplit("/", 1)[0]) else [])
+    base = {config: server.config_dir, live: server.mail_dir}
+    for path in targets:
+        # The container owns these folders: a link in them must not turn a write of root into one elsewhere.
+        if host.symlink_beneath(base[path], path, last=False):
+            raise MailFilterError(f"{path.rsplit('/', 1)[0]} goes through a symbolic link: Mas does not write there")
     for path in targets:
         try:
             parse(_read(host, path))
@@ -215,13 +220,15 @@ def write(host: Host, server: MailServer, address: str, payload: dict) -> dict:
             raise MailFilterError(
                 f"{path} holds filters Mas did not write (by hand or from a webmail): Mas leaves them alone. "
                 "Remove that script first if Mas should manage the filters of this mailbox.") from None
-    backups = [b for b in (host.backup(p) for p in targets) if b]
+    backups = [b for b in (host.backup(p) for p in targets if not host.is_symlink(p)) if b]
     empty = not filters["spam_to_junk"] and not filters["rules"]
-    for path in targets:
-        if empty:
-            if host.exists(path):
-                host.remove(path)
-        else:
-            host.write_text(path, render(filters))
+    try:
+        for path in targets:
+            if empty:
+                host.remove_beneath(base[path], path)
+            else:
+                host.write_beneath(base[path], path, render(filters))
+    except OSError as exc:
+        raise MailFilterError(f"cannot write the filters: {exc.strerror or exc}") from None
     return {"address": address, "filters": filters, "removed": empty, "applied_now": live in targets,
             "restart_needed": live not in targets, "backups": backups}

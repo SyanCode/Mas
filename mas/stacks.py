@@ -18,6 +18,7 @@ import copy
 import logging
 import re
 import secrets
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -200,13 +201,19 @@ def _mc_add_file(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
     if not FILE_RE.fullmatch(name):
         raise StackError("file name: letters, digits and . _ + - ( ), ending with .jar or .zip")
     folder = _mc_folder(mgr, app, ctx)
-    mgr.host.makedirs(f"{ctx.files}/{folder}")
-    target = mgr.host.real(f"{ctx.files}/{folder}/{name}")
-    res = mgr.host.run(["curl", "-fsSL", "--proto", "=https", "--max-filesize", str(200 * 1048576),
-                        "--max-time", "300", "-o", str(target), "--", url], timeout=330)
-    if res is None or not res.ok:
-        mgr.host.remove(f"{ctx.files}/{folder}/{name}")
-        raise StackError(f"download failed: {((res.stderr if res else '') or 'curl missing').strip()[-200:]}")
+    # The game server owns its files (and runs the plugins it loads): curl writes in a folder of root only, then
+    # the file is moved in without following a link the container may have put in place of plugins/ or mods/.
+    with tempfile.TemporaryDirectory(prefix="mas-mc-") as tmp:
+        download = f"{tmp}/{name}"
+        res = mgr.host.run(["curl", "-fsSL", "--proto", "=https", "--max-filesize", str(200 * 1048576),
+                            "--max-time", "300", "-o", download, "--", url], timeout=330)
+        if res is None or not res.ok:
+            raise StackError(f"download failed: {((res.stderr if res else '') or 'curl missing').strip()[-200:]}")
+        try:
+            with open(download, "rb") as src:
+                mgr.host.write_beneath(ctx.files, f"{ctx.files}/{folder}/{name}", src)
+        except OSError as exc:
+            raise StackError(f"cannot write {folder}/{name}: {exc.strerror or exc}") from None
     return f"{name} added to {folder}/. Restart the server to load it."
 
 
@@ -215,7 +222,10 @@ def _mc_remove_file(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> s
     folder = _mc_folder(mgr, app, ctx)
     if not FILE_RE.fullmatch(name) or not mgr.host.is_file(f"{ctx.files}/{folder}/{name}"):
         raise StackError(f"file name: not found in {folder}/")
-    mgr.host.remove(f"{ctx.files}/{folder}/{name}")
+    try:
+        mgr.host.remove_beneath(ctx.files, f"{ctx.files}/{folder}/{name}")
+    except OSError as exc:
+        raise StackError(f"cannot remove {folder}/{name}: {exc.strerror or exc}") from None
     return f"{name} removed from {folder}/. Restart the server to unload it."
 
 
@@ -632,7 +642,10 @@ def _runner_register(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> 
     text = mgr.host.read_text(path) or ""
     jobs = max(1, min(int(ctx.options.get("concurrent") or 1), 8))
     text = re.sub(r"(?m)^concurrent\s*=\s*\d+", f"concurrent = {jobs}", text) if "concurrent" in text else f"concurrent = {jobs}\n" + text
-    mgr.host.write_text(path, text)
+    try:
+        mgr.host.write_beneath(ctx.files, path, text)
+    except OSError as exc:
+        raise StackError(f"cannot write config.toml: {exc.strerror or exc}") from None
     mgr.db.audit("stacks", "gitlab-runner", True, service_id=app["id"], detail=cfg["url"])
     return f"The runner is registered on {cfg['url']} and runs {jobs} job(s) at a time."
 
@@ -651,6 +664,38 @@ def _web_info(rows: Callable[[Ctx], list[dict]] | None = None):
         return {"rows": [{"label": "Address", "value": f"https://{ctx.domain}", "link": True},
                          *(rows(ctx) if rows else [])], "notes": []}
     return info
+
+
+ENV_MASK = "***"
+
+
+def mask_env_text(text: str) -> str:
+    """``KEY=value`` lines with every value replaced by ***: what a read-only account or an API token sees."""
+    out = []
+    for line in str(text or "").splitlines():
+        key, sep, _ = line.partition("=")
+        out.append(f"{key}={ENV_MASK}" if sep and not line.strip().startswith("#") else line)
+    return "\n".join(out)
+
+
+def masked_options(options: dict) -> dict:
+    """Stack options without the values of their free-form environment (passwords, API keys)."""
+    return {k: mask_env_text(v) if k == "env" and isinstance(v, str) else v for k, v in (options or {}).items()}
+
+
+def unmask_env_text(new: str, old: str) -> str:
+    """A form sent back with *** keeps the stored value of that variable."""
+    try:
+        stored = dict(parse_env_lines(old or ""))
+    except StackError:
+        stored = {}
+    out = []
+    for line in str(new).splitlines():
+        key, sep, value = line.partition("=")
+        if sep and value.strip() == ENV_MASK and key.strip() in stored:
+            line = f"{key.strip()}={stored[key.strip()]}"
+        out.append(line)
+    return "\n".join(out)
 
 
 def parse_env_lines(text: str) -> list[tuple[str, str]]:
@@ -1033,6 +1078,8 @@ class StackManager:
                replace_service: str | None = None) -> int:
         app = self.db.get_app(app_id)
         template, spec = self.template_of(app)
+        if isinstance(options.get("env"), str):
+            options = {**options, "env": unmask_env_text(options["env"], (spec.get("options") or {}).get("env", ""))}
         checked = check_options(template, options, spec.get("options"))
         own = {int(v) for v in spec.get("ports", {}).values()}
         published = self.check_ports(template, {**spec.get("ports", {}), **ports}, checked, own)

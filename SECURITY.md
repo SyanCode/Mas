@@ -159,6 +159,21 @@ Found by an internal review and fixed:
   refused to tokens. Every route a write token can reach is listed in `tests/test_api_tokens.py`: a new one fails the
   tests until it is classified.
 - Supabase Studio's access list refused only `0.0.0.0/0`: networks wider than /8 (IPv4) or /32 (IPv6) are refused (the allowed addresses of previews too).
+- Folders a container owns (a game server's `/data`, a mail server's configuration and mailboxes, a GitLab runner's
+  configuration) could hold a symbolic link that turned a write of root into a write anywhere: a plugin of a
+  Minecraft server replacing `plugins/` by a link to `/etc/logrotate.d`, or a link left in place of the temporary
+  file of a mail filter pointing at `/etc/ld.so.preload`. Mas now opens every folder below the container's own with
+  `O_NOFOLLOW`, creates its temporary files with `O_EXCL | O_NOFOLLOW` (everywhere, not only there), downloads into
+  a folder of root only and refuses a mailbox folder that goes through a link.
+- The free-form environment of ready-made services (*Environment*, *Other settings*) reached read-only accounts and
+  read tokens through `GET /api/apps` and the service page: they now see `NAME=***`. A form sent back with `***`
+  keeps the stored value.
+- A public share limited to N downloads counted only ranges starting with `bytes=0-`: a suffix range, several ranges
+  or `bytes=00-` served the whole file for free. Only one range starting after the first byte (a resumed download)
+  is now free.
+- Found by testing on a real Alpine: the OpenRC script of an app replaced OpenRC's own `PATH` (it could not start),
+  and Alpine includes `/etc/nginx/conf.d` outside the `http` block. The installer moves that top-level include to
+  `/etc/nginx/main.d` and includes `conf.d` in `http`, like on the other distributions.
 
 - A process on the server itself (an app, under its own user) could send `X-Real-IP` to `127.0.0.1:7070` and spread
   its login, token or share-password attempts over made-up addresses. The header is now believed only when the local

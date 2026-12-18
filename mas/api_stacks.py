@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from mas import addons
 from mas.db import Database
 from mas.stack_backups import BackupError, StackBackups
-from mas.stacks import TEMPLATES, StackError, StackManager
+from mas.stacks import TEMPLATES, StackError, StackManager, masked_options
 
 
 class CreateStack(BaseModel):
@@ -64,6 +64,7 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, manager: 
         data = await asyncio.to_thread(call, manager.info, app_id)
         if s.role != "admin" or s.token_id:  # a read-only account or an API token never reads a password or token
             data["rows"] = [{**r, "value": "", "hidden": True} if r.get("secret") else r for r in data.get("rows", [])]
+            data["options"] = masked_options(data.get("options") or {})
         return data
 
     @app.put("/api/apps/{app_id}/stack")

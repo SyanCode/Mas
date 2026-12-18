@@ -10,6 +10,7 @@ argument list, never through a shell.
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import http.client
 import json
@@ -21,7 +22,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, BinaryIO
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +52,24 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
         sock.connect(self._socket_path)
         self.sock = sock
 
+
+
+def _write_at(dfd: int, name: str, content: bytes | BinaryIO, mode: int) -> None:
+    """Write ``name`` in the open folder ``dfd`` through a new temporary file (never a link someone left there),
+    then rename it over ``name`` (a link there is replaced, not followed)."""
+    tmp = f".{name}.mas-tmp"
+    try:
+        os.unlink(tmp, dir_fd=dfd)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=dfd)
+    with os.fdopen(fd, "wb") as out:
+        if isinstance(content, bytes):
+            out.write(content)
+        else:
+            shutil.copyfileobj(content, out)
+        os.fchmod(out.fileno(), mode)
+    os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
 
 class Host:
     """The real machine. ``root`` is "/" except in tests."""
@@ -186,20 +205,79 @@ class Host:
 
     def write_text(self, path: str, content: str, mode: int = 0o644) -> None:
         """Atomic write: temporary file in the same directory, then rename."""
-        real = self.real(path)
-        real.parent.mkdir(parents=True, exist_ok=True)
-        tmp = real.with_name(f".{real.name}.mas-tmp")
-        tmp.write_text(content, encoding="utf-8", newline="\n")
-        os.chmod(tmp, mode)
-        os.replace(tmp, real)
+        self.write_bytes(path, content.encode("utf-8"), mode)
 
     def write_bytes(self, path: str, content: bytes, mode: int = 0o644) -> None:
         real = self.real(path)
         real.parent.mkdir(parents=True, exist_ok=True)
-        tmp = real.with_name(f".{real.name}.mas-tmp")
-        tmp.write_bytes(content)
-        os.chmod(tmp, mode)
-        os.replace(tmp, real)
+        dfd = os.open(real.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            _write_at(dfd, real.name, content, mode)
+        finally:
+            os.close(dfd)
+
+    # Folders a container (or an app's user) can change: a symlink planted there must not send a write of root
+    # elsewhere. Every component below ``base`` is opened with O_NOFOLLOW, relative to the one above it.
+
+    def _beneath(self, base: str, path: str) -> list[str]:
+        base = base.rstrip("/")
+        if not path.startswith(base + "/"):
+            raise OSError(errno.EINVAL, f"{path} is not under {base}")
+        parts = path[len(base) + 1:].split("/")
+        if any(p in ("", ".", "..") for p in parts):
+            raise OSError(errno.EINVAL, f"unexpected path {path}")
+        return parts
+
+    def _open_dirs(self, base: str, parts: list[str], create: bool) -> int:
+        fd = os.open(self.real(base), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in parts:
+                if create:
+                    try:
+                        os.mkdir(part, 0o755, dir_fd=fd)
+                    except FileExistsError:
+                        pass
+                nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                os.close(fd)
+                fd = nfd
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def write_beneath(self, base: str, path: str, content: bytes | str | BinaryIO, mode: int = 0o644) -> None:
+        """Atomic write of ``path`` inside ``base`` that follows no symlink below ``base`` (OSError on one)."""
+        parts = self._beneath(base, path)
+        dfd = self._open_dirs(base, parts[:-1], create=True)
+        try:
+            _write_at(dfd, parts[-1], content.encode("utf-8") if isinstance(content, str) else content, mode)
+        finally:
+            os.close(dfd)
+
+    def remove_beneath(self, base: str, path: str) -> None:
+        """Remove the file (or link) ``path`` inside ``base``, without following a symlink below ``base``."""
+        parts = self._beneath(base, path)
+        try:
+            dfd = self._open_dirs(base, parts[:-1], create=False)
+        except FileNotFoundError:
+            return
+        try:
+            os.unlink(parts[-1], dir_fd=dfd)
+        except FileNotFoundError:
+            pass
+        finally:
+            os.close(dfd)
+
+    def symlink_beneath(self, base: str, path: str, last: bool = True) -> bool:
+        """True when a component of ``path`` below ``base`` is a symlink (the last one too, unless ``last`` is
+        False: a file that is a link is replaced, not followed, by write_beneath)."""
+        parts = self._beneath(base, path)
+        current = base.rstrip("/")
+        for part in parts if last else parts[:-1]:
+            current = f"{current}/{part}"
+            if self.is_symlink(current):
+                return True
+        return False
 
     def backup(self, path: str) -> str | None:
         """Copy ``path`` to ``<path>.mas-bak-<timestamp>`` before it is changed."""
@@ -207,6 +285,8 @@ class Host:
         if not real.is_file():
             return None
         dest = real.with_name(f"{real.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}")
+        if dest.is_symlink():
+            dest.unlink()
         shutil.copy2(real, dest)
         return self.virtual(dest)
 

@@ -40,8 +40,10 @@ def normalize_networks(entries: list[str]) -> list[str]:
             net = ipaddress.ip_network(text, strict=False)
         except ValueError:
             raise DeployError(f"not an IP address or network: {text}") from None
-        if net.prefixlen == 0:
-            raise DeployError(f"{text} would open the previews to the whole internet")
+        if net.prefixlen < (8 if net.version == 4 else 32):
+            # 0.0.0.0/1 + 128.0.0.0/1 is the whole internet too: wide networks are refused, not only /0.
+            raise DeployError(f"{text} is too wide (at most /8 for IPv4, /32 for IPv6): it would open the previews "
+                              "to a large part of the internet")
         value = str(net.network_address) if net.num_addresses == 1 else str(net)
         if value not in out:
             out.append(value)

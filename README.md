@@ -87,10 +87,12 @@ and the Docker socket. No AI model is involved in discovery, which needs no exte
 On the server, as root: Debian 12+ / Ubuntu 22.04+, Fedora, RHEL / Rocky / AlmaLinux 9+, Arch or openSUSE with
 systemd, or Alpine 3.19+ with OpenRC (`apk add bash` first). The installer finds the distribution and the init system
 and uses its package manager (apt, dnf with EPEL on RHEL, pacman, zypper, apk), a Python 3.11+ (installed when the system one is older), and its nginx layout: `sites-available` /
-`sites-enabled` on Debian and Ubuntu, `conf.d` elsewhere (added to `nginx.conf` when it is not included, as on Arch).
+`sites-enabled` on Debian and Ubuntu, `conf.d` elsewhere (added to `nginx.conf` when it is not included, as on Arch; on Alpine, whose `conf.d` is included
+outside `http`, that top-level include moves to `/etc/nginx/main.d`).
 With SELinux (Fedora, RHEL) it lets nginx reach the apps and read `/srv/mas`; with firewalld it opens HTTP and HTTPS.
 On OpenRC, Mas runs from `/etc/init.d/mas` (log in `/var/log/mas.log`) and drives services with `rc-service` /
-`rc-update`; apps with a process (Node, Next.js, Python) still need systemd, the rest works (see *Other systems*).
+`rc-update`; apps run under `supervise-daemon`, without systemd's sandbox (see *Other systems*). Without a terminal,
+create the first account with `sudo mas user create admin` then run the installer again.
 
 ```console
 $ git clone https://github.com/SyanCode/Mas.git /opt/mas-install
@@ -1109,7 +1111,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Mail filters**: spam to Junk and folders by sender, recipient or subject for docker-mailserver mailboxes, from the API and MCP (`mail_filters`, `set_mail_filters`), applied without a restart, never over a script Mas did not write.
 - [x] **DNS without an app**: read and write A, AAAA, CNAME and TXT records on any connected zone from the API and MCP (`dns_zones`, `dns_records`, `set_dns_record`), including `_dmarc` / `_domainkey` names; TXT values kept side by side, one SPF / DMARC / DKIM per name, nothing deleted.
 - [x] **Other systems**: OpenRC (Alpine, Gentoo, Artix) besides systemd: services detected, driven and logged, `systemctl` commands of Mas translated to `rc-service` / `rc-update`, Alpine installer with `/etc/init.d/mas`; Node, Next.js and Python apps deployed there under `supervise-daemon`; Podman besides Docker (its Docker-compatible socket and CLI); listening ports read from `/proc/net` when `ss` is missing; HAProxy and Traefik routes (file provider and container labels) give their apps a domain; `mas platform`, `GET /api/platform` and a *This server* card on the Health page say what works on the machine and how to get the rest.
-- [x] **Security review (December 2026)**: an API token can no longer join a server to the cluster or copy an app to one (both send secrets), change the SMTP server or a site's notification targets, upload or restore a CMS backup, change build or start commands (they run with the app's variables) or create an app outside `/api/agent/apps`; build logs hide the app's variables; restored site rules and maintenance states are checked again before reaching nginx; webhooks never reach a private address nor follow a redirect; `X-Real-IP` is believed only from the web server's own connection; the SMTP password is dropped when the server changes; Supabase Studio refuses networks wider than /8.
+- [x] **Security review (December 2026)**: an API token can no longer join a server to the cluster or copy an app to one (both send secrets), change the SMTP server or a site's notification targets, upload or restore a CMS backup, change build or start commands (they run with the app's variables) or create an app outside `/api/agent/apps`; build logs hide the app's variables; restored site rules and maintenance states are checked again before reaching nginx; webhooks never reach a private address nor follow a redirect; `X-Real-IP` is believed only from the web server's own connection; the SMTP password is dropped when the server changes; Supabase Studio and previews refuse networks wider than /8; root never follows a symbolic link planted in a container's folder (game plugins, mail filters, runner configuration); read-only accounts and read tokens see the environment of ready-made services as `NAME=***`; a range request that serves the whole shared file uses up a download.
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 
 ## License

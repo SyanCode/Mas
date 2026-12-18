@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 from collections.abc import Callable
 
@@ -35,6 +36,16 @@ class ShareChange(BaseModel):
     max_downloads: int | None = Field(default=None, ge=1, le=shares.MAX_DOWNLOADS)
     no_limit: bool = False
 
+
+
+RESUME_RE = re.compile(r"bytes=(\d+)-(\d*)", re.IGNORECASE)
+
+
+def resumed(header: str) -> bool:
+    """A Range that continues a download: one range starting after the first byte. Anything else (a suffix range,
+    several ranges, a start written 00) can serve the whole file, so it uses up a download."""
+    m = RESUME_RE.fullmatch(header.replace(" ", ""))
+    return bool(m) and int(m.group(1)) > 0
 
 def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip: Callable) -> None:
     limiter = auth.RateLimiter(max_hits=8, window_seconds=600)  # wrong passwords per address and share
@@ -172,8 +183,7 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip
             return Response("This link has expired or does not exist.", status_code=404, media_type="text/plain",
                             headers=FILE_HEADERS)
         # A resumed download (a range that does not start at 0) and a HEAD do not use up a download.
-        rng = request.headers.get("range", "").replace(" ", "")
-        first = request.method == "GET" and (not rng or rng.startswith("bytes=0-"))
+        first = request.method == "GET" and not resumed(request.headers.get("range", ""))
         if first and not shares.count_download(db, share_id):
             return Response("This link has expired or does not exist.", status_code=404, media_type="text/plain",
                             headers=FILE_HEADERS)

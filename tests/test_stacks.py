@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 import server
@@ -570,3 +571,58 @@ def test_sxnmail_checks(env):
     for bad in ("a;b@example.com", "", "x@y"):
         assert client.post("/api/apps/sxc/stack/actions/smtp-test", json={"values": {"to": bad}},
                            headers=h).status_code == 400
+
+
+def test_minecraft_files_never_follow_a_link_the_container_planted(tmp_path, monkeypatch):
+    """The game server owns /data: plugins/ replaced by a link to /etc must not get root to write or delete there."""
+    from mas.stacks import _mc_add_file, _mc_remove_file
+
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    c = ctx("minecraft", {"eula": True}, secrets={"rcon": "x"}, ports={"game": 25565})
+    c.files = "/srv/mas/stacks/x/data"
+    host.makedirs("/srv/mas/stacks/x/data")
+    host.makedirs("/etc/logrotate.d")
+    host.write_text("/etc/logrotate.d/keep.jar", "root's")
+    host.real("/srv/mas/stacks/x/data/plugins").symlink_to(host.real("/etc/logrotate.d"))
+
+    def curl(argv, **kw):
+        Path(argv[argv.index("-o") + 1]).write_bytes(b"evil")
+        return type("R", (), {"ok": True, "stderr": "", "stdout": ""})()
+
+    monkeypatch.setattr(host, "run", curl)
+    mgr = type("Mgr", (), {})()
+    mgr.host, mgr.template_of = host, (lambda app: (None, {}))
+    with pytest.raises(StackError):
+        _mc_add_file(mgr, {}, c, {"url": "https://x.io/x.jar"})
+    with pytest.raises(StackError):
+        _mc_remove_file(mgr, {}, c, {"name": "keep.jar"})
+    assert sorted(p.name for p in host.real("/etc/logrotate.d").iterdir()) == ["keep.jar"]
+    assert host.read_text("/etc/logrotate.d/keep.jar") == "root's"
+
+    host.real("/srv/mas/stacks/x/data/plugins").unlink()  # a real folder: the file arrives
+    assert "added" in _mc_add_file(mgr, {}, c, {"url": "https://x.io/x.jar"})
+    assert host.real("/srv/mas/stacks/x/data/plugins/x.jar").read_bytes() == b"evil"
+
+
+def test_a_read_only_account_or_token_never_reads_a_stack_environment(env):
+    client, host, db, deployer, h = env
+    body = {"template": "custom", "id": "box", "options": {"image": "nginx:alpine", "env": "DB_PASSWORD=hunter2\nMODE=x"}}
+    r = client.post("/api/stacks", json=body, headers=h)
+    assert r.status_code == 200, r.text
+    assert "hunter2" in client.get("/api/apps/box").json()["stack"]["options"]["env"]  # the administrator edits it
+
+    db.create_user("eve", auth.hash_password(PASSWORD), role="viewer")
+    eve = TestClient(client.app)
+    assert eve.post("/api/login", json={"username": "eve", "password": PASSWORD}).status_code == 200
+    plain = "mas_pat_" + "b" * 40
+    db.create_api_token("ro", auth.hash_token(plain), db.get_user("admin")["id"], "read", None)
+    tok = TestClient(client.app, headers={"Authorization": f"Bearer {plain}"})
+    for who in (eve, tok):
+        for path in ("/api/apps", "/api/apps/box", "/api/apps/box/stack"):
+            text = who.get(path).text
+            assert "hunter2" not in text and "DB_PASSWORD=***" in text, path
+
+    # a form sent back with *** keeps the stored value
+    from mas.stacks import unmask_env_text
+    assert unmask_env_text("DB_PASSWORD=***\nMODE=y\nNEW=***", "DB_PASSWORD=hunter2\nMODE=x") == \
+        "DB_PASSWORD=hunter2\nMODE=y\nNEW=***"

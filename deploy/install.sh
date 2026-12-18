@@ -85,8 +85,8 @@ for id in $ID ${ID_LIKE:-}; do
 done
 [ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Arch, openSUSE or Alpine)"
 log "Distribution: ${PRETTY_NAME:-$ID} ($FAMILY, $INIT)"
-[ "$INIT" = systemd ] || warn "OpenRC: discovery, actions, ready-made services and static / PHP sites work; apps with a \
-process (Node, Next.js, Python) need systemd and are not deployed (see 'mas platform')"
+[ "$INIT" = systemd ] || warn "OpenRC: every feature works, but apps run under supervise-daemon without systemd's \
+sandbox, and the dashboard update needs 'sudo mas self-update' (see 'mas platform')"
 
 # -- packages -----------------------------------------------------------------
 log "Installing system packages"
@@ -136,10 +136,25 @@ if [ ! -d /etc/nginx/sites-enabled ]; then
     install -d -m 755 /etc/nginx/conf.d
     NGINX_CONF=/etc/nginx/conf.d/mas.conf
     NGINX_LINK=""
+    # Alpine includes conf.d at the top level of nginx.conf (snippets outside http {}) and its sites from http.d:
+    # those top-level snippets move to main.d, so conf.d can join the http block like everywhere else.
+    if grep -Eq '^include[[:space:]]+/etc/nginx/conf\.d/\*\.conf;' /etc/nginx/nginx.conf; then
+        log "Moving the top-level conf.d include of nginx.conf to /etc/nginx/main.d"
+        cp /etc/nginx/nginx.conf "/etc/nginx/nginx.conf.mas-bak-$STAMP"
+        install -d -m 755 /etc/nginx/main.d
+        for f in /etc/nginx/conf.d/*.conf; do
+            [ -e "$f" ] || continue
+            case "$(basename "$f")" in mas*) ;; *) mv "$f" /etc/nginx/main.d/ ;; esac
+        done
+        sed -i 's|^include[[:space:]]\+/etc/nginx/conf\.d/\*\.conf;|include /etc/nginx/main.d/*.conf;|' /etc/nginx/nginx.conf
+    fi
     if ! grep -Eq '^[[:space:]]*include[[:space:]]+(/etc/nginx/)?conf\.d/\*\.conf' /etc/nginx/nginx.conf; then
         log "Including /etc/nginx/conf.d/*.conf in nginx.conf"
         cp /etc/nginx/nginx.conf "/etc/nginx/nginx.conf.mas-bak-$STAMP"
-        sed -i '0,/^[[:space:]]*http[[:space:]]*{/s//&\n    include \/etc\/nginx\/conf.d\/*.conf;/' /etc/nginx/nginx.conf
+        # awk, not sed '0,/re/': BusyBox sed (Alpine) does not know that GNU form.
+        awk '{ print } !done && /^[[:space:]]*http[[:space:]]*\{/ { print "    include /etc/nginx/conf.d/*.conf;"; done = 1 }' \
+            /etc/nginx/nginx.conf > /etc/nginx/nginx.conf.mas-new && cat /etc/nginx/nginx.conf.mas-new > /etc/nginx/nginx.conf
+        rm -f /etc/nginx/nginx.conf.mas-new
     fi
 fi
 svc enable nginx 2>/dev/null || true

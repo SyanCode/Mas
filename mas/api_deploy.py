@@ -39,6 +39,7 @@ from mas.github import GitHubApp, GitHubError, convert_manifest, repo_from_remot
 from mas.health import run_checks
 from mas.healthfix import ACTIONS, FixError, HealthFixer
 from mas.host import Host
+from mas.stacks import masked_options
 from mas.models import ServiceType
 from mas.state import Scanner
 
@@ -162,7 +163,9 @@ def register_managed_app(host: Host, config: Config, db: Database, *, app_id: st
                   source=None if source == "github" else source)
 
 
-def app_payload(app: dict, db: Database) -> dict:
+def app_payload(app: dict, db: Database, s=None) -> dict:
+    """An app for the dashboard. Without the session of an administrator (``s``), the environment of a ready-made
+    service shows its names only: read-only accounts and API tokens never read its values."""
     data = {k: v for k, v in app.items() if k != "env"}
     data["auto_deploy"] = bool(app["auto_deploy"])
     data["pending"] = json.loads(app["pending"]) if app.get("pending") else None
@@ -177,6 +180,8 @@ def app_payload(app: dict, db: Database) -> dict:
     data["replaces"] = json.loads(app["replaces"]) if app.get("replaces") else None
     data.pop("extra_ports", None)
     data["stack"] = json.loads(app["stack"]) if app.get("stack") else None  # template and options, no secret
+    if data["stack"] and (s is None or s.role != "admin" or s.token_id):
+        data["stack"]["options"] = masked_options(data["stack"].get("options") or {})
     data["source"] = app.get("source") or "github"
     host_url = (db.get_setting("gitlab:url") or "") if data["source"] == "gitlab" else "https://github.com"
     data["repo_url"] = f"{host_url}/{app['repo']}" if host_url and app.get("repo") else None
@@ -453,8 +458,8 @@ def register(
     # -- apps --------------------------------------------------------------
 
     @app.get("/api/apps")
-    def list_apps(_=Depends(current_session)) -> list[dict]:
-        return [app_payload(a, db) for a in db.list_apps()]
+    def list_apps(s=Depends(current_session)) -> list[dict]:
+        return [app_payload(a, db, s) for a in db.list_apps()]
 
     def plan_for(service_id: str) -> tuple[str, list[str], list[str]]:
         svc = scanner.get(service_id)
@@ -572,8 +577,8 @@ def register(
         return app_payload(db.get_app(app_id), db)
 
     @app.get("/api/apps/{app_id}")
-    def get_app(app_id: str, _=Depends(current_session)) -> dict:
-        return app_payload(find_app(app_id), db) | {"releases": db.list_releases(app_id, 30)}
+    def get_app(app_id: str, s=Depends(current_session)) -> dict:
+        return app_payload(find_app(app_id), db, s) | {"releases": db.list_releases(app_id, 30)}
 
     TOKEN_LOCKED_FIELDS = {"build_command", "start_command", "repo", "installation_id", "source"}
 

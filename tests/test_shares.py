@@ -175,3 +175,14 @@ def test_admin_only_and_never_with_an_api_token_or_a_viewer(env):
     other = TestClient(client.app)
     other.post("/api/login", json={"username": "viewer", "password": PASSWORD})
     assert other.get("/api/shares").status_code == 403
+
+
+def test_a_range_serving_the_whole_file_uses_up_a_download(env):
+    client, db, _, admin = env
+    item = share(client, admin)
+    anonymous = TestClient(client.app)
+    for n, header in enumerate(("bytes=-999999999", "bytes=00-", "Bytes=0-", "bytes=5-,0-", "bytes=0-"), start=1):
+        anonymous.get(f"{item['url_path']}/file", headers={"Range": header})
+        assert shares.get(db, item["id"])["downloads"] == n, header
+    from mas.api_shares import resumed
+    assert resumed("bytes=1000-") and resumed("bytes = 7-9") and not resumed("bytes=1-2,0-")

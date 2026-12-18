@@ -172,3 +172,21 @@ def test_api_and_mcp(tmp_path):
         assert bad["isError"] and "field must be" in bad["content"][0]["text"]
         actions = [h for h in db.history(sid, 10) if h["action"] == "mail-filters"]
         assert actions[0]["ok"] is not None and "token claude" in json.dumps(db.history(sid, 10))
+
+
+def test_filters_never_follow_a_link_the_container_planted(tmp_path):
+    """The mail container owns its folders: a planted temporary link or a linked folder sends no write elsewhere."""
+    host = setup_host(tmp_path)
+    srv = mailfilters.inspect(host, dms_service())
+    host.makedirs("/etc")
+    host.write_text("/etc/ld.so.preload", "")
+    host.real(f"{CONFIG}/.syan@sxnweb.fr.dovecot.sieve.mas-tmp").symlink_to(host.real("/etc/ld.so.preload"))
+    mailfilters.write(host, srv, "syan@sxnweb.fr", {"spam_to_junk": True})
+    assert host.read_text("/etc/ld.so.preload") == ""
+    assert "fileinto" in host.read_text(f"{CONFIG}/syan@sxnweb.fr.dovecot.sieve")
+
+    host.remove(f"{MAIL}/sxnweb.fr/syan/home")
+    host.real(f"{MAIL}/sxnweb.fr/syan/home").symlink_to(host.real("/etc"))
+    with pytest.raises(mailfilters.MailFilterError):
+        mailfilters.write(host, srv, "syan@sxnweb.fr", {"spam_to_junk": True, "rules": []})
+    assert not host.exists("/etc/.dovecot.sieve")

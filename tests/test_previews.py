@@ -93,6 +93,7 @@ def test_allowed_addresses_are_validated_and_listed(api):  # noqa: F811
     client, db, queued, h, _ = setup(api)
     put = lambda allow: client.put("/api/apps/web/previews", json={"enabled": True, "allow": allow}, headers=h)  # noqa: E731
     assert put(["0.0.0.0/0"]).status_code == 400  # not the whole internet
+    assert put(["0.0.0.0/1", "128.0.0.0/1"]).status_code == 400 and put(["::/1"]).status_code == 400  # nor in halves
     assert put(["::/0"]).status_code == 400
     assert put(["nope"]).status_code == 400
     r = put(["203.0.113.7", " 198.51.100.0/24 ", "203.0.113.7", "2001:db8::/32"])
