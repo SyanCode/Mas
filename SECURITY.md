@@ -142,7 +142,7 @@ Found by an internal review and fixed:
   recovery key showed only on the day of a restore. Every week Mas downloads the last copy of its own backup,
   decrypts it and checks it as a restore would; a failure is an error on the Health page (and so a host alert).
   Checked against a real S3 server (SeaweedFS over TLS): signed upload, multipart upload, download, wrong key refused.
-  The same weekly check also reads back one copy of a service backup (up to 128 MB, the service checked longest
+  The same weekly check also reads back one copy of a service backup (up to 2 GB, streamed to disk, the service checked longest
   ago first): decrypted, the whole archive read and its `data/` folder present. Services whose copy is larger
   are named on the Health page, so the gap is visible.
 - On a server without a time zone file (Alpine without `tzdata`), the mail server's mount of `/etc/localtime`

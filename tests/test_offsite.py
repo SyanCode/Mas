@@ -110,8 +110,9 @@ def test_a_large_archive_goes_in_parts_and_a_failure_aborts_it(tmp_path, monkeyp
         def __exit__(self, *a):
             return False
 
-        def read(self):
-            return self.body
+        def read(self, n=-1):
+            out, self.body = (self.body, b"") if n < 0 else (self.body[:n], self.body[n:])
+            return out
 
     def opener(req, timeout=0):
         calls.append((req.get_method(), req.full_url.split("?", 1)[-1] if "?" in req.full_url else "", req.data))
@@ -198,6 +199,7 @@ def test_the_last_copy_is_read_back_decrypted_and_checked(tmp_path, monkeypatch)
     from mas.db import Database
     from mas.health import check_backups
     client, db, sent, h = setup(tmp_path)
+    client.app.state.offsite.work_dir = str(tmp_path)
     store: dict[str, bytes] = {}
 
     class Resp:
@@ -213,8 +215,9 @@ def test_the_last_copy_is_read_back_decrypted_and_checked(tmp_path, monkeypatch)
         def __exit__(self, *a):
             return False
 
-        def read(self):
-            return self.body
+        def read(self, n=-1):
+            out, self.body = (self.body, b"") if n < 0 else (self.body[:n], self.body[n:])
+            return out
 
     def opener(req, timeout=0):
         if req.get_method() == "PUT":
@@ -255,6 +258,7 @@ def test_a_service_backup_is_sampled_and_read_back(tmp_path):
 
     from mas.health import check_backups
     client, db, sent, h = setup(tmp_path)
+    client.app.state.offsite.work_dir = str(tmp_path)
     store: dict[str, bytes] = {}
 
     class Resp:
@@ -270,8 +274,9 @@ def test_a_service_backup_is_sampled_and_read_back(tmp_path):
         def __exit__(self, *a):
             return False
 
-        def read(self):
-            return self.body
+        def read(self, n=-1):
+            out, self.body = (self.body, b"") if n < 0 else (self.body[:n], self.body[n:])
+            return out
 
     def opener(req, timeout=0):
         if req.get_method() == "PUT":
@@ -317,8 +322,41 @@ def test_a_service_backup_is_sampled_and_read_back(tmp_path):
     assert client.get("/api/self-backup/remote").json()["sample"]["app_id"] == "mail"
     assert not [c for c in check_backups(db, directory=str(tmp_path / "none")) if "too large" in c.title]
     copies = json.loads(db.get_setting("selfbackup:remote:copies"))
-    copies["game"]["size"] = 200 * 1024 * 1024
+    copies["game"]["size"] = 3 * 1024 * 1024 * 1024
     db.set_setting("selfbackup:remote:copies", json.dumps(copies))
     (big,) = [c for c in check_backups(db, directory=str(tmp_path / "none")) if "too large" in c.title]
     assert big.level == "info" and big.detail.startswith("game:")
     assert all(off.verify_sample()["app_id"] == "mail" for _ in range(3))  # the large one is never downloaded
+
+
+def test_a_copy_larger_than_announced_is_cut_off(tmp_path):
+    import io
+
+    import pytest
+
+    from mas.offsite import OffsiteError
+    client, db, sent, h = setup(tmp_path)
+    client.put("/api/self-backup/remote", headers=h, json=BODY)
+    off = client.app.state.offsite
+
+    class Resp:
+        status = 200
+        headers: dict = {}
+
+        def __init__(self):
+            self.stream = io.BytesIO(b"x" * (3 * 1024 * 1024))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n=-1):
+            return self.stream.read(n)
+    off.opener = lambda req, timeout=0: Resp()
+    cfg = off._ready(None)
+    sink = io.BytesIO()
+    with pytest.raises(OffsiteError, match="larger than expected"):
+        off._send("GET", off._url(cfg, "k"), b"", cfg, sink=sink, limit=1024 * 1024)
+    assert len(sink.getvalue()) <= 1024 * 1024  # stopped at the limit, nothing more kept

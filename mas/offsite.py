@@ -34,9 +34,10 @@ LAST = "selfbackup:remote:last"  # storage key of the last backup of Mas sent
 VERIFIED = "selfbackup:remote:verified"  # {"at", "name", "ok", "error"}: the last time a copy was read back
 COPIES = "selfbackup:remote:copies"  # service backups sent: {app_id: {"key", "size", "at", "checked"}}
 SAMPLE = "selfbackup:remote:sample"  # the last service copy read back, like VERIFIED
-SAMPLE_MAX = 128 * 1024 * 1024  # a weekly sample never downloads more than this
+SAMPLE_MAX = 2 * 1024 * 1024 * 1024  # a weekly sample never downloads more than this (streamed to disk)
 VERIFY_EVERY = 7 * 86400
-MAX_DOWNLOAD = 512 * 1024 * 1024
+MAX_DOWNLOAD = 2 * 1024 * 1024 * 1024
+WORK_DIR = "/var/lib/mas/backups"  # copies are checked on disk here (not in /tmp, often in memory)
 FAILED = "selfbackup:remote:failed"  # the last copy that did not reach the storage ("" once one does)
 MAX_UPLOAD = 256 * 1024 * 1024  # sent in one request up to here
 PART = 64 * 1024 * 1024  # above it: an S3 multipart upload, one part of this size in memory at a time
@@ -75,6 +76,7 @@ class Offsite:
     def __init__(self, db: Database, notifier: Notifier) -> None:
         self.db, self.notifier = db, notifier
         self.opener = urllib.request.urlopen  # replaced in tests
+        self.work_dir = WORK_DIR
 
     # -- settings ---------------------------------------------------------------------------------------
 
@@ -140,8 +142,10 @@ class Offsite:
 
     # -- sending ---------------------------------------------------------------------------------------------
 
-    def _send(self, method: str, url: str, data: bytes, cfg: dict, now: datetime | None = None) -> tuple[dict, bytes]:
-        """One signed request: (response headers, body)."""
+    def _send(self, method: str, url: str, data: bytes, cfg: dict, now: datetime | None = None,
+              sink=None, limit: int = 0) -> tuple[dict, bytes]:
+        """One signed request: (response headers, body). With a sink, the body is written to it 1 MiB at a time
+        (never held in memory) and refused past limit bytes."""
         now = now or datetime.now(timezone.utc)
         payload = hashlib.sha256(data).hexdigest()
         headers = {"host": urlsplit(url).netloc, "x-amz-content-sha256": payload, "x-amz-date": now.strftime("%Y%m%dT%H%M%SZ")}
@@ -153,6 +157,14 @@ class Offsite:
             with self.opener(req, timeout=300) as resp:  # noqa: S310 - https only, set by an administrator
                 if resp.status >= 300:
                     raise OffsiteError(f"the storage answered {resp.status}")
+                if sink is not None:
+                    total = 0
+                    while chunk := resp.read(1024 * 1024):
+                        total += len(chunk)
+                        if total > limit:
+                            raise OffsiteError("the copy is larger than expected")
+                        sink.write(chunk)
+                    return dict(getattr(resp, "headers", None) or {}), b""
                 return dict(getattr(resp, "headers", None) or {}), resp.read() if hasattr(resp, "read") else b""
         except urllib.error.HTTPError as exc:
             raise OffsiteError(f"the storage answered {exc.code}") from None
@@ -236,6 +248,7 @@ class Offsite:
         from mas.stack_backups import NAME_RE as STACK_RE
         if NAME_RE.match(archive.name):
             self.db.set_setting(LAST, key)
+            self.db.set_setting(LAST + ":size", str(archive.stat().st_size))
         elif STACK_RE.match(archive.name):
             import time
             copies = self._copies()
@@ -260,16 +273,12 @@ class Offsite:
         name = key.rsplit("/", 1)[-1]
         try:
             cfg = self._ready(None)
-            _, body = self._send("GET", self._url(cfg, key), b"", cfg)
-            if len(body) > MAX_DOWNLOAD:
-                raise OffsiteError("the copy is too large to check here")
-            with tempfile.TemporaryDirectory(prefix="mas-verify-") as tmp:
-                sealed, plain = Path(tmp) / "copy.enc", Path(tmp) / "copy.tar.gz"
-                sealed.write_bytes(body)
+            with self._tmp() as tmp:
+                expected = int(self.db.get_setting(LAST + ":size") or 0) or 64 * 1024 * 1024
+                plain = self._fetch_and_open(cfg, key, MAX_DOWNLOAD, Path(tmp), expected)
                 try:
-                    sealedfile.decrypt_file(sealed, plain, self._key())
                     manifest = selfbackup.inspect(plain)
-                except (sealedfile.SealError, selfbackup.SelfBackupError) as exc:
+                except selfbackup.SelfBackupError as exc:
                     raise OffsiteError(str(exc)) from None
         except (OffsiteError, EnvError, OSError) as exc:
             result = {"at": now, "name": name, "ok": False, "error": str(exc)[:300]}
@@ -281,6 +290,27 @@ class Offsite:
         self.db.set_setting(VERIFIED, json.dumps(result))
         self.db.audit("offsite", "mas-backup-verify", True, detail=f"{name} read back and checked")
         return result
+
+    def _fetch_and_open(self, cfg: dict, key: str, limit: int, tmp: Path, expected: int) -> Path:
+        """Download key to tmp in chunks and decrypt it there: the plain archive's path. Needs about twice the
+        copy's size of free disk; refused before downloading when it is not there."""
+        import shutil
+        if shutil.disk_usage(tmp).free < 2 * expected + 256 * 1024 * 1024:
+            raise OffsiteError("not enough free disk space to check the copy")
+        sealed, plain = tmp / "copy.enc", tmp / "copy.tar.gz"
+        with open(sealed, "wb") as out:
+            self._send("GET", self._url(cfg, key), b"", cfg, sink=out, limit=limit)
+        try:
+            sealedfile.decrypt_file(sealed, plain, self._key())
+        except sealedfile.SealError as exc:
+            raise OffsiteError(str(exc)) from None
+        finally:
+            sealed.unlink(missing_ok=True)  # the plain copy takes its place on the disk
+        return plain
+
+    def _tmp(self):
+        base = self.work_dir if os.path.isdir(self.work_dir) and os.access(self.work_dir, os.W_OK) else None
+        return tempfile.TemporaryDirectory(prefix=".mas-verify-", dir=base)
 
     def _copies(self) -> dict:
         try:
@@ -303,17 +333,14 @@ class Offsite:
         name = copy["key"].rsplit("/", 1)[-1]
         try:
             cfg = self._ready(None)
-            _, body = self._send("GET", self._url(cfg, copy["key"]), b"", cfg)
-            if len(body) > SAMPLE_MAX + 2 * 1024 * 1024:
-                raise OffsiteError("the copy is larger than when it was sent")
-            with tempfile.TemporaryDirectory(prefix="mas-verify-") as tmp:
-                sealed, plain = Path(tmp) / "copy.enc", Path(tmp) / "copy.tar.gz"
-                sealed.write_bytes(body)
+            # the sealed copy is the archive plus 33 bytes per MiB: a little room above the size sent
+            limit = copy.get("size", 0) + copy.get("size", 0) // 1000 + 1024 * 1024
+            with self._tmp() as tmp:
+                plain = self._fetch_and_open(cfg, copy["key"], limit, Path(tmp), limit)
                 try:
-                    sealedfile.decrypt_file(sealed, plain, self._key())
                     with tarfile.open(plain, "r:gz") as tar:
                         names = [m.name for m in tar]  # reads to the end: a damaged archive fails here
-                except (sealedfile.SealError, tarfile.TarError, EOFError) as exc:
+                except (tarfile.TarError, EOFError, OSError) as exc:
                     raise OffsiteError(f"not readable: {exc}") from None
                 if not any(n == "data" or n.startswith("data/") for n in names):
                     raise OffsiteError("the archive holds no data/ folder")
