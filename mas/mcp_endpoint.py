@@ -39,8 +39,8 @@ class Endpoint:
     then runs in a task of its own until Mas stops (``run`` in the lifespan): a server where Claude is never connected
     never loads it."""
 
-    def __init__(self, app, db, limiter, trusted_proxies: set[str]) -> None:
-        self.app, self.db, self.limiter, self.trusted = app, db, limiter, trusted_proxies
+    def __init__(self, app, db, limiter, trust) -> None:
+        self.app, self.db, self.limiter, self.trust = app, db, limiter, trust  # mas.proxytrust.ProxyTrust
         self.server = None
         self.inner = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -94,8 +94,9 @@ class Endpoint:
             return await _send_json(send, 404, {"detail": "the MCP endpoint is off (Settings → Claude)"})
         headers = [(k, v) for k, v in scope["headers"] if k != CLIENT_IP_HEADER]
         h = dict(headers)
-        peer = (scope.get("client") or ("unknown",))[0]
-        ip = h[b"x-real-ip"].decode() if peer in self.trusted and h.get(b"x-real-ip") else peer
+        client = scope.get("client") or (None, None)
+        real = h.get(b"x-real-ip")
+        ip = self.trust.client_ip(client[0], client[1], real.decode("latin-1") if real else None)
         authz = h.get(b"authorization", b"").decode()
         token = authz[7:].strip() if authz[:7].lower() == "bearer " else ""
         challenge = [(b"www-authenticate", b'Bearer realm="mas"')]

@@ -58,6 +58,7 @@ from mas.supabase import SupabaseManager
 from mas.config import Config, load_config
 from mas.db import EDITOR_ROLES, VIEWER_ROLE, Database
 from mas.host import Host
+from mas.proxytrust import ProxyTrust
 from mas.logs import get_logs
 from mas.models import Service, ServiceType
 from mas.state import Scanner
@@ -69,7 +70,6 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 VIEW_AS_HEADER = "x-mas-view-as"  # id of the editor an administrator previews the CMS as (read only)
 IDLE_AFTER = 180   # seconds without a dashboard request: the dashboard is closed
 IDLE_SCAN = 300    # full scan interval meanwhile
-TRUSTED_PROXIES = {"127.0.0.1", "::1"}
 TRIM_EVERY = 600   # seconds between two returns of freed memory to the system
 
 
@@ -512,7 +512,8 @@ def create_app(
         return JSONResponse({"detail": str(exc), "pending_env": exc.names}, status_code=409)
 
     app.state.scanner, app.state.db, app.state.host = scanner, db, host
-    mcp = mcp_endpoint.Endpoint(app, db, token_limiter, TRUSTED_PROXIES)
+    proxy_trust = ProxyTrust(host)
+    mcp = mcp_endpoint.Endpoint(app, db, token_limiter, proxy_trust)
     app.state.cms = cms
     app.state.site_rules = site_rules
     app.state.compliance = app_state_compliance
@@ -561,10 +562,10 @@ def create_app(
     # -- dependencies ------------------------------------------------------
 
     def client_ip(request: Request) -> str:
-        peer = request.client.host if request.client else "unknown"
-        if peer in TRUSTED_PROXIES and request.headers.get("x-real-ip"):
-            return request.headers["x-real-ip"]
-        return peer
+        """The visitor's address: X-Real-IP only from the web server's own connection (mas.proxytrust)."""
+        peer = request.client.host if request.client else None
+        port = request.client.port if request.client else None
+        return proxy_trust.client_ip(peer, port, request.headers.get("x-real-ip"))
 
     def any_session(request: Request) -> SessionInfo:
         """Any signed-in user, CMS editors included."""

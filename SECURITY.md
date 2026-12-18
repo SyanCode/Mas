@@ -149,5 +149,7 @@ Found by an internal review and fixed:
   is called, and redirects are not followed.
 - Supabase Studio's access list refused only `0.0.0.0/0`: networks wider than /8 (IPv4) or /32 (IPv6) are refused.
 
-Known and not changed: a process on the server itself can send `X-Real-IP` to `127.0.0.1:7070` and spread its login
-attempts over many addresses; the per-account limit still applies.
+- A process on the server itself (an app, under its own user) could send `X-Real-IP` to `127.0.0.1:7070` and spread
+  its login, token or share-password attempts over made-up addresses. The header is now believed only when the local
+  connection belongs to root or to a web server's user (www-data, nginx, http, caddy, apache…), read from the `uid`
+  column of `/proc/net/tcp`; any other connection is counted under its own loopback address.

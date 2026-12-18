@@ -183,3 +183,26 @@ def test_supabase_studio_refuses_wide_networks():
         with pytest.raises(SupabaseError):
             normalize_networks(wide)
     assert normalize_networks(["10.0.0.0/8", "203.0.113.4"]) == ["10.0.0.0/8", "203.0.113.4"]
+
+
+def test_x_real_ip_is_believed_only_from_the_web_server(tmp_path):
+    from mas.host import Host
+    from mas.proxytrust import ProxyTrust, socket_uid
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc/passwd").write_text("root:x:0:0::/root:/bin/sh\nwww-data:x:33:33::/var/www:/bin/sh\n"
+                                         "mas-app-shop:x:990:990::/srv:/bin/false\n")
+    (tmp_path / "proc/net").mkdir(parents=True)
+    head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+    # 127.0.0.1:40000 → 127.0.0.1:7070 owned by www-data (33); 127.0.0.1:40001 by an app user (990)
+    (tmp_path / "proc/net/tcp").write_text(head
+        + "   0: 0100007F:9C40 0100007F:1B9E 01 00000000:00000000 00:00000000 00000000    33        0 1 1\n"
+        + "   1: 0100007F:9C41 0100007F:1B9E 01 00000000:00000000 00:00000000 00000000   990        0 2 1\n")
+    (tmp_path / "proc/net/tcp6").write_text(head
+        + "   0: 0000000000000000FFFF00000100007F:9C42 0000000000000000FFFF00000100007F:1B9E 01 0:0 0:0 0   990 0 3 1\n")
+    host = Host(tmp_path)
+    assert socket_uid(host, "127.0.0.1", 40000) == 33 and socket_uid(host, "127.0.0.1", 40001) == 990
+    trust = ProxyTrust(host)
+    assert trust.client_ip("127.0.0.1", 40000, "203.0.113.9") == "203.0.113.9"  # nginx
+    assert trust.client_ip("127.0.0.1", 40001, "203.0.113.9") == "127.0.0.1"  # an app spoofing the header
+    assert trust.client_ip("127.0.0.1", 40002, "203.0.113.9") == "127.0.0.1"  # the same through IPv4-mapped tcp6
+    assert trust.client_ip("198.51.100.7", 40000, "203.0.113.9") == "198.51.100.7"  # never from outside
