@@ -1033,7 +1033,9 @@ def test_php_fpm_layouts_of_every_distribution(tmp_path):
         host = FixtureHost(server.build(tmp_path / f"s{i}"))
         assert phpfpm.layout(host) is None
         host.makedirs(folder)
-        assert phpfpm.layout(host) == phpfpm.Layout(folder, service, binary), folder
+        lay = phpfpm.layout(host)
+        assert (lay.pool_dir, lay.service, lay.binary) == (folder, service, binary), folder
+        assert lay.main_conf == ("/etc/php8/fpm/php-fpm.conf" if folder.startswith("/etc/php8/") else None)
     host = FixtureHost(server.build(tmp_path / "two"))
     host.makedirs("/etc/php/8.2/fpm/pool.d")
     host.makedirs("/etc/php/8.10/fpm/pool.d")
@@ -1105,3 +1107,23 @@ def test_php_without_a_known_layout_keeps_the_shared_pool(env):
     assert ok, deployer.log_path("web", rid).read_text()
     assert "fastcgi_pass unix:/run/php/php8.2-fpm.sock;" in host.read_text("/etc/nginx/sites-available/mas-app-web.conf")
     assert "shared pool" in deployer.log_path("web", rid).read_text()
+
+
+def test_php_fpm_is_prepared_and_started_when_needed(tmp_path):
+    """openSUSE ships php-fpm.conf as php-fpm.conf.default; a PHP-FPM never started gets started, not reloaded."""
+    from mas import phpfpm
+    host = FixtureHost(server.build(tmp_path / "s"))
+    host.makedirs("/etc/php8/fpm/php-fpm.d")
+    host.write_text("/etc/php8/fpm/php-fpm.conf.default", "[global]\ninclude=/etc/php8/fpm/php-fpm.d/*.conf\n")
+    host._commands = {"php-fpm -t": {"returncode": 0}, "systemctl is-active php-fpm": {"returncode": 3},
+                      "systemctl *": {"returncode": 0}}
+    assert phpfpm.apply(host, "shop", phpfpm.pool_conf("shop", "mas-shop", "wwwrun", "www", "/tmp/s"))
+    assert host.read_text("/etc/php8/fpm/php-fpm.conf").startswith("[global]")
+    assert ["systemctl", "enable", "php-fpm"] in host.executed and ["systemctl", "start", "php-fpm"] in host.executed
+    assert ["systemctl", "reload", "php-fpm"] not in host.executed
+    host.write_text("/etc/php8/fpm/php-fpm.conf", "[global]\n; edited by the owner\n")
+    host._commands["systemctl is-active php-fpm"] = {"returncode": 0}
+    host.executed.clear()
+    assert phpfpm.apply(host, "shop", phpfpm.pool_conf("shop", "mas-shop", "wwwrun", "www", "/tmp/s2"))
+    assert "edited by the owner" in host.read_text("/etc/php8/fpm/php-fpm.conf")  # never overwritten
+    assert ["systemctl", "reload", "php-fpm"] in host.executed

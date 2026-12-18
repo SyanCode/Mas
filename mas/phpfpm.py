@@ -14,7 +14,9 @@ Where pools live and what the service is called depends on the distribution:
 - Alpine: ``/etc/php83/php-fpm.d``, ``php-fpm83`` (OpenRC)
 
 Every change is checked with ``php-fpm -t`` before the reload, and the previous file is put back if it fails.
-Without a known layout, apps keep the shared pool (as before).
+Without a known layout, apps keep the shared pool (as before). openSUSE ships ``php-fpm.conf`` only as
+``php-fpm.conf.default``: Mas puts it in place the first time. A PHP-FPM installed but not running is started
+(and enabled at boot), or the app's socket would never appear.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ class Layout:
     pool_dir: str
     service: str
     binary: str
+    main_conf: str | None = None  # a main configuration shipped as <file>.default (openSUSE)
 
 
 def _version_key(path: str, part: int) -> tuple[int, ...]:
@@ -55,7 +58,7 @@ def layout(host: Host) -> Layout | None:
         return Layout("/etc/php-fpm.d", "php-fpm", "php-fpm")
     suse = sorted(host.glob("/etc/php*/fpm/php-fpm.d"), key=lambda p: _version_key(p, 2))
     if suse:
-        return Layout(suse[-1], "php-fpm", "php-fpm")
+        return Layout(suse[-1], "php-fpm", "php-fpm", str(PurePosixPath(suse[-1]).parent / "php-fpm.conf"))
     alpine = [d for d in host.glob("/etc/php*/php-fpm.d") if re.fullmatch(r"php\d+", PurePosixPath(d).parts[2])]
     if alpine:
         d = max(alpine, key=lambda p: _version_key(p, 2))
@@ -118,11 +121,22 @@ def has_pool(host: Host, app_id: str) -> bool:
     return bool(lay and ID_RE.fullmatch(app_id) and host.exists(pool_file(lay, app_id)))
 
 
+def _main_conf(host: Host, lay: Layout) -> None:
+    if lay.main_conf and not host.exists(lay.main_conf) and host.exists(lay.main_conf + ".default"):
+        host.write_text(lay.main_conf, host.read_text(lay.main_conf + ".default") or "", mode=0o644)
+
+
 def _test_and_reload(host: Host, lay: Layout) -> tuple[bool, str]:
+    _main_conf(host, lay)
     res = host.run([lay.binary, "-t"], timeout=60)
     if res is not None and not res.ok:
         return False, (res.stderr + res.stdout).strip()[-1500:]
-    host.run(["systemctl", "reload", lay.service], timeout=60)  # rc-service on OpenRC (mas.platform)
+    state = host.run(["systemctl", "is-active", lay.service], timeout=30)  # rc-service on OpenRC (mas.platform)
+    if state is not None and not state.ok:  # installed, never started: a reload would do nothing
+        host.run(["systemctl", "enable", lay.service], timeout=60)  # two calls: OpenRC has no --now
+        host.run(["systemctl", "start", lay.service], timeout=60)
+    else:
+        host.run(["systemctl", "reload", lay.service], timeout=60)
     return True, ""
 
 

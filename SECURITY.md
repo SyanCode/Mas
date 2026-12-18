@@ -263,6 +263,10 @@ Found by an internal review and fixed:
   hand, or the front server stopped, showed nowhere until every site was down. It now tests the front server's
   configuration (`caddy validate`, `apachectl configtest`, checked against Caddy 2 and Apache 2.4), whether it
   runs, and whether it still holds ports 80/443; each is an error, so the server alerts send it too.
+- The PHP-FPM pool of each app (its own user, its releases closed to other users) is now checked with the real
+  packages on Fedora 41, Arch and openSUSE Leap 15.6 as well as Debian 13 and Alpine: Mas's own code found the pool
+  folder and nginx's user and group, the worker ran as the app's user, and another system user was refused the
+  release, the variables file and the sessions.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.
