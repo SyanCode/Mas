@@ -884,7 +884,10 @@ SSH are left alone.
 | Packages of an app with a known vulnerability (`mas deps`) | scanners read framework versions (Next.js writes its own in the pages) and target outdated sites |
 
 Each problem comes with an explanation and, when safe, the command that fixes it. Mas never
-applies these fixes by itself.
+applies these fixes by itself: the Health page has a button for the ones it can apply, and
+`sudo mas doctor --fix` applies all the safe ones at once after a confirmation (`--yes` to skip it, for a
+script), then checks again. The risky ones (deleting a certificate, restarting nginx) are only listed:
+a person decides on the Health page.
 
 ## Several servers (cluster)
 
@@ -1086,7 +1089,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Phase 1: detection.** Collectors, correlation, type detection, `mas scan [--json]`.
 - [x] **Phase 2: dashboard and management.** API, 2FA, background scan, logs, allow-listed
       actions, labels, audit log, `install.sh`, `mas.service`, `mas self-update`.
-- [x] **Phase 2.5: health checks.** Certificates, certbot renewal, nginx, DNS (`mas doctor`).
+- [x] **Phase 2.5: health checks.** Certificates, certbot renewal, nginx, DNS (`mas doctor`, `mas doctor --fix` for the safe fixes).
 - [x] **Phase 3: deploy from GitHub.** GitHub App (manifest flow), signed webhooks, atomic
       releases, generated systemd unit and nginx vhost, certbot, health check with automatic
       rollback, 5 releases kept, live build logs (SSE), adoption of detected services.

@@ -146,3 +146,27 @@ def test_swap_file_on_a_small_server(env):
     host.write_text("/proc/meminfo", "MemTotal: 16000000 kB\nSwapTotal: 0 kB\n")
     assert not [c for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
                 if c["category"] == "memory"]
+
+
+def test_doctor_fix_applies_the_safe_fixes_from_the_command_line(tmp_path):
+    import json as json_mod
+
+    from typer.testing import CliRunner
+
+    from mas.cli import app as cli_app
+    root = server.build(tmp_path / "srv")
+    host = FixtureHost(root)
+    host.write_text("/proc/meminfo", "MemTotal:  2000000 kB\nMemAvailable: 300000 kB\nSwapTotal: 0 kB\n")
+    commands_file = root / "commands.json"
+    commands = json_mod.loads(commands_file.read_text()) if commands_file.exists() else {}
+    commands.update({"nginx -t": {"returncode": 0},
+                     "df -Pm /": {"output": "Filesystem 1M-blocks Used Available Use% Mounted on\n"
+                                            "/dev/vda1 20000 5000 15000 25% /\n"},
+                     "systemd-run *": {"output": "/swapfile file 2G 0B -2\n"}})
+    commands_file.write_text(json_mod.dumps(commands))
+    base = ["--fixture", str(root), "--db", str(tmp_path / "mas.db"), "doctor", "--no-dns"]
+    runner = CliRunner()
+    r = runner.invoke(cli_app, [*base, "--fix"], input="n\n", env={"COLUMNS": "200"})
+    assert "Create a swap file — swapfile" in r.output and "✓ Create a swap file" not in r.output  # declined
+    r = runner.invoke(cli_app, [*base, "--fix", "--yes"], env={"COLUMNS": "200"})
+    assert "✓ Create a swap file (swapfile)" in r.output and "Checking again" in r.output, r.output

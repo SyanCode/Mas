@@ -557,12 +557,17 @@ LEVEL_STYLE = {"error": "[bold red]error[/]", "warning": "[dark_orange]warn [/]"
 def doctor(
     ctx: typer.Context,
     no_dns: Annotated[bool, typer.Option("--no-dns", help="Skip DNS resolution checks.")] = False,
+    fix: Annotated[bool, typer.Option("--fix", help="Apply the safe one-click fixes of the Health page, then check "
+                                                    "again (asks first; risky ones are only listed).")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="With --fix: do not ask.")] = False,
 ) -> None:
-    """Check certificates, certbot renewal, nginx and DNS (read-only)."""
+    """Check certificates, certbot renewal, nginx, DNS, backups and this server (read-only without --fix)."""
     from mas.health import run_checks
 
     env: Env = ctx.obj
     checks = run_checks(env.host, env.config, dns=not no_dns, db=env.db)
+    if fix:
+        checks = _doctor_fix(env, checks, yes, dns=not no_dns)
     if not checks:
         console.print("[green]✓[/] no problem found")
         return
@@ -576,6 +581,43 @@ def doctor(
     console.print(f"\n{errors} error(s), {sum(c.level == 'warning' for c in checks)} warning(s)")
     if errors:
         raise typer.Exit(1)
+
+
+def _doctor_fix(env: "Env", checks: list, yes: bool, dns: bool) -> list:
+    """Apply the fixes the Health page offers in one click (mas.healthfix), the safe ones only; the checks after."""
+    from pathlib import Path
+
+    from mas.health import run_checks
+    from mas.healthfix import ACTIONS, FixError, HealthFixer
+
+    fixable = [c for c in checks if c.action and c.target]
+    safe = [c for c in fixable if not ACTIONS[c.action].get("danger")]
+    for c in fixable:
+        if c not in safe:
+            console.print(f"[yellow]skipped[/] {ACTIONS[c.action]['label']} ({c.target}): it needs a person to "
+                          "decide — Health page of the dashboard", highlight=False)
+    if not safe:
+        console.print("[dim]no safe fix to apply[/]")
+        return checks
+    for c in safe:
+        console.print(f"  • {ACTIONS[c.action]['label']} — {c.target}", highlight=False)
+    if not yes and not typer.confirm(f"Apply {len(safe)} fix(es)?", default=True):
+        return checks
+    fixer = HealthFixer(env.host, env.config, Path(env.db.path).parent / "backups")
+    for c in safe:
+        try:
+            result = fixer.apply(c.action, c.target)
+        except FixError as exc:
+            console.print(f"[red]✗[/] {ACTIONS[c.action]['label']} ({c.target}): {exc}", highlight=False)
+            env.db.audit("cli", f"fix-{c.action}", False, detail=f"{c.target}: {exc}"[:500])
+            continue
+        mark = "[green]✓[/]" if result["ok"] else "[red]✗[/]"
+        console.print(f"{mark} {ACTIONS[c.action]['label']} ({c.target})", highlight=False)
+        if not result["ok"] and result.get("output"):
+            console.print(f"       {str(result['output'])[-400:]}", markup=False, highlight=False)
+        env.db.audit("cli", f"fix-{c.action}", bool(result["ok"]), detail=c.target)
+    console.print("\n[bold]Checking again[/]")
+    return run_checks(env.host, env.config, dns=dns, db=env.db)
 
 
 @app.command()
