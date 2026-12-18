@@ -282,6 +282,10 @@ Found by an internal review and fixed:
   database. Two pushes to a branch delivered out of order no longer deploy the older one last either. GitLab signs
   nothing (a shared token): its deliveries are now remembered by body too, but whoever holds the token can forge any
   push, so keep it secret like a password.
+- **Shared files could fill the disk**: free space was checked when a share was announced, not when its bytes came.
+  Two large shares announced one after the other each passed, and their uploads together ate the 1 GB Mas keeps
+  free; a full disk stops the database of Mas and the apps. The upload now checks the room again before writing and
+  every 64 MB as it writes, and stops with 507 (the partial file removed) before the reserve is reached.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.

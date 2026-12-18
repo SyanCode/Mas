@@ -58,6 +58,8 @@ def resumed_range(header: str, size: int) -> int | None:
     return max(0, end - int(m.group(1)) + 1)
 
 
+CHECK_EVERY = 64 * 1024 * 1024  # bytes between two looks at the free disk space during an upload
+
 def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip: Callable) -> None:
     limiter = auth.RateLimiter(max_hits=8, window_seconds=600)  # wrong passwords per address and share
     # "address|share" -> (when that address began a counted download, bytes it may still resume for free)
@@ -101,7 +103,14 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip
             raise HTTPException(409, "this share already has its file")
         part = shares.file_path(db, share_id).with_suffix(".part")
         part.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        received = 0
+        # Free space was checked when the share was announced, but other uploads (or anything else) may have used it
+        # since: checked again now, and as the bytes come, so the reserve Mas and the apps need is never eaten.
+        def free() -> int:
+            return shutil.disk_usage(part.parent).free
+
+        if row["size"] > free() - shares.RESERVE:
+            raise HTTPException(507, "not enough free disk space anymore")
+        received, checked = 0, 0
         out = await asyncio.to_thread(part.open, "wb")
         try:
             await asyncio.to_thread(part.chmod, 0o600)
@@ -109,6 +118,10 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip
                 received += len(chunk)
                 if received > row["size"]:
                     raise HTTPException(413, "more bytes than announced")
+                if received - checked >= CHECK_EVERY:
+                    checked = received
+                    if await asyncio.to_thread(free) - len(chunk) < shares.RESERVE:
+                        raise HTTPException(507, "the disk is nearly full: upload stopped")
                 await asyncio.to_thread(out.write, chunk)
         except HTTPException:
             out.close()

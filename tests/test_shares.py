@@ -197,3 +197,38 @@ def test_a_range_serving_the_whole_file_uses_up_a_download(env):
         assert shares.get(db, item["id"])["downloads"] == n, header
     from mas.api_shares import resumed
     assert resumed("bytes=1000-") and resumed("bytes = 7-9") and not resumed("bytes=1-2,0-")
+
+
+def test_uploads_never_eat_the_disk_reserve(env, monkeypatch):
+    """Two shares announced while there was room: the second upload finds the room taken and stops."""
+    from mas import api_shares
+    client, db, _, admin = env
+    import collections
+    usage = collections.namedtuple("usage", "total used free")
+    room = {"free": shares.RESERVE + 150}
+    monkeypatch.setattr(shares.shutil, "disk_usage", lambda _p: usage(10, 10, room["free"]))
+    one = client.post("/api/shares", headers=admin, json={"name": "a", "size": 100}).json()
+    two = client.post("/api/shares", headers=admin, json={"name": "b", "size": 100}).json()
+    assert client.put(f"/api/shares/{one['id']}/content", headers=admin, content=b"x" * 100).status_code == 200
+    room["free"] -= 100  # the first file took its room
+    r = client.put(f"/api/shares/{two['id']}/content", headers=admin, content=b"y" * 100)
+    assert r.status_code == 507 and "disk" in r.json()["detail"]
+    assert not list(shares.folder(db).glob("*.part"))
+
+    # and during an upload: the disk fills up while the bytes come
+    room["free"] = shares.RESERVE + 1000
+    three = client.post("/api/shares", headers=admin, json={"name": "c", "size": 900}).json()
+    monkeypatch.setattr(api_shares, "CHECK_EVERY", 100)
+    calls = {"n": 0}
+
+    def shrinking(_p):
+        calls["n"] += 1
+        return usage(10, 10, room["free"] - (0 if calls["n"] == 1 else 950))
+    monkeypatch.setattr(shares.shutil, "disk_usage", shrinking)
+
+    def body():
+        for _ in range(9):
+            yield b"z" * 100
+    r = client.put(f"/api/shares/{three['id']}/content", headers=admin, content=body())
+    assert r.status_code == 507 and "nearly full" in r.json()["detail"]
+    assert not list(shares.folder(db).glob("*.part"))
