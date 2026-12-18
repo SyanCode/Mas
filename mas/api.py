@@ -1047,6 +1047,16 @@ def create_app(
         db.audit(s.username, "mas-backup-config", True, detail="remote copy " + ("on" if result["enabled"] else "off"))
         return result
 
+    @app.post("/api/self-backup/remote/key")
+    def offsite_key(s: SessionInfo = Depends(current_session)) -> dict:
+        """The recovery key of the remote copies: shown to an administrator (never to a token), every time audited."""
+        try:
+            key = offsite.reveal_key()
+        except EnvError as exc:
+            raise HTTPException(400, str(exc)) from None
+        db.audit(s.username, "mas-backup-key", True, detail="recovery key shown")
+        return {"key": key, **offsite.settings()}
+
     @app.post("/api/self-backup/remote/test")
     async def offsite_test(_: SessionInfo = Depends(current_session)) -> dict:
         try:

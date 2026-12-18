@@ -138,6 +138,15 @@ looked at). `GET /api/platform` is read-only and needs a signed-in session or a 
 
 Found by an internal review and fixed:
 
+- **The copies sent to the S3 storage left in clear**: the backup of Mas holds its secret key, its database and
+  the GitHub App key, and the nightly backups of GitLab and of services (mailboxes…) went the same way, so whoever
+  could read the bucket (the provider, a leaked access key, a bucket made public by mistake) could decrypt every
+  secret. Every archive is now encrypted on the server before it leaves (AES-256-GCM in 1 MiB chunks, each bound
+  to its position and an end mark, so a copy cut, reordered or extended is refused) with a random recovery key
+  (`masbk1-…`), kept sealed by the secret key of Mas and shown only to an administrator (Settings, or
+  `sudo mas backup key`; never to an API token or a read-only account; every display is audited). The Health
+  page warns until it has been shown once. Copies made before this change are still in clear in the bucket:
+  delete them there (the `.tar.gz` / `.tar` names without `.enc`).
 - The dashboard moves to Next.js 15.5.31 (and semver 7.8.6): the advisories they fix (image optimizer, Edge
   runtime, server responses) do not reach Mas, whose dashboard is a static export served by nginx and the API,
   but `npm audit` is clean again.

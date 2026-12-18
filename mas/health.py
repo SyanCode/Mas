@@ -7,6 +7,7 @@ dashboard names its fix (``action``, ``target``), which mas.healthfix applies.
 
 from __future__ import annotations
 
+import json
 import socket
 import time
 from collections import Counter
@@ -299,18 +300,28 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
     now = now or time.time()
     found = selfbackup.list_backups(directory or selfbackup.BACKUP_DIR)
     auto = selfbackup.auto_enabled(db)
+    out = []
+    try:
+        remote = json.loads(db.get_setting("selfbackup:remote") or "null") or {}
+    except ValueError:
+        remote = {}
+    if remote.get("enabled") and not remote.get("key_seen"):
+        out.append(Check("warning", "backup", "Write down the recovery key of the remote copies",
+                         "The copies sent to the storage are encrypted with it: if this server is lost, they cannot "
+                         "be restored without it.",
+                         "Settings → Backup of Mas → Show the recovery key   # or: sudo mas backup key"))
     if not found:
-        return [Check("warning", "backup", "Mas has no backup yet",
+        return out + [Check("warning", "backup", "Mas has no backup yet",
                       "Its database and secret key are the only copy of your apps, domains and secrets: a lost disk "
                       "means starting again." + ("" if auto else " The nightly backup is off."),
                       "sudo mas backup create   # or Settings → Backup of Mas")]
     age = (now - found[0]["modified"]) / 86400
     if age > STALE_BACKUP_DAYS:
-        return [Check("warning", "backup", f"The last backup of Mas is {int(age)} days old",
+        return out + [Check("warning", "backup", f"The last backup of Mas is {int(age)} days old",
                       "The nightly backup is off or failing (see the history)." if not auto else
                       "The nightly backup should have run: look at the history for a failure.",
                       "sudo mas backup create")]
-    return []
+    return out
 
 
 def check_platform(host: Host) -> list[Check]:

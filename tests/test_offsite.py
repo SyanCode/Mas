@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from mas import sealedfile
 from mas.offsite import OffsiteError, sign_v4
 from tests.test_notify import make
 
@@ -62,8 +63,14 @@ def test_test_and_nightly_upload(tmp_path):
     assert "sup3r-s3cret" not in req.get_header("Authorization")
     archive = tmp_path / "mas-20261114-030000.tar.gz"
     archive.write_bytes(b"archive")
-    assert client.app.state.offsite.upload(archive) == "mas/mas-20261114-030000.tar.gz"
-    assert sent[-1].data == b"archive"
+    assert client.app.state.offsite.upload(archive) == "mas/mas-20261114-030000.tar.gz.enc"
+    assert sent[-1].data.startswith(sealedfile.MAGIC) and b"archive" not in sent[-1].data  # only ciphertext leaves
+    key = client.post("/api/self-backup/remote/key", headers=h).json()["key"]
+    copy, plain = tmp_path / "copy.enc", tmp_path / "plain"
+    copy.write_bytes(sent[-1].data)
+    sealedfile.decrypt_file(copy, plain, key)
+    assert plain.read_bytes() == b"archive"
+    assert not list(tmp_path.glob(".mas-offsite-*"))  # the encrypted temporary file is gone
 
 
 def test_upload_is_off_by_default_and_a_failure_never_raises(tmp_path):
@@ -121,13 +128,63 @@ def test_a_large_archive_goes_in_parts_and_a_failure_aborts_it(tmp_path, monkeyp
     off.opener = opener
     archive = tmp_path / "gitlab-20261124-030000.tar"
     archive.write_bytes(b"0123456789abcdefghij")  # 20 bytes: three parts of 8, 8, 4
-    assert off.upload(archive) == "mas/gitlab-20261124-030000.tar"
+    assert off.upload(archive) == "mas/gitlab-20261124-030000.tar.enc"
     parts = [c for c in calls if c[1].startswith("partNumber=")]
-    assert [p[2] for p in parts] == [b"01234567", b"89abcdef", b"ghij"]
+    assert len(parts) > 2 and all(len(p[2]) == 8 for p in parts[:-1])
+    copy, plain = tmp_path / "copy.enc", tmp_path / "plain"
+    copy.write_bytes(b"".join(p[2] for p in parts))
+    sealedfile.decrypt_file(copy, plain, off.reveal_key())
+    assert plain.read_bytes() == b"0123456789abcdefghij"
     complete = calls[-1]
     assert complete[0] == "POST" and complete[1] == "uploadId=up-1"
-    assert b"<PartNumber>3</PartNumber><ETag>\"e3\"</ETag>" in complete[2]
+    assert f"<PartNumber>{len(parts)}</PartNumber>".encode() in complete[2]
     calls.clear()
     fail["part"] = 2
     assert off.upload(archive) is None  # never raises: the local backup is what counts
     assert calls[-1][0] == "DELETE" and calls[-1][1] == "uploadId=up-1"  # no orphan parts left on the storage
+
+
+def test_recovery_key_is_kept_shown_on_request_and_closed_to_tokens(tmp_path):
+    client, db, sent, h = setup(tmp_path)
+    first = client.put("/api/self-backup/remote", headers=h, json=BODY).json()
+    assert first["key_fingerprint"] and not first["key_seen"] and "key" not in first
+    again = client.put("/api/self-backup/remote", headers=h, json={**BODY, "region": "nl-ams"}).json()
+    assert again["key_fingerprint"] == first["key_fingerprint"]  # changing the storage keeps the key
+    assert "masbk1-" not in client.get("/api/self-backup/remote").text
+    assert "masbk1-" not in db.get_setting("selfbackup:remote")  # sealed at rest
+    shown = client.post("/api/self-backup/remote/key", headers=h).json()
+    assert shown["key"].startswith("masbk1-") and shown["key_seen"]
+    assert sealedfile.fingerprint(shown["key"]) == first["key_fingerprint"]
+    assert any(e["action"] == "mas-backup-key" for e in db.history(None, 20))
+    from mas import auth
+    assert not auth.api_token_allowed("/api/self-backup/remote/key")
+
+
+def test_sealed_files_refuse_a_wrong_key_a_cut_and_a_change(tmp_path, monkeypatch):
+    monkeypatch.setattr(sealedfile, "CHUNK", 16)
+    src, enc, out = tmp_path / "src", tmp_path / "src.enc", tmp_path / "out"
+    src.write_bytes(bytes(range(256)) * 3)
+    key = sealedfile.new_key()
+    sealedfile.encrypt_file(src, enc, key)
+    assert sealedfile.is_sealed(enc) and not sealedfile.is_sealed(src)
+    sealedfile.decrypt_file(enc, out, key)
+    assert out.read_bytes() == src.read_bytes()
+    data = enc.read_bytes()
+    for bad_key in (sealedfile.new_key(), "masbk1-short", "not-a-key"):
+        with pytest.raises(sealedfile.SealError):
+            sealedfile.decrypt_file(enc, out, bad_key)
+        assert not out.exists()  # nothing half decrypted is left behind
+    chunk = 5 + 12 + 16 + 16
+    for broken in (data[:-chunk],  # last chunk dropped: refused, not a shorter archive
+                   data[:8] + data[8 + chunk:],  # first chunk dropped
+                   data[:8] + data[8 + chunk:8 + 2 * chunk] + data[8:8 + chunk] + data[8 + 2 * chunk:],  # swapped
+                   data + data[-chunk:],  # appended
+                   data[:40] + bytes([data[40] ^ 1]) + data[41:]):  # one bit changed
+        enc.write_bytes(broken)
+        with pytest.raises(sealedfile.SealError):
+            sealedfile.decrypt_file(enc, out, key)
+    empty = tmp_path / "empty"
+    empty.write_bytes(b"")
+    sealedfile.encrypt_file(empty, enc, key)
+    sealedfile.decrypt_file(enc, out, key)
+    assert out.read_bytes() == b""

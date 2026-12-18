@@ -113,3 +113,35 @@ def test_cli_backup_create_list_restore(tmp_path, monkeypatch):
     bad = tmp_path / "bad.tar.gz"
     bad.write_bytes(b"nope")
     assert run.invoke(app, [*base, "backup", "restore", str(bad), "--yes"]).exit_code != 0
+
+
+def test_cli_restores_an_encrypted_remote_copy(tmp_path, monkeypatch):
+    import server
+    from typer.testing import CliRunner
+
+    from mas import sealedfile, selfbackup
+    from mas.cli import app
+
+    monkeypatch.setattr(selfbackup, "CONFIG_PATH", str(tmp_path / "no-config.toml"))
+    fixture = server.build(tmp_path / "srv")
+    db_path = tmp_path / "mas.db"
+    Database(db_path).set_setting("hello", "world")
+    base = ["--fixture", str(fixture), "--db", str(db_path)]
+    run = CliRunner()
+    assert run.invoke(app, [*base, "backup", "create", "-o", str(tmp_path / "out")]).exit_code == 0
+    (archive,) = (tmp_path / "out").glob("mas-*.tar.gz")
+    shown = run.invoke(app, [*base, "backup", "key"])
+    assert shown.exit_code == 0, shown.output
+    key = next(w for w in shown.output.split() if w.startswith("masbk1-"))
+    copy = tmp_path / (archive.name + ".enc")
+    sealedfile.encrypt_file(archive, copy, key)
+    Database(db_path).set_setting("hello", "changed")
+    wrong = run.invoke(app, [*base, "backup", "restore", str(copy), "--yes", "--key", sealedfile.new_key()])
+    assert wrong.exit_code != 0 and "wrong recovery key" in wrong.output
+    assert Database(db_path).get_setting("hello") == "changed"
+    done = run.invoke(app, [*base, "backup", "restore", str(copy), "--yes"], input=key + "\n")  # asked for it
+    assert done.exit_code == 0, done.output
+    assert Database(db_path).get_setting("hello") == "world"
+    out = tmp_path / "plain.tar.gz"
+    assert run.invoke(app, ["backup", "decrypt", str(copy), "-o", str(out), "--key", key]).exit_code == 0
+    assert out.read_bytes() == archive.read_bytes()

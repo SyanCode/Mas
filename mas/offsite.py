@@ -1,6 +1,10 @@
 """Copy of the backups of Mas outside the server: any S3-compatible storage (AWS, Scaleway, OVH, Backblaze,
 MinIO…), over HTTPS, with requests signed here (AWS Signature V4, no SDK). The secret key is kept encrypted
 and never sent back to the dashboard. Without this a backup shares the fate of the server's disk.
+
+Every archive is encrypted here before it leaves (mas.sealedfile, ``<name>.enc``) with a recovery key the
+administrator writes down: the storage, and whoever reads the bucket, never see the secret key of Mas, the
+database or the data of a service.
 """
 
 from __future__ import annotations
@@ -9,13 +13,16 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
+import tempfile
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+from mas import sealedfile
 from mas.db import Database
 from mas.envcrypt import EnvError
 from mas.notify import Notifier
@@ -67,7 +74,10 @@ class Offsite:
         raw = json.loads(self.db.get_setting(SETTING) or "null") or {}
         out = {"endpoint": raw.get("endpoint", ""), "region": raw.get("region", "us-east-1"), "bucket": raw.get("bucket", ""),
                "prefix": raw.get("prefix", "mas/"), "access_key": raw.get("access_key", ""),
-               "has_secret": bool(raw.get("secret_sealed")), "enabled": bool(raw.get("enabled"))}
+               "has_secret": bool(raw.get("secret_sealed")), "enabled": bool(raw.get("enabled")),
+               "key_fingerprint": "", "key_seen": bool(raw.get("key_seen"))}
+        if raw.get("key_sealed"):
+            out["key_fingerprint"] = sealedfile.fingerprint(self.notifier._open(raw["key_sealed"]))
         if reveal:
             out["secret_key"] = self.notifier._open(raw.get("secret_sealed", "")) if raw.get("secret_sealed") else ""
         return out
@@ -95,10 +105,30 @@ class Offsite:
             sealed = self.notifier._seal(str(body["secret_key"]))
         if body.get("enabled") and not sealed:
             raise OffsiteError("secret key: required")
+        key_sealed = raw.get("key_sealed", "")
+        if body.get("enabled") and not key_sealed:  # the copies are encrypted with it from the first one on
+            key_sealed = self.notifier._seal(sealedfile.new_key())
         self.db.set_setting(SETTING, json.dumps({
             "enabled": bool(body.get("enabled")), "endpoint": endpoint, "region": region, "bucket": bucket,
-            "prefix": prefix, "access_key": access, "secret_sealed": sealed}))
+            "prefix": prefix, "access_key": access, "secret_sealed": sealed,
+            "key_sealed": key_sealed, "key_seen": bool(raw.get("key_seen")) and key_sealed == raw.get("key_sealed")}))
         return self.settings()
+
+    def _key(self) -> str:
+        """The recovery key of the remote copies, made on first use."""
+        raw = json.loads(self.db.get_setting(SETTING) or "null") or {}
+        if not raw.get("key_sealed"):
+            raw["key_sealed"], raw["key_seen"] = self.notifier._seal(sealedfile.new_key()), False
+            self.db.set_setting(SETTING, json.dumps(raw))
+        return self.notifier._open(raw["key_sealed"])
+
+    def reveal_key(self) -> str:
+        """For the administrator to write down: a new server restores the remote copies with it."""
+        key = self._key()
+        raw = json.loads(self.db.get_setting(SETTING) or "null") or {}
+        raw["key_seen"] = True
+        self.db.set_setting(SETTING, json.dumps(raw))
+        return key
 
     # -- sending ---------------------------------------------------------------------------------------------
 
@@ -180,8 +210,14 @@ class Offsite:
         if not cfg["enabled"]:
             return None
         try:
-            key = self.put_file(archive, archive.name, cfg)
-        except (OffsiteError, EnvError, OSError) as exc:
+            fd, sealed = tempfile.mkstemp(prefix=".mas-offsite-", suffix=sealedfile.SUFFIX, dir=archive.parent)
+            os.close(fd)
+            try:
+                sealedfile.encrypt_file(archive, sealed, self._key())
+                key = self.put_file(Path(sealed), archive.name + sealedfile.SUFFIX, cfg)
+            finally:
+                Path(sealed).unlink(missing_ok=True)
+        except (OffsiteError, EnvError, OSError, sealedfile.SealError) as exc:
             self.db.audit("offsite", "mas-backup-offsite", False, detail=f"{archive.name}: {exc}"[:300])
             log.warning("offsite copy of %s failed: %s", archive.name, exc)
             return None

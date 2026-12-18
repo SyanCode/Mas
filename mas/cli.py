@@ -1261,17 +1261,73 @@ def backup_list(ctx: typer.Context, directory: Annotated[Optional[Path], typer.A
         console.print(f"{r['name']}  {r['size'] // 1024} KiB")
 
 
-@backup_app.command("restore")
-def backup_restore(
-    ctx: typer.Context,
-    archive: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="A mas-*.tar.gz backup.")],
-    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
-) -> None:
-    """Restore Mas from a backup (current files are kept as *.before-restore)."""
-    from mas import selfbackup
+@backup_app.command("key")
+def backup_key(ctx: typer.Context) -> None:
+    """Show the recovery key of the remote copies (they are encrypted with it): write it down off this server."""
+    from mas.notify import Notifier
+    from mas.offsite import Offsite
 
     env: Env = ctx.obj
     _need_root(env)
+    offsite = Offsite(env.db, Notifier(env.db, env.host, env.config))
+    key = offsite.reveal_key()
+    env.db.audit(actor(), "mas-backup-key", True, detail="recovery key shown (CLI)")
+    console.print(key, highlight=False, soft_wrap=True)
+    console.print("[yellow]Keep it outside this server[/] (password manager, paper): a new server needs it to "
+                  "restore a remote copy (mas backup restore <file>.enc --key …).")
+
+
+def _ask_key(key: Optional[str]) -> str:
+    return key or typer.prompt("Recovery key (masbk1-…)", hide_input=True)
+
+
+@backup_app.command("decrypt")
+def backup_decrypt(
+    source: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="An encrypted copy (*.enc).")],
+    output: Annotated[Path, typer.Option("--output", "-o", help="Where to write the decrypted archive.")],
+    key: Annotated[Optional[str], typer.Option("--key", help="The recovery key (asked when missing).")] = None,
+) -> None:
+    """Decrypt a remote copy downloaded from the storage (a backup of Mas, GitLab or a service)."""
+    from mas import sealedfile
+
+    if output.exists():
+        fail(f"{output} already exists")
+    try:
+        sealedfile.decrypt_file(source, output, _ask_key(key))
+    except (sealedfile.SealError, OSError) as exc:
+        fail(str(exc))
+    console.print(f"[green]✓[/] {output}")
+
+
+@backup_app.command("restore")
+def backup_restore(
+    ctx: typer.Context,
+    archive: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="A mas-*.tar.gz backup, or its remote copy (*.enc).")],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
+    key: Annotated[Optional[str], typer.Option("--key", help="Recovery key of an encrypted remote copy (asked when missing).")] = None,
+) -> None:
+    """Restore Mas from a backup (current files are kept as *.before-restore)."""
+    import tempfile
+
+    from mas import sealedfile
+
+    env: Env = ctx.obj
+    _need_root(env)
+    if sealedfile.is_sealed(archive):
+        with tempfile.TemporaryDirectory(prefix="mas-restore-") as tmp:
+            plain = Path(tmp) / "backup.tar.gz"
+            try:
+                sealedfile.decrypt_file(archive, plain, _ask_key(key))
+            except (sealedfile.SealError, OSError) as exc:
+                fail(str(exc))
+            _restore(env, plain, yes)
+        return
+    _restore(env, archive, yes)
+
+
+def _restore(env: "Env", archive: Path, yes: bool) -> None:
+    from mas import selfbackup
+
     try:
         info = selfbackup.inspect(archive)
     except selfbackup.SelfBackupError as exc:

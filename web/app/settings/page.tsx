@@ -689,7 +689,7 @@ function ClaudeCard({ totp }: { totp: boolean }) {
   );
 }
 
-interface Remote { enabled: boolean; endpoint: string; region: string; bucket: string; prefix: string; access_key: string; has_secret: boolean }
+interface Remote { enabled: boolean; endpoint: string; region: string; bucket: string; prefix: string; access_key: string; has_secret: boolean; key_fingerprint: string; key_seen: boolean }
 
 function RemoteCopy() {
   const t = useT();
@@ -698,6 +698,7 @@ function RemoteCopy() {
   const [open, setOpen] = useState(false);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
+  const [key, setKey] = useState("");
   useEffect(() => { api<Remote>("/self-backup/remote").then(setR).catch(() => {}); }, []);
   if (!r) return null;
   const set = (patch: Partial<Remote>) => setR({ ...r, ...patch });
@@ -709,6 +710,16 @@ function RemoteCopy() {
       setR(await api<Remote>("/self-backup/remote", { method: "PUT", body: { ...r, secret_key: secret || undefined } }));
       setSecret("");
       setMsg(t("Saved."));
+    } catch (err) {
+      setError((err as ApiError).detail);
+    }
+  }
+  async function showKey() {
+    setError(""); setMsg("");
+    try {
+      const shown = await api<Remote & { key: string }>("/self-backup/remote/key", { method: "POST" });
+      setKey(shown.key);
+      setR({ ...r!, key_fingerprint: shown.key_fingerprint, key_seen: true });
     } catch (err) {
       setError((err as ApiError).detail);
     }
@@ -727,6 +738,7 @@ function RemoteCopy() {
     <div className="space-y-2 border-t border-zinc-200/80 pt-3 dark:border-white/[0.06]">
       <button className="flex items-center gap-2 font-medium" onClick={() => setOpen(!open)}>
         {t("Copy outside the server (S3)")} {r.enabled ? <Badge tone="emerald">{t("on")}</Badge> : <Badge tone="zinc">{t("off")}</Badge>}
+        {r.enabled && !r.key_seen && <Badge tone="amber">{t("recovery key not noted")}</Badge>}
       </button>
       {open && (
         <form onSubmit={save} className="space-y-2">
@@ -740,6 +752,15 @@ function RemoteCopy() {
           <Input placeholder={t("Folder (mas/)")} value={r.prefix} onChange={(e) => set({ prefix: e.target.value })} />
           <Input placeholder={t("Access key")} value={r.access_key} onChange={(e) => set({ access_key: e.target.value })} autoComplete="off" />
           <Input type="password" placeholder={r.has_secret ? t("Secret key set (type a new one to replace it)") : t("Secret key")} value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" />
+          {r.key_fingerprint && (
+            <div className="space-y-1 rounded-md bg-zinc-50 p-2 dark:bg-white/[0.03]">
+              <p className="text-zinc-600 dark:text-zinc-400">{t("The backups are encrypted on this server before they are sent: the storage never sees your secrets. Write the recovery key down outside this server (password manager, paper); a new server needs it to restore a copy.")}</p>
+              <p className="text-zinc-500">{t("Key fingerprint")}: <code>{r.key_fingerprint}</code></p>
+              {key
+                ? <p><code className="select-all break-all">{key}</code></p>
+                : <Button type="button" onClick={showKey}>{t("Show the recovery key")}</Button>}
+            </div>
+          )}
           <ErrorText>{error}</ErrorText>
           {msg && <p className="text-emerald-700 dark:text-emerald-400">{msg}</p>}
           <div className="flex gap-2"><Button variant="primary" type="submit">{t("Save")}</Button><Button type="button" onClick={test}>{t("Test the storage")}</Button></div>

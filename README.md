@@ -161,6 +161,9 @@ $ sudo mas token revoke <id>
 $ sudo mas backup create [-o DIR] [--keep 7]  # database, secret key, config, GitHub App key
 $ sudo mas backup list
 $ sudo mas backup restore <file>  # current files kept as *.before-restore, then restart mas
+$ sudo mas backup key             # recovery key of the encrypted S3 copies: write it down off the server
+$ sudo mas backup restore <file>.enc [--key masbk1-…]  # restore a copy downloaded from the storage
+$ mas backup decrypt <file>.enc -o <file>  # decrypt a copy (backup of Mas, GitLab or a service)
 
 $ sudo mas front caddy|apache|off  # nginx behind Caddy or Apache, which keep ports 80/443 and HTTPS
 $ sudo mas economy on|off [--shrink]  # economy mode: memory limits and sleep of quiet apps, applied by themselves
@@ -998,7 +1001,8 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
   unless the owner ticks it; only the listed IP addresses can open a preview (403 for the others, `noindex`); at
   most 5 live per app.
 - **Backups of Mas** hold the database and the keys that decrypt the secrets: `0600`, never downloadable from the
-  dashboard, and the optional S3 copy keeps its secret key encrypted and never sends it back to the browser.
+  dashboard; the optional S3 copy keeps its secret key encrypted, never sends it back to the browser, and only ever
+  receives archives encrypted on the server with a recovery key the administrator writes down.
 - **Deployments**: the GitHub webhook is rejected unless its `X-Hub-Signature-256` HMAC is valid,
   before the payload is even parsed. Apps run as their own non-root user, listen on loopback, and
   get their secrets from a `0600` environment file; secrets are encrypted at rest in the database.
@@ -1089,7 +1093,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Resources and operations**: Resources page, memory limits, sleep when idle, autoscaling,
       advice, restart everything identical, maintenance mode.
 - [x] **2FA recovery codes**: ten single-use codes at enrolment, regenerated from Settings.
-- [x] **Backup of Mas itself**: `mas backup create|list|restore`, one automatic backup every night (the Health page and `mas doctor` warn when none is recent), optionally copied to any S3-compatible storage (Settings → Backup of Mas).
+- [x] **Backup of Mas itself**: `mas backup create|list|restore`, one automatic backup every night (the Health page and `mas doctor` warn when none is recent), optionally copied to any S3-compatible storage (Settings → Backup of Mas), encrypted on the server first (AES-256-GCM, `<name>.enc`) with a recovery key the administrator writes down (`mas backup key`; the Health page reminds until it has been shown).
 - [x] **Server alerts**: disk nearly full, certificate expired, nginx broken, a running service that stopped: one e-mail / webhook when it appears, one when it is fixed; a problem must last two looks (10 minutes) to be announced or called fixed, so a service that blinks sends nothing (Settings → Server alerts). Mails are sent as HTML too (plain text kept): one card per problem with what to do, server name, time, disk, load, memory and services; site mails (down, deploy failed with release, commit, duration and the end of the build log, compliance, weekly report) carry the same facts and a button to the site. Every value is escaped.
 - [x] **Vulnerable dependencies**: every day and a minute after each release, Mas reads the lock files of each app (`package-lock.json`, `composer.lock`, `poetry.lock`, `uv.lock`, pinned `requirements.txt`; development packages left out) and asks the public [OSV](https://osv.dev) database which installed versions have a published advisory. Each one becomes a Health check with the version to upgrade to (an error for a direct dependency or a high / critical advisory, so server alerts send it once), is given to the advisor so the robot can upgrade it, and is shown on the **Dependencies** page (menu Server, a red banner on the overview and a card on the page of each app) and listed by `mas deps` (`--check` asks now, `--off` stops it; the **Dependencies** page). Only package names and versions leave the server. Generated vhosts also stop announcing software versions (`server_tokens off`, no `X-Powered-By`).
 - [x] **Automatic upgrade of vulnerable dependencies** (on by default, `mas deps --auto push|pr|off`, the **Dependencies** page): for an app linked to GitHub, Mas computes the new `package-lock.json` (or bumps the pin in `requirements.txt`) in a throw-away folder as `nobody` with `npm --package-lock-only --ignore-scripts` (nothing installed, no package script runs), checks that every vulnerable version is gone, and commits it on the deployed branch, which deploys it. If that release fails (build or health check; the previous release keeps serving), Mas puts the files back in a second commit and does not retry that upgrade for a week. `pr` opens a pull request instead. Only fixes inside the same major version; a major upgrade, Composer packages and unfixed advisories are left to a person or the robot. `mas deps APP --update` or *Upgrade now* runs it at once; the site notifications tell about each upgrade (event "updates").

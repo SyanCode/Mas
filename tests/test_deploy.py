@@ -907,3 +907,17 @@ def test_log_formats_come_before_the_sites_and_the_old_file_moves(env):
     assert deployer.ensure_nginx_maps()
     assert not host.exists(OLD_UPGRADE_MAP_PATH) and "map $http_upgrade" in host.read_text(UPGRADE_MAP_PATH)
     assert not deployer.ensure_nginx_maps()  # up to date
+
+
+def test_backup_check_asks_to_note_the_recovery_key(tmp_path):
+    import json
+    from mas.health import check_backups
+    db = Database(tmp_path / "mas.db")
+    folder = tmp_path / "bk"
+    folder.mkdir()
+    (folder / "mas-20261114-030000.tar.gz").write_bytes(b"x")
+    db.set_setting("selfbackup:remote", json.dumps({"enabled": True, "key_sealed": "x", "key_seen": False}))
+    assert [c.title for c in check_backups(db, directory=str(folder))] == \
+        ["Write down the recovery key of the remote copies"]
+    db.set_setting("selfbackup:remote", json.dumps({"enabled": True, "key_sealed": "x", "key_seen": True}))
+    assert check_backups(db, directory=str(folder)) == []

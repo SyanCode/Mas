@@ -2321,5 +2321,9 @@
   "Every feature works here": "Toutes les fonctions marchent ici",
   "Packages: {pm} · firewall: {fw} · cgroup: {cg}": "Paquets : {pm} · pare-feu : {fw} · cgroup : {cg}",
   "Deploying apps needs systemd or OpenRC. Discovery and health checks work.": "Déployer des apps demande systemd ou OpenRC. La découverte et les contrôles de santé fonctionnent.",
-  "Apps from GitHub and GitLab run under supervise-daemon, as their own user, without systemd's sandbox.": "Les apps de GitHub et GitLab tournent sous supervise-daemon, avec leur propre utilisateur, sans le bac à sable de systemd."
+  "Apps from GitHub and GitLab run under supervise-daemon, as their own user, without systemd's sandbox.": "Les apps de GitHub et GitLab tournent sous supervise-daemon, avec leur propre utilisateur, sans le bac à sable de systemd.",
+  "recovery key not noted": "clé de secours non notée",
+  "The backups are encrypted on this server before they are sent: the storage never sees your secrets. Write the recovery key down outside this server (password manager, paper); a new server needs it to restore a copy.": "Les sauvegardes sont chiffrées sur ce serveur avant l'envoi : le stockage ne voit jamais vos secrets. Notez la clé de secours hors de ce serveur (gestionnaire de mots de passe, papier) ; un nouveau serveur en a besoin pour restaurer une copie.",
+  "Key fingerprint": "Empreinte de la clé",
+  "Show the recovery key": "Afficher la clé de secours"
 }
