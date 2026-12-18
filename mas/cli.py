@@ -1397,6 +1397,7 @@ def backup_restore(
     archive: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="A mas-*.tar.gz backup, or its remote copy (*.enc).")],
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
     key: Annotated[Optional[str], typer.Option("--key", help="Recovery key of an encrypted remote copy (asked when missing).")] = None,
+    force: Annotated[bool, typer.Option("--force", help="Restore even when the checks say Mas would be left broken.")] = False,
 ) -> None:
     """Restore Mas from a backup (current files are kept as *.before-restore)."""
     import tempfile
@@ -1412,28 +1413,47 @@ def backup_restore(
                 sealedfile.decrypt_file(archive, plain, _ask_key(key))
             except (sealedfile.SealError, OSError) as exc:
                 fail(str(exc))
-            _restore(env, plain, yes)
+            _restore(env, plain, yes, force)
         return
-    _restore(env, archive, yes)
+    _restore(env, archive, yes, force)
 
 
-def _restore(env: "Env", archive: Path, yes: bool) -> None:
+def _restore(env: "Env", archive: Path, yes: bool, force: bool = False) -> None:
     from mas import selfbackup
 
     try:
-        info = selfbackup.inspect(archive)
+        info = selfbackup.inspect(archive, env.config)
     except selfbackup.SelfBackupError as exc:
         fail(str(exc))
     console.print(f"Backup of Mas {info.get('version', '?')} made {info.get('created', '?')}: database + {', '.join(info.get('files', [])) or 'no file'}.")
+    for problem in info["problems"]:
+        err_console.print(f"[red]✗[/] {problem}")
+    if info["problems"] and not force:
+        fail("nothing was changed (--force restores it anyway)")
     if not yes:
         typer.confirm("Replace the current database, keys and configuration?", abort=True)
+    # A running Mas keeps the old database open: its journal files (-wal) written after the swap would be applied
+    # to the restored database at the next start. Stop it first, start it again after.
+    state = env.host.run(["systemctl", "is-active", "mas"])
+    running = state is not None and state.returncode == 0
+    if running:
+        console.print("Stopping Mas during the restore…")
+        stopped = env.host.run(["systemctl", "stop", "mas"], timeout=60)
+        if stopped is None or stopped.returncode != 0:
+            fail("Mas could not be stopped: nothing was changed. Stop it, then restore again.")
     try:
         done = selfbackup.restore(env.config, archive)
     except selfbackup.SelfBackupError as exc:
         fail(str(exc))
+    finally:
+        if running:
+            env.host.run(["systemctl", "start", "mas"], timeout=60)
     for path in done:
         console.print(f"[green]✓[/] {path}")
-    console.print(f"Restart Mas to use it: [bold]{restart_hint()}[/]")
+    if running:
+        console.print("[green]✓[/] Mas started again on the restored data")
+    else:
+        console.print(f"Start Mas to use it: [bold]{restart_hint()}[/]")
 
 
 @app.command("self-update")

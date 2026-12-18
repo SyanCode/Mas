@@ -144,9 +144,46 @@ def _read_archive(archive: Path, tmp: str) -> dict:
     return manifest
 
 
-def inspect(archive: str | Path) -> dict:
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", text or "")[:3])
+
+
+def _problems(config: Config | None, tmp: str, manifest: dict) -> list[str]:
+    """What would leave Mas broken after this restore, found before anything is replaced."""
+    out: list[str] = []
+    made, running = _version(str(manifest.get("version", ""))), _version(__version__)
+    if made and running and made > running:
+        out.append(f"made by a newer Mas ({manifest['version']}, this one is {__version__}): its database may not "
+                   "open here. Update Mas first (mas self-update), then restore.")
+    if config is None:
+        return out
+    try:
+        con = sqlite3.connect(f"file:{os.path.join(tmp, 'mas.db')}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT env FROM apps WHERE env IS NOT NULL AND env != '' LIMIT 1").fetchone()
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        row = None  # an older schema without apps: nothing sealed to check
+    if row is None:
+        return out
+    bundled = os.path.join(tmp, "files", "secret.key")
+    source = "the secret key of the backup" if os.path.isfile(bundled) else f"the current key ({config.secret_key_path})"
+    try:
+        key = Path(bundled if os.path.isfile(bundled) else config.secret_key_path).read_text().strip()
+        from cryptography.fernet import Fernet
+        Fernet(key.encode()).decrypt(row[0].encode())
+    except Exception:  # noqa: BLE001 - missing file, bad key, wrong key: all the same for the owner
+        out.append(f"the app variables in this backup cannot be decrypted with {source}: the apps would lose their "
+                   "secrets. Restore the backup that holds its key, or put the right /etc/mas/secret.key back first.")
+    return out
+
+
+def inspect(archive: str | Path, config: Config | None = None) -> dict:
+    """The manifest, plus ``problems``: why restoring it would leave Mas broken (empty when it is fine)."""
     with tempfile.TemporaryDirectory(prefix="mas-restore-") as tmp:
-        return _read_archive(Path(archive), tmp)
+        manifest = _read_archive(Path(archive), tmp)
+        return {**manifest, "problems": _problems(config, tmp, manifest)}
 
 
 def restore(config: Config, archive: str | Path) -> list[str]:

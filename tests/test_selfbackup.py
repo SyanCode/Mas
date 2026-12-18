@@ -160,3 +160,88 @@ def test_a_backup_that_does_not_read_back_never_replaces_the_good_ones(cfg, monk
         selfbackup.create(config, out, keep=1, now=1_700_090_000)
     assert [b["name"] for b in selfbackup.list_backups(out)] == [good.name]  # the good one is still there
     assert not list(out.glob("*.tmp"))
+
+
+def test_restore_refuses_a_backup_that_would_break_mas(tmp_path, monkeypatch):
+    import json
+
+    import server
+    from cryptography.fernet import Fernet
+    from typer.testing import CliRunner
+
+    from mas import envcrypt
+    from mas.cli import app
+
+    monkeypatch.setattr(selfbackup, "CONFIG_PATH", str(tmp_path / "no-config.toml"))
+    fixture = server.build(tmp_path / "srv")
+    key_path = tmp_path / "secret.key"
+    good = Fernet.generate_key().decode()
+    key_path.write_text(good)
+    db_path = tmp_path / "mas.db"
+    db = Database(db_path)
+    db.create_app("shop", name="shop", repo="acme/shop", branch="main", type="node",
+                  env=envcrypt.encrypt_env(Fernet(good.encode()), {"API": "1"}))
+    config = Config(db_path=str(db_path), secret_key_path=str(key_path), github_private_key_path=str(tmp_path / "x.pem"))
+    # a backup made without its key file (older Mas, or the key was not readable)
+    monkeypatch.setattr(selfbackup, "_files", lambda c: {"config.toml": str(tmp_path / "no-config.toml")})
+    archive = selfbackup.create(config, tmp_path / "out")
+    assert selfbackup.inspect(archive, config)["problems"] == []  # the current key reads it
+    key_path.write_text(Fernet.generate_key().decode())  # the key was replaced since
+    problems = selfbackup.inspect(archive, config)["problems"]
+    assert len(problems) == 1 and "cannot be decrypted" in problems[0]
+
+    # the CLI refuses, changes nothing; --force restores
+    (fixture / "commands.json").write_text(json.dumps({"systemctl is-active mas": {"returncode": 0},
+                                                       "systemctl stop mas": {"returncode": 0},
+                                                       "systemctl start mas": {"returncode": 0}}))
+    db.set_setting("hello", "changed")
+    base = ["--fixture", str(fixture), "--db", str(db_path)]
+    monkeypatch.setattr("mas.cli.load_config", lambda host: Config(secret_key_path=str(key_path),
+                                                                   github_private_key_path=str(tmp_path / "x.pem")))
+    run = CliRunner()
+    refused = run.invoke(app, [*base, "backup", "restore", str(archive), "--yes"])
+    assert refused.exit_code != 0 and "cannot be decrypted" in refused.output
+    assert Database(db_path).get_setting("hello") == "changed"
+    done = run.invoke(app, [*base, "backup", "restore", str(archive), "--yes", "--force"])
+    assert done.exit_code == 0, done.output
+    assert "started again" in done.output and Database(db_path).get_setting("hello") is None
+
+
+def test_restore_stops_a_running_mas_and_starts_it_again(tmp_path, monkeypatch):
+    import json
+
+    import server
+    from typer.testing import CliRunner
+
+    from mas.cli import app
+
+    monkeypatch.setattr(selfbackup, "CONFIG_PATH", str(tmp_path / "no-config.toml"))
+    fixture = server.build(tmp_path / "srv")
+    db_path = tmp_path / "mas.db"
+    Database(db_path).set_setting("hello", "world")
+    base = ["--fixture", str(fixture), "--db", str(db_path)]
+    run = CliRunner()
+    assert run.invoke(app, [*base, "backup", "create", "-o", str(tmp_path / "out")]).exit_code == 0
+    (archive,) = (tmp_path / "out").glob("mas-*.tar.gz")
+    Database(db_path).set_setting("hello", "changed")
+
+    (fixture / "commands.json").write_text(json.dumps({"systemctl is-active mas": {"returncode": 0},
+                                                       "systemctl stop mas": {"returncode": 1}}))
+    stuck = run.invoke(app, [*base, "backup", "restore", str(archive), "--yes"])
+    assert stuck.exit_code != 0 and "could not be stopped" in stuck.output
+    assert Database(db_path).get_setting("hello") == "changed"
+
+    (fixture / "commands.json").write_text(json.dumps({"systemctl is-active mas": {"returncode": 0},
+                                                       "systemctl *": {"returncode": 0}}))
+    done = run.invoke(app, [*base, "backup", "restore", str(archive), "--yes"])
+    assert done.exit_code == 0, done.output
+    assert "started again" in done.output and Database(db_path).get_setting("hello") == "world"
+
+
+def test_a_backup_from_a_newer_mas_is_flagged(cfg, monkeypatch):
+    config, db, tmp = cfg
+    monkeypatch.setattr(selfbackup, "__version__", "99.0.0")
+    archive = selfbackup.create(config, tmp / "out")
+    monkeypatch.setattr(selfbackup, "__version__", "1.0.0")
+    problems = selfbackup.inspect(archive, config)["problems"]
+    assert len(problems) == 1 and "newer Mas" in problems[0]

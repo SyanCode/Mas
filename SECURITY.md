@@ -252,6 +252,13 @@ Found by an internal review and fixed:
   for that account is sent to the alert e-mails and webhook, with the address, the browser and what to do. The 30
   latest devices of each account are remembered; the very first sign-in of an account is only remembered. The
   message leaves in its own thread, so a slow mail server never delays a sign-in.
+- **Restoring Mas while it ran**: `mas backup restore` swapped the database under the running service and deleted
+  its `-wal` file; the old process kept writing its journal, which the next start could apply to the restored
+  database. The restore now stops Mas first (systemd or OpenRC), and starts it again after, even when the restore
+  fails; if Mas cannot be stopped, nothing is changed. It also refuses, before touching anything, a backup whose
+  app variables cannot be decrypted with the key that would be in place (an old backup without its
+  `secret.key`, a key replaced since: every app would lose its secrets) and a backup made by a newer Mas.
+  `--force` restores anyway.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.
