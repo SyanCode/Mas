@@ -152,3 +152,19 @@ def test_editor_sees_only_own_sites_in_backoffice(env):
     assert client.get("/api/cms/sites/other/overview").status_code == 404
     assert client.get("/api/cms/activity", params={"app_id": "other"}).json() == []
     assert client.post("/api/cms/sites/other/media/delete", json={"value": "/uploads/a.png"}, headers=eh).status_code == 404
+
+
+def test_media_library_is_capped_by_size_and_per_day(env, monkeypatch):
+    from mas import cms as cms_mod
+    client, db, gh, h = with_drafts(env)
+    url = "/api/cms/sites/site/media?folder=public/uploads&name=a.png"
+    monkeypatch.setattr(cms_mod, "MEDIA_ADDS_PER_DAY", 2)
+    assert [client.post(url, content=PNG, headers=h).status_code for _ in range(3)] == [200, 200, 400]
+    assert "try again tomorrow" in client.post(url, content=PNG, headers=h).json()["detail"]
+    monkeypatch.setattr(cms_mod, "MEDIA_ADDS_PER_DAY", 100)
+    monkeypatch.setattr(cms_mod, "MEDIA_MAX_MB", 0)  # the folder is "full"
+    r = client.post(url, content=PNG, headers=h)
+    assert r.status_code == 400 and "delete unused images first" in r.json()["detail"]
+    monkeypatch.setattr(cms_mod, "MEDIA_MAX_MB", 500)
+    monkeypatch.setattr(cms_mod, "MEDIA_MAX_FILES", 2)  # no sizes known (GitLab): the count still bounds it
+    assert client.post(url, content=PNG, headers=h).status_code == 400

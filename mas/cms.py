@@ -71,6 +71,9 @@ SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SLUG_MAX = 80
 MAX_UPLOAD_KB = 8192
 UPLOAD_TTL = 24 * 3600
+MEDIA_MAX_MB = 500  # an image folder of a site's repository
+MEDIA_MAX_FILES = 1000  # GitHub lists 1000 files of a folder at most
+MEDIA_ADDS_PER_DAY = 300  # (GitLab gives no sizes: there, the count and the day cap bound it)  # images added to a site's library a day
 STAGED_PER_USER = 200  # images uploaded but not yet published, per person
 STAGED_TOTAL = 1024 * 1024 * 1024  # and for everyone together
 COMPAT_TTL = 600  # compatibility of a repository, cached 10 minutes
@@ -1507,6 +1510,25 @@ class CmsManager:
             folders = self._media_dirs(schema)
             if folder not in folders:
                 raise CmsError("unknown image folder")
+            # every image added stays in the repository's history for good, even once deleted: a loop of
+            # additions (a script, an agent) would bloat it forever, so the folder and the day are capped
+            try:
+                present = gh.list_dir(app["installation_id"], app["repo"], folder, head)
+            except GitHubError:
+                present = []  # a folder not created yet
+            if len(present) >= MEDIA_MAX_FILES or \
+                    sum(int(f.get("size") or 0) for f in present) + len(data) > MEDIA_MAX_MB * 1024 * 1024:
+                raise CmsError(f"this image folder is full ({MEDIA_MAX_FILES} images or {MEDIA_MAX_MB} MB): "
+                               "delete unused images first")
+            day, key = time.strftime("%Y-%m-%d"), f"cms_media_adds:{app_id}"
+            try:
+                count = json.loads(self.db.get_setting(key) or "{}")
+            except ValueError:
+                count = {}
+            n = count.get("n", 0) if count.get("day") == day else 0
+            if n >= MEDIA_ADDS_PER_DAY:
+                raise CmsError(f"{MEDIA_ADDS_PER_DAY} images were added to this site today: try again tomorrow")
+            self.db.set_setting(key, json.dumps({"day": day, "n": n + 1}))
             stem = re.sub(r"[^a-z0-9]+", "-", PurePosixPath(name or "image").stem.lower()).strip("-")[:40] or "image"
             file = f"{stem}-{secrets.token_hex(3)}.{ext}"
             result = self._commit(gh, app, {f"{folder}/{file}": data}, "cms(media)", "", f"add {file}", username, head, [])

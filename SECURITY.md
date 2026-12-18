@@ -144,7 +144,9 @@ Found by an internal review and fixed:
   cannot erase last week (Supabase dumps too). Backups of a CMS site made by hand were not limited at all
   (up to 80 MB each): past 60 per site, a new one is refused until old ones are deleted; the copy taken before
   a restore always goes through. Images uploaded in the site editor but never published waited a day with no
-  limit on their number: now 200 per person and 1 GB for everyone. Rescan requests that arrive together now share one scan instead of queuing one each.
+  limit on their number: now 200 per person and 1 GB for everyone. Images added to a site's media library are
+  committed to its repository, where they stay in the history for good: a folder is now capped at 1000 images or
+  500 MB, and a site at 300 additions a day. Rescan requests that arrive together now share one scan instead of queuing one each.
 - A remote copy was never read back: a storage that lost or truncated it, a changed access key or a lost
   recovery key showed only on the day of a restore. Every week Mas downloads the last copy of its own backup,
   decrypts it and checks it as a restore would; a failure is an error on the Health page (and so a host alert).
