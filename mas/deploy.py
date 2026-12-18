@@ -602,6 +602,40 @@ class Deployer:
         if res is None or not res.ok:
             raise DeployError(f"cannot create user {user}: {(res.stderr if res else 'useradd missing').strip()}")
 
+    def web_group(self) -> str | None:
+        """Group of nginx's workers: the ``user`` line of nginx.conf, else the usual names (www-data, nginx, http)."""
+        groups: dict[str, str] = {}
+        for line in (self.host.read_text("/etc/group") or "").splitlines():
+            parts = line.split(":")
+            if len(parts) >= 3:
+                groups.setdefault(parts[0], parts[2])
+        conf = self.host.read_text("/etc/nginx/nginx.conf") or ""
+        m = re.search(r"(?m)^[ \t]*user[ \t]+([A-Za-z0-9_.-]+)(?:[ \t]+([A-Za-z0-9_.-]+))?[ \t]*;", conf)
+        if m:
+            if m.group(2):
+                return m.group(2) if m.group(2) in groups else None
+            for line in (self.host.read_text("/etc/passwd") or "").splitlines():
+                parts = line.split(":")
+                if len(parts) >= 4 and parts[0] == m.group(1):
+                    return next((name for name, gid in groups.items() if gid == parts[3]), None)
+            return None
+        return next((name for name in ("www-data", "nginx", "http", "www") if name in groups), None)
+
+    def _close_releases(self, app_type: ServiceType, paths: AppPaths, user: str, rlog: ReleaseLog) -> None:
+        """Releases readable by the app and nginx only (0750, group of nginx): builds run with the app's secrets,
+        and another app of the server must not read what they left (a Next.js build, a config file). PHP apps
+        share the server's PHP-FPM pool, which runs as its own user: they stay open (0755)."""
+        group = None if app_type == ServiceType.PHP else self.web_group()
+        for rel in self.host.listdir(paths.releases):
+            if rel.startswith("."):
+                continue
+            path = self._r(f"{paths.releases}/{rel}")
+            if group:
+                self._system(rlog, ["chown", f"{user}:{group}", path])
+                self._system(rlog, ["chmod", "750", path])
+            else:
+                self._system(rlog, ["chmod", "755", path])
+
     def _mkdir_public(self, path: str) -> None:
         self.host.makedirs(path)
         self.host.run(["chmod", "755", self._r(path)])
@@ -1256,8 +1290,8 @@ class Deployer:
         self.host.remove(rel)
         self.host.rename(tmp, rel)
         self.db.update_release(release["id"], path=rel)
-        self._system(rlog, ["chmod", "755", self._r(rel)])
         self._system(rlog, ["chown", "-R", f"{user}:{user}", self._r(rel)])
+        self._close_releases(app_type, paths, user, rlog)
 
         for hook in self.before_build:
             hook(app, rel, rlog)

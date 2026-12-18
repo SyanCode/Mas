@@ -173,6 +173,13 @@ Found by an internal review and fixed:
   visitor reaching the server directly could claim `127.0.0.1` and pass the local-only rules). Checked with real
   Caddy 2 and Apache 2.4. Files written before are named on the Health page; `sudo mas front caddy` (or
   `apache`) writes them again.
+- **One app could read another's files.** Builds run with the app's variables (its secrets) and with umask 022,
+  and every release folder was `0755`: the user of any other app on the server (or a compromised dependency in
+  it) could read what a build left behind, such as a Next.js `.next` folder, prerendered pages or a config
+  file. A release is now owned by its app's user and the group of nginx's workers (read from the `user` line of
+  `nginx.conf`, else `www-data`, `nginx` or `http`), mode `0750`: nginx still serves its files, the other apps
+  get *Permission denied* (checked with a real nginx). Every release of the app is closed at its next deploy.
+  PHP apps keep `0755`: they share the server's PHP-FPM pool, which runs as its own user (`apache` on RHEL).
 - **Public routes without an account**: each choice on a site's cookie banner (`/t/k`) added a proof to the
   consent log, kept 13 months, up to 120 a minute per address: a script could fill the database and drown the
   real proofs a regulator may ask for. An address now counts 30 choices a day at most, a site keeps 20,000 proofs

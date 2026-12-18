@@ -992,3 +992,31 @@ def test_a_folder_to_serve_that_is_a_symlink_out_of_the_release_is_refused(env, 
         (Path(argv[-1]) / "public").mkdir()
     rid, ok = deploy_once(env, SHA2)
     assert ok, deployer.log_path("web", rid).read_text()
+
+
+def test_releases_are_closed_to_the_other_apps(env):
+    """Builds run with the app's secrets: a release is readable by the app and nginx's group only (0750)."""
+    from mas.deploy import app_user
+    host, deployer = env["host"], env["deployer"]
+    host.write_text("/etc/group", "root:x:0:\nwww-data:x:33:\nmas-web:x:990:\n")
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+    user = app_user("web")
+    rel = host.real(f"/srv/mas/apps/web/releases/{SHA1}")
+    assert ["chown", f"{user}:www-data", str(rel)] in host.executed
+    assert ["chmod", "750", str(rel)] in host.executed
+    assert ["chmod", "755", str(rel)] not in host.executed
+
+
+def test_web_group_follows_nginx_conf(env):
+    host, deployer = env["host"], env["deployer"]
+    host.write_text("/etc/group", "root:x:0:\nwww-data:x:33:\nnginx:x:101:\nhttp:x:33:\n")
+    assert deployer.web_group() == "www-data"  # `user www-data;` → its primary group (gid 33)
+    host.write_text("/etc/nginx/nginx.conf", "user  nginx nginx;\nevents {}\n")
+    assert deployer.web_group() == "nginx"
+    host.write_text("/etc/nginx/nginx.conf", "#user http;\nevents {}\n")  # Arch: no user line
+    assert deployer.web_group() == "www-data"
+    host.write_text("/etc/group", "root:x:0:\nhttp:x:33:\n")
+    assert deployer.web_group() == "http"
+    host.write_text("/etc/nginx/nginx.conf", "user ghost;\nevents {}\n")  # unknown: releases stay open
+    assert deployer.web_group() is None
