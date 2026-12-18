@@ -71,7 +71,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, manager: 
     async def update(app_id: str, body: UpdateStack, s=Depends(current_session)) -> dict:
         stack_app(app_id)
         return {"release_id": await asyncio.to_thread(call, manager.update, app_id, body.options, body.ports,
-                                                      s.username, body.domain, body.replace_service)}
+                                                      s.username, body.domain, body.replace_service,
+                                                      s.role != "admin" or s.token_id is not None)}
 
     @app.get("/api/apps/{app_id}/stack/logs")
     async def logs(app_id: str, _=Depends(current_session)) -> dict:

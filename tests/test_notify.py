@@ -153,3 +153,38 @@ def test_failed_deployment_mail_carries_release_details_and_log_tail(tmp_path):
     (_, _, msg), = FakeSMTP.sent
     html = msg.get_body(("html",)).get_content()
     assert "abcdef12" in html and "Fix menu" in html and "2 min 5 s" in html and "npm ERR! boom" in html and "step 0<" not in html
+
+
+def test_connections_never_reach_a_private_address_even_after_the_check(monkeypatch):
+    """DNS rebinding: the name passed the check, the connection lands on 127.0.0.1. The socket's real peer decides."""
+    import http.server
+    import threading
+    import urllib.request
+
+    import pytest
+
+    from mas import notify
+
+    class Ok(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"inside")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Ok)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
+    try:
+        url = f"http://localhost:{srv.server_port}/"
+        with pytest.raises(OSError, match="private address 127.0.0.1"):
+            notify.public_opener().open(url, timeout=5)
+        with pytest.raises(OSError):
+            notify._webhook_opener.open(url, timeout=5)
+        assert notify.public_opener(allow_hosts=("localhost",)).open(url, timeout=5).read() == b"inside"
+        from mas.compliance import http_fetch
+        assert http_fetch(url).status == 200  # the address an administrator set may be private
+    finally:
+        srv.shutdown()

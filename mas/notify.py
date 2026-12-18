@@ -8,6 +8,8 @@ administrators set them.
 
 from __future__ import annotations
 
+import functools
+import http.client
 import ipaddress
 import json
 import logging
@@ -72,7 +74,65 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(newurl, code, "webhook redirects are not followed", headers, fp)
 
 
-_webhook_opener = urllib.request.build_opener(_NoRedirect)
+def _check_peer(conn) -> None:
+    """After the connection is made: the address really reached must be public. The name was checked before, but
+    a second DNS answer (rebinding, a TTL of 0) could point it at 127.0.0.1 or the metadata service in between."""
+    if conn.host in conn.mas_allow or urllib.request.getproxies():  # through a proxy, the proxy resolves the name
+        return
+    try:
+        peer = conn.sock.getpeername()[0]
+    except (OSError, AttributeError, IndexError):
+        return
+    if (inside := internal_address(peer)) is not None:
+        conn.sock.close()
+        conn.sock = None
+        raise OSError(f"{conn.host} resolved to the private address {inside}")
+
+
+class _GuardedHTTP(http.client.HTTPConnection):
+    def __init__(self, *args, mas_allow=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.mas_allow = mas_allow
+
+    def connect(self):
+        super().connect()
+        _check_peer(self)
+
+
+class _GuardedHTTPS(http.client.HTTPSConnection):
+    def __init__(self, *args, mas_allow=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.mas_allow = mas_allow
+
+    def connect(self):
+        super().connect()
+        _check_peer(self)
+
+
+class _GuardedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, allow=()):
+        super().__init__()
+        self.allow = tuple(allow)
+
+    def http_open(self, req):
+        return self.do_open(functools.partial(_GuardedHTTP, mas_allow=self.allow), req)
+
+
+class _GuardedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, allow=()):
+        super().__init__()
+        self.allow = tuple(allow)
+
+    def https_open(self, req):
+        return self.do_open(functools.partial(_GuardedHTTPS, mas_allow=self.allow), req, context=self._context)
+
+
+def public_opener(*handlers, allow_hosts=()) -> urllib.request.OpenerDirector:
+    """An opener whose connections only ever reach public addresses (except the names in ``allow_hosts``)."""
+    return urllib.request.build_opener(*handlers, _GuardedHTTPHandler(allow_hosts), _GuardedHTTPSHandler(allow_hosts))
+
+
+_webhook_opener = public_opener(_NoRedirect)
 
 
 def _log_tail(path: str | None, lines: int = 25, limit: int = 4000) -> str:

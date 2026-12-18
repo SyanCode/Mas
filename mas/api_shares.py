@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
+import time
 from collections.abc import Callable
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, Response
@@ -38,6 +39,7 @@ class ShareChange(BaseModel):
 
 
 
+RESUME_WINDOW = 86400  # a download resumed within a day is the same download
 RESUME_RE = re.compile(r"bytes=(\d+)-(\d*)", re.IGNORECASE)
 
 
@@ -47,8 +49,19 @@ def resumed(header: str) -> bool:
     m = RESUME_RE.fullmatch(header.replace(" ", ""))
     return bool(m) and int(m.group(1)) > 0
 
+def resumed_range(header: str, size: int) -> int | None:
+    """Bytes a resuming Range asks for, or None when it is not a resume."""
+    m = RESUME_RE.fullmatch(header.replace(" ", ""))
+    if not m or int(m.group(1)) <= 0:
+        return None
+    end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+    return max(0, end - int(m.group(1)) + 1)
+
+
 def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip: Callable) -> None:
     limiter = auth.RateLimiter(max_hits=8, window_seconds=600)  # wrong passwords per address and share
+    # "address|share" -> (when that address began a counted download, bytes it may still resume for free)
+    started: dict[str, tuple[float, int]] = {}
 
     def public(share_id: str):
         row = shares._raw(db, share_id)
@@ -182,10 +195,22 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip
         if not path.is_file():
             return Response("This link has expired or does not exist.", status_code=404, media_type="text/plain",
                             headers=FILE_HEADERS)
-        # A resumed download (a range that does not start at 0) and a HEAD do not use up a download.
-        first = request.method == "GET" and not resumed(request.headers.get("range", ""))
-        if first and not shares.count_download(db, share_id):
-            return Response("This link has expired or does not exist.", status_code=404, media_type="text/plain",
-                            headers=FILE_HEADERS)
+        # A HEAD, and a resumed download (a range after the first byte) from an address that began a counted
+        # download of this file in the last day, do not use one up, for at most the file's size in bytes: "bytes=1-"
+        # alone fetches all but one byte, as often as anyone likes.
+        now, who, size = time.time(), f"{client_ip(request)}|{share_id}", path.stat().st_size
+        rng = resumed_range(request.headers.get("range", ""), size)
+        when, credit = started.get(who, (0.0, 0))
+        resume = rng is not None and now - when < RESUME_WINDOW and credit >= rng
+        if request.method == "GET" and resume:
+            started[who] = (when, credit - rng)
+        elif request.method == "GET":
+            if not shares.count_download(db, share_id):
+                return Response("This link has expired or does not exist.", status_code=404, media_type="text/plain",
+                                headers=FILE_HEADERS)
+            if len(started) >= 10_000:  # bounded: forget the oldest half
+                for k in sorted(started, key=lambda k: started[k][0])[:5_000]:
+                    del started[k]
+            started[who] = (now, size)
         return FileResponse(path, media_type="application/octet-stream", filename=row["name"],
                             content_disposition_type="attachment", headers=FILE_HEADERS)

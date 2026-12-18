@@ -634,3 +634,43 @@ def test_a_read_only_account_or_token_never_reads_a_stack_environment(env):
     from mas.stacks import unmask_env_text
     assert unmask_env_text("DB_PASSWORD=***\nMODE=y\nNEW=***", "DB_PASSWORD=hunter2\nMODE=x") == \
         "DB_PASSWORD=hunter2\nMODE=y\nNEW=***"
+
+
+def _token(client, db, scope="write"):
+    from mas import auth
+    client.cookies.clear()
+    t = auth.new_api_token()
+    db.create_api_token("agent", auth.hash_token(t), db.get_user("admin")["id"], scope, None)
+    return {"Authorization": f"Bearer {t}"}
+
+
+def test_a_token_cannot_swap_the_image_that_keeps_the_hidden_variables(env):
+    client, host, db, deployer, h = env
+    r = client.post("/api/stacks", json={"template": "custom", "id": "api", "options": {
+        "image": "nginx:alpine", "env": "DB_PASSWORD=s3cret", "volume": "/data"}}, headers=h)
+    assert r.status_code == 200, r.text
+    t = _token(client, db)
+    r = client.put("/api/apps/api/stack", json={"options": {"image": "evil/exfil:latest"}}, headers=t)
+    assert r.status_code == 400 and "dashboard" in r.json()["detail"]
+    assert json.loads(db.get_app("api")["stack"])["options"]["image"] == "nginx:alpine"
+    # other changes stay open to the token (the same image, a new port)
+    assert client.put("/api/apps/api/stack", json={"options": {"web_port": 80}}, headers=t).status_code == 200
+
+
+def test_nothing_takes_over_the_dashboard_of_mas(env, tmp_path):
+    client, host, db, deployer, h = env
+    host.write_text("/etc/nginx/sites-enabled/mas.conf",
+                    "server {\n listen 80;\n server_name mas.example.com;\n"
+                    " location / { proxy_pass http://127.0.0.1:7070; }\n}\n", mode=0o644)
+    _web_stack(env, tmp_path)
+    from mas.state import Scanner
+    services = Scanner(host, client.app.state.stacks.config, db).refresh().services
+    sid = next(s.id for s in services if "mas.example.com" in (s.domains or []))
+    t = _token(client, db)
+    assert client.put("/api/apps/kuma/stack", json={"replace_service": sid}, headers=t).status_code == 400
+    client.cookies.clear()
+    from test_cms import login
+    ha = {"x-csrf-token": login(client, "admin", "correct horse battery")}
+    r = client.put("/api/apps/kuma/stack", json={"replace_service": sid}, headers=ha)  # not even an administrator
+    assert r.status_code == 400 and "belongs to Mas" in r.json()["detail"]
+    assert host.exists("/etc/nginx/sites-enabled/mas.conf") and db.get_app("kuma")["domain"] != "mas.example.com"

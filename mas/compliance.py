@@ -132,10 +132,12 @@ def http_fetch(url: str, follow: bool = True) -> Response:
     """GET a URL (TLS verified), following up to 4 redirects, body capped. Only http(s); the first host is the one
     an administrator configured (it may be on a private network), but a redirect to another host must lead to a
     public address: a site must not make root fetch this server's own services or the cloud metadata."""
-    from mas.notify import internal_address
+    from mas.notify import internal_address, public_opener
 
-    opener = urllib.request.build_opener(_NoRedirect)
     first = urlparse(url).hostname
+    # Checked again at connection time: a name that answers a public address to the check and 127.0.0.1 to the
+    # connection (DNS rebinding) gets no further.
+    opener = public_opener(_NoRedirect, allow_hosts=(first,))
     for _ in range(5):
         parts = urlparse(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:

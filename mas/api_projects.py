@@ -119,6 +119,13 @@ def register(
                 "apps": plan(manifest, project["id"]), "order": deploy_order(manifest),
                 "file": dump_manifest(manifest), "updated_at": project["updated_at"]}
 
+    def no_token(s) -> None:
+        """A project file sets the variables, build and start commands of its apps, and adds existing apps to it:
+        what a token may not change on an app (/api/apps/<id>/env, locked fields), nor create (/api/apps)."""
+        if s.token_id is not None:
+            raise HTTPException(403, "not available with an API token: projects are written from the dashboard "
+                                     "(or synced from their repository)")
+
     def apply(body: SaveProject, actor: str, project_id: str | None = None) -> dict:
         """Record the project, create the apps it lacks, link them, then deploy them in order."""
         try:
@@ -220,6 +227,7 @@ def register(
 
     @app.post("/api/projects")
     async def save_project(body: SaveProject, s=Depends(current_session)) -> dict:
+        no_token(s)
         if body.source:
             check_source(body.source)
         return await asyncio.to_thread(apply, body, s.username)
@@ -230,6 +238,7 @@ def register(
 
     @app.put("/api/projects/{project_id}")
     async def update_project(project_id: str, body: SaveProject, s=Depends(current_session)) -> dict:
+        no_token(s)
         find_project(project_id)
         if body.source:
             check_source(body.source)

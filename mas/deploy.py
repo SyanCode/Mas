@@ -303,6 +303,10 @@ def replacement_plan(host: Host, svc: Service, apps: list[dict]) -> tuple[str, l
     sites = nginx_collector.collect(ScanContext(host))
     chosen = [s for s in sites if set(s.files) & set(svc.nginx_files)]
     files = list(dict.fromkeys(f for s in chosen for f in s.files))
+    from mas.removesite import OWN_FILES
+    own = [f for f in files if OWN_FILES.match(PurePosixPath(f).name)]
+    if own:  # the dashboard of Mas (mas.conf), its maps, its apps: an app taking them over would serve its address
+        raise DeployError(f"{', '.join(own)} belongs to Mas: it cannot be replaced by an app")
     for other in sites:
         shared = set(other.files) & set(files)
         if other not in chosen and shared:

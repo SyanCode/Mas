@@ -180,7 +180,6 @@ TOKEN_WRITABLE = {
     "PATCH /api/wake/{app_id}",
     "PATCH /api/{path:path}",
     "POST /api/agent/apps",
-    "POST /api/apps",
     "POST /api/apps/adopt",
     "POST /api/apps/adopt/preview",
     "POST /api/apps/deploy-all",
@@ -225,7 +224,6 @@ TOKEN_WRITABLE = {
     "POST /api/maintenance/pages",
     "POST /api/maintenance/pages/import",
     "POST /api/nginx/reload",
-    "POST /api/projects",
     "POST /api/projects/read",
     "POST /api/projects/validate",
     "POST /api/projects/{project_id}/deploy",
@@ -263,12 +261,19 @@ TOKEN_WRITABLE = {
     "PUT /api/containers/{name}/memory",
     "PUT /api/deploy/freeze",
     "PUT /api/folders/items",
-    "PUT /api/projects/{project_id}",
     "PUT /api/services/{service_id}/mail-filters/{address}",
     "PUT /api/supabase/components",
     "PUT /api/supabase/studio-access",
     "PUT /api/wake/{app_id}",
     "PUT /api/{path:path}",
+}
+
+
+# Open by path, refused to tokens inside the handler (the route also serves the dashboard): checked below.
+TOKEN_REFUSED_IN_HANDLER = {
+    "POST /api/apps",
+    "POST /api/projects",
+    "PUT /api/projects/{project_id}",
 }
 
 
@@ -285,5 +290,21 @@ def _token_writable_routes(app) -> set[str]:
 def test_every_route_open_to_tokens_was_reviewed(env):
     client, _db, _uid = env
     found = _token_writable_routes(client.app)
-    new = sorted(found - TOKEN_WRITABLE)
+    new = sorted(found - TOKEN_WRITABLE - TOKEN_REFUSED_IN_HANDLER)
     assert not new, f"classify these routes (TOKEN_WRITABLE here, or API_TOKEN_FORBIDDEN in mas/auth.py): {new}"
+
+
+def test_routes_refused_in_their_handler_really_refuse_tokens(env):
+    """A project file sets the variables and commands of its apps: a token writing one could read any app's secrets
+    (NODE_OPTIONS added to an existing app) or run any build command (a new app), so it gets 403 like /api/apps."""
+    client, db, uid = env
+    h = make(db, uid, "create")
+    db.create_app("shop", name="shop", repo="acme/shop", branch="main", type="node", mode="managed",
+                  domain="shop.example.com")
+    grab = {"manifest": {"name": "Grab", "apps": [{"id": "shop", "repo": "acme/shop",
+                                                    "env": {"NODE_OPTIONS": "--import=data:text/javascript,1"}}]}}
+    assert "POST /api/apps" in TOKEN_REFUSED_IN_HANDLER
+    assert client.post("/api/apps", headers=h, json={}).status_code in (403, 422)
+    assert client.post("/api/projects", headers=h, json=grab).status_code == 403
+    assert client.put("/api/projects/grab", headers=h, json=grab).status_code == 403
+    assert db.get_app("shop").get("project") is None and db.get_project("grab") is None

@@ -138,6 +138,26 @@ looked at). `GET /api/platform` is read-only and needs a signed-in session or a 
 
 Found by an internal review and fixed:
 
+- **Projects and write tokens**: `POST /api/projects` and `PUT /api/projects/<id>` were open to a write token. A
+  project file sets the variables, build and start commands of its apps and pulls existing apps in, so a token
+  could add `NODE_OPTIONS` to any app (running its own code with that app's secrets) or create an app with any
+  build command on any repository the GitHub App sees, past `/api/apps` and the allowed-repository list. Both
+  routes now refuse tokens (syncing from the project's recorded repository stays open: that file is the
+  repository's, like its code). `tests/test_api_tokens.py` keeps a list of routes refused inside their handler and
+  checks each one really answers 403.
+- **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
+  folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
+  change the image, nor make a service take over a site.
+- **No app or service can take over the dashboard of Mas**: replacing a site refused nothing about Mas's own
+  nginx files, so a service could take `mas.conf` and serve the dashboard's address (and collect the
+  administrators' passwords). Mas's files (`mas.conf`, its maps, its apps) are now refused, for everyone.
+- **Shared files**: `Range: bytes=1-` fetched all but one byte without using a download. A resumed download is now
+  free only for an address that began a counted one in the last day, and for at most the file's size.
+- **DNS rebinding** against the webhooks and the compliance, SEO and uptime checks: a name was checked by one
+  DNS answer and connected to by another, so a name answering a public address first and `127.0.0.1` (or the
+  cloud metadata address) right after reached this server's own services. The address the socket actually
+  connected to is now checked too, and the connection is dropped when it is private (only the site address an
+  administrator set may be private; a proxy set in the environment resolves names itself).
 - **An editor could undo an administrator's backup restore** (Changes → Undo needs only the publish right): the
   undo rewrote every file of the restore, `mas.cms.json` included, and that file decides which files and folders
   editors may write, so an editor could bring back an older, wider structure. Undoing a backup restore or any

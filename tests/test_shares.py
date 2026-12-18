@@ -58,9 +58,20 @@ def test_resume_with_a_range_keeps_the_count(env):
     client, db, _, admin = env
     item = share(client, admin)
     anonymous = TestClient(client.app)
+    assert anonymous.get(f"{item['url_path']}/file").status_code == 200  # the download starts: counted
     r = anonymous.get(f"{item['url_path']}/file", headers={"Range": "bytes=1000-1999"})
     assert r.status_code == 206 and r.content == DATA[1000:2000]
-    assert shares.get(db, item["id"])["downloads"] == 0
+    assert shares.get(db, item["id"])["downloads"] == 1  # the same address resuming: not counted again
+
+
+def test_a_range_alone_is_not_a_free_download(env):
+    client, db, _, admin = env
+    item = share(client, admin, max_downloads=2)
+    anonymous = TestClient(client.app)
+    # "bytes=1-" again and again: the first is counted, the next resumes once for free, the third is counted…
+    codes = [anonymous.get(f"{item['url_path']}/file", headers={"Range": "bytes=1-"}).status_code for _ in range(5)]
+    assert codes == [206, 206, 206, 404, 404]  # two downloads allowed: the link closes with the second
+    assert shares.get(db, item["id"])["downloads"] == 2
 
 
 def test_password(env):

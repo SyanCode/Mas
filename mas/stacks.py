@@ -1086,12 +1086,18 @@ class StackManager:
         return {"id": app_id, "release_id": self.deployer.enqueue(app_id, "create", actor)}
 
     def update(self, app_id: str, options: dict, ports: dict, actor: str, domain: str | None = None,
-               replace_service: str | None = None) -> int:
+               replace_service: str | None = None, masked: bool = False) -> int:
+        """``masked``: the caller sees the environment as *** (an API token): it may not change the image the
+        service runs, which keeps that environment and the data, nor make it take over a site."""
         app = self.db.get_app(app_id)
         template, spec = self.template_of(app)
         if isinstance(options.get("env"), str):
             options = {**options, "env": unmask_env_text(options["env"], (spec.get("options") or {}).get("env", ""))}
         checked = check_options(template, options, spec.get("options"))
+        if masked and template.id == "custom" and checked["image"] != (spec.get("options") or {}).get("image"):
+            raise StackError("the image of a service keeps its variables and data: change it from the dashboard")
+        if masked and (replace_service or "").strip():
+            raise StackError("taking over a site is done from the dashboard")
         own = {int(v) for v in spec.get("ports", {}).values()}
         published = self.check_ports(template, {**spec.get("ports", {}), **ports}, checked, own)
         moved = self._new_domain(app, (domain or "").strip().lower() or None, (replace_service or "").strip() or None)
