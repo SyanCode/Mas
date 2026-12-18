@@ -319,10 +319,12 @@ def check_platform(host: Host) -> list[Check]:
     out = []
     init = detect_init(host)
     if init == "openrc":
-        out.append(Check("info", "platform", "OpenRC: apps with a process are not deployed",
-                         "Discovery, actions, logs, ready-made services and static / PHP sites work on OpenRC; "
-                         "Node, Next.js and Python apps run as systemd units.",
-                         "Run them as a ready-made service (container), or use a systemd distribution."))
+        out.append(Check("info", "platform", "OpenRC: apps run without systemd's sandbox",
+                         "Node, Next.js and Python apps run under supervise-daemon (/etc/init.d/mas-app-*), as "
+                         "their own user, with memory limits through cgroups, but without the read-only system, "
+                         "private /tmp and other protections systemd adds.",
+                         "Use a systemd distribution for apps you do not trust, or run them as a ready-made "
+                         "service (container)."))
     if host.exists("/sys/fs/cgroup") and not host.exists("/sys/fs/cgroup/cgroup.controllers") \
             and host.is_dir("/sys/fs/cgroup/memory"):
         out.append(Check("info", "platform", "cgroup v1: only Mas apps are measured",

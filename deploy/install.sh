@@ -119,7 +119,7 @@ case "$FAMILY" in
     alpine)
         # iproute2 gives `ss` (Mas reads /proc/net without it), procps `pgrep`, tar a GNU tar for the copy below.
         # shellcheck disable=SC2086
-        apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar $NEED >/dev/null ;;
+        apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar shadow runuser $NEED >/dev/null ;;
 esac
 PYTHON=""
 for candidate in python3.13 python3.12 python3.11 python3; do

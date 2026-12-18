@@ -2306,7 +2306,6 @@
   "{init}: services listed, started, stopped and enabled at boot.": "{init} : services listés, démarrés, arrêtés et lancés au démarrage.",
   "No supported init system found (systemd or OpenRC).": "Aucun système d'init pris en charge (systemd ou OpenRC).",
   "Apps from GitHub and GitLab run as hardened systemd units.": "Les apps de GitHub et GitLab tournent en unités systemd durcies.",
-  "Apps with a process need systemd. Static and PHP sites, ready-made services and health checks work.": "Les apps avec un processus demandent systemd. Sites statiques et PHP, services prêts à l'emploi et contrôles de santé fonctionnent.",
   "nginx serves the sites Mas creates.": "nginx sert les sites que Mas crée.",
   "nginx is not installed.": "nginx n'est pas installé.",
   "{engine} through {socket}.": "{engine} via {socket}.",
@@ -2320,5 +2319,7 @@
   "HAProxy and Traefik routes are read: the apps behind them get their domains.": "Les routes HAProxy et Traefik sont lues : les apps derrière reçoivent leurs domaines.",
   "{n} feature(s) unavailable": "{n} fonction(s) indisponible(s)",
   "Every feature works here": "Toutes les fonctions marchent ici",
-  "Packages: {pm} · firewall: {fw} · cgroup: {cg}": "Paquets : {pm} · pare-feu : {fw} · cgroup : {cg}"
+  "Packages: {pm} · firewall: {fw} · cgroup: {cg}": "Paquets : {pm} · pare-feu : {fw} · cgroup : {cg}",
+  "Deploying apps needs systemd or OpenRC. Discovery and health checks work.": "Déployer des apps demande systemd ou OpenRC. La découverte et les contrôles de santé fonctionnent.",
+  "Apps from GitHub and GitLab run under supervise-daemon, as their own user, without systemd's sandbox.": "Les apps de GitHub et GitLab tournent sous supervise-daemon, avec leur propre utilisateur, sans le bac à sable de systemd."
 }

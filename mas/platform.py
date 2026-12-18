@@ -255,12 +255,12 @@ def features(info: PlatformInfo, host) -> list[Feature]:
                  "openrc": "OpenRC: services listed and driven with rc-service / rc-update."}.get(
                     info.init, "No supported init system found (systemd or OpenRC)."),
                 None if info.init in ("systemd", "openrc") else "Mas needs systemd or OpenRC."),
-        Feature("deploy", info.init == "systemd",
-                "Apps from GitHub / GitLab run as generated systemd units." if info.init == "systemd" else
-                "Deploying apps needs systemd (each app is a hardened systemd unit); discovery, actions, "
-                "ready-made services and health checks work without it.",
-                None if info.init == "systemd" else "Use a systemd distribution for deployments, or run apps in "
-                "ready-made services (containers)."),
+        Feature("deploy", info.init in ("systemd", "openrc"),
+                {"systemd": "Apps from GitHub / GitLab run as generated, hardened systemd units.",
+                 "openrc": "Apps from GitHub / GitLab run under supervise-daemon (/etc/init.d/mas-app-*), as their "
+                           "own user, without systemd's sandbox."}.get(
+                    info.init, "Deploying apps needs systemd or OpenRC; discovery and health checks work without."),
+                None if info.init in ("systemd", "openrc") else "Use a systemd or OpenRC distribution."),
         Feature("nginx", "nginx" in info.web_servers,
                 "nginx serves the sites Mas creates." if "nginx" in info.web_servers else "nginx is not installed.",
                 None if "nginx" in info.web_servers else f"{install} nginx"),

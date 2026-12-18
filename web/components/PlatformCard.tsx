@@ -31,8 +31,9 @@ export function PlatformCard() {
       case "discovery": return t("Sites, ports, processes and containers are read on every Linux system.");
       case "init": return f.ok ? t("{init}: services listed, started, stopped and enabled at boot.", { init: info.init })
         : t("No supported init system found (systemd or OpenRC).");
-      case "deploy": return f.ok ? t("Apps from GitHub and GitLab run as hardened systemd units.")
-        : t("Apps with a process need systemd. Static and PHP sites, ready-made services and health checks work.");
+      case "deploy": return !f.ok ? t("Deploying apps needs systemd or OpenRC. Discovery and health checks work.")
+        : info.init === "openrc" ? t("Apps from GitHub and GitLab run under supervise-daemon, as their own user, without systemd's sandbox.")
+        : t("Apps from GitHub and GitLab run as hardened systemd units.");
       case "nginx": return f.ok ? t("nginx serves the sites Mas creates.") : t("nginx is not installed.");
       case "containers": return f.ok ? t("{engine} through {socket}.", { engine: info.container_engine ?? "Docker", socket: info.container_socket ?? "" })
         : t("No Docker or Podman: ready-made services and Supabase are off.");

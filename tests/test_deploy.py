@@ -830,3 +830,52 @@ def test_php_fpm_sockets_of_every_distribution(env):
     host.makedirs("/run/php")
     host.write_text("/run/php/php8.3-fpm.sock", "")  # Debian / Ubuntu first
     assert deployer._fpm_socket() == "/run/php/php8.3-fpm.sock"
+
+
+def test_openrc_runs_apps_under_supervise_daemon(env):
+    """On OpenRC, an app instance is an /etc/init.d script run by supervise-daemon as the app's user."""
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host._init = "openrc"
+    deployer.health_check = lambda url, h, t: (True, "HTTP 200")
+    db.update_app("web", type="node", extra_ports=json.dumps([7101]),
+                  resources=json.dumps({"memory_mb": 512}))
+    fernet = load_fernet(host, env["config"].secret_key_path)
+    db.update_app("web", env=encrypt_env(fernet, {"API_KEY": "it's $(reboot) `id`"}))
+
+    def scripts(argv, cwd, env_vars):
+        if argv[:2] == ["git", "clone"]:
+            (Path(argv[-1]) / "package.json").write_text(json.dumps({"scripts": {"start": "node server.js --port $PORT"}}))
+
+    host.stream_hooks.append(scripts)
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+
+    assert not host.exists("/etc/systemd/system/mas-app-web.service")
+    script = host.read_text("/etc/init.d/mas-app-web")
+    assert script.startswith("#!/sbin/openrc-run\n") and "supervisor=supervise-daemon" in script
+    assert "_mas_exec='exec node server.js --port $PORT'" in script  # expanded by the app's shell, not by root
+    assert """command_args='-c "$_mas_exec"'""" in script
+    assert "command_user='mas-web:mas-web'" in script and "directory='/srv/mas/apps/web/current'" in script
+    assert "\tPORT=7100\n" in script and "memory.max 512M" in script and "--max-old-space-size=384" in script
+    assert "\tPORT=7101\n" in host.read_text("/etc/init.d/mas-app-web.2")
+    assert host.real("/etc/init.d/mas-app-web").stat().st_mode & 0o777 == 0o755
+    # the variables are sourced by root: single-quoted, nothing can run
+    assert host.read_text("/etc/mas/apps/web.env.sh") == "API_KEY='it'\\''s $(reboot) `id`'\n"
+    assert ["rc-update", "add", "mas-app-web", "default"] in [host._argv(a) for a in host.executed]
+    assert ["rc-service", "mas-app-web.2", "restart"] in [host._argv(a) for a in host.executed]
+
+    # scaled down: the second script goes away; removed: everything does
+    db.update_app("web", extra_ports="[]")
+    rid, ok = deploy_once(env, SHA2)
+    assert ok, deployer.log_path("web", rid).read_text()
+    assert not host.exists("/etc/init.d/mas-app-web.2") and host.exists("/etc/init.d/mas-app-web")
+    deployer.remove_app("web")
+    assert not host.exists("/etc/init.d/mas-app-web") and not host.exists("/etc/mas/apps/web.env.sh")
+
+
+def test_shell_env_file_refuses_odd_names():
+    from mas.envcrypt import EnvError, shell_env_file
+    assert shell_env_file({"A": "x'y"}) == "A='x'\\''y'\n"
+    for bad in ({"A-B": "1"}, {"1A": "1"}, {"A": "x\ny"}):
+        with pytest.raises(EnvError):
+            shell_env_file(bad)

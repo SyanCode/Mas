@@ -101,7 +101,8 @@ def test_detect_alpine_with_podman(tmp_path):
     assert info["container_engine"] == "podman" and info["container_socket"] == "/run/podman/podman.sock"
     assert {"nginx", "haproxy"} <= set(info["web_servers"])
     feats = {f["key"]: f for f in info["features"]}
-    assert feats["init"]["ok"] and not feats["deploy"]["ok"] and feats["containers"]["ok"]
+    assert feats["init"]["ok"] and feats["deploy"]["ok"] and "supervise-daemon" in feats["deploy"]["detail"]
+    assert feats["containers"]["ok"]
     assert info["supported"] is True
 
 
@@ -111,7 +112,7 @@ def test_podman_socket_is_used_for_the_docker_api(tmp_path):
     assert not _alpine(tmp_path / "b", podman=False).has_docker()
 
 
-def test_health_says_openrc_does_not_deploy_processes(tmp_path):
+def test_health_says_openrc_apps_have_no_sandbox(tmp_path):
     titles = [c.title for c in check_platform(_alpine(tmp_path))]
     assert any("OpenRC" in t for t in titles)
 

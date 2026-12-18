@@ -55,6 +55,22 @@ def parse_env(text: str) -> dict[str, str]:
     return env
 
 
+SHELL_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def shell_env_file(env: dict[str, str]) -> str:
+    """Environment for an OpenRC service script, which sources it as root: every value single-quoted (no expansion,
+    no command substitution), keys plain shell names."""
+    lines = []
+    for key, value in sorted(env.items()):
+        if not SHELL_KEY_RE.match(key):
+            raise EnvError(f"{key}: not a valid variable name")
+        if "\n" in value or "\r" in value or "\0" in value:
+            raise EnvError(f"{key}: multi-line values are not supported")
+        lines.append(f"{key}='" + value.replace("'", "'\\''") + "'")
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
 def systemd_env_file(env: dict[str, str]) -> str:
     """EnvironmentFile= content: double-quoted values, \\ and " escaped."""
     lines = []

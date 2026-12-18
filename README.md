@@ -734,8 +734,9 @@ feature of Mas with ✓ or ✗ and the command that brings what is missing.
 - **OpenRC** (Alpine, Gentoo, Artix): started services are listed with their command, user, folder, pid and log file
   (`output_log` of their script, `/var/log/<name>.log`, or their lines of `/var/log/messages`), and can be started,
   stopped, restarted, reloaded, enabled or disabled at boot. Reloads of nginx, Apache and Caddy go through
-  `rc-service`. Static and PHP sites deploy; Node, Next.js and Python apps need systemd: run them as a ready-made
-  service (container) there.
+  `rc-service`. Every kind of app deploys: Node, Next.js and Python apps get an `/etc/init.d/mas-app-<id>` script
+  run by `supervise-daemon` (restarted when they stop, output in `/var/log/mas/mas-app-<id>.log`, memory limit through
+  `rc_cgroup_settings`), as their own user but without systemd's sandbox.
 - **Podman**: its Docker-compatible socket (`systemctl enable --now podman.socket`) is used like Docker's, and the
   `docker` commands of Mas run as `podman` when Docker is not installed (`podman compose` for ready-made services).
 - **No `ss`** (BusyBox, minimal images): listening ports and unix sockets are read from `/proc/net`.
@@ -1039,8 +1040,8 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
   `ProxyPass` / `reverse_proxy`, PHP-FPM, files, certificates and logs) and reloaded after their configuration test.
   When one of them must keep ports 80/443, `sudo mas front caddy` (or `apache`) puts nginx behind it: see
   *Behind Caddy or Apache*.
-- Distributions other than Debian/Ubuntu are installed by the same script but tested less. On OpenRC (Alpine), apps with
-  a process are not deployed (they are hardened systemd units), the update from the dashboard needs `systemd-run`
+- Distributions other than Debian/Ubuntu are installed by the same script but tested less. On OpenRC (Alpine), apps run
+  without systemd's sandbox (read-only system, private `/tmp`…), the update from the dashboard needs `systemd-run`
   (use `sudo mas self-update`), and services are not sandboxed like `mas.service`. runit, s6 and WSL without systemd are
   not supported.
 - Administrator accounts are created on the server; no 2FA recovery codes yet (`sudo mas user 2fa-reset`).
@@ -1107,7 +1108,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **SXN Mail**: a ready-made mail server built for Mas (Postfix, Dovecot, Rspamd) with its own webmail and admin: domains with the DNS records to create, mailboxes, aliases, mailboxes shared between people who each keep their own password, an activity log; plus a read-only inspection of an existing poste.io server and its import (domains, mailboxes with their current passwords, mail with flags and UIDs, DKIM keys with their selector, redirections, Sieve filters), poste.io itself left untouched (stop it, then *Do not start at boot* on its container so a reboot does not give it the mail ports back); a read-only comparison (messages and UIDVALIDITY per folder, password hashes) and a test message through Postfix, Rspamd and Sieve check the result. Its images are built on the server from the SXNMail repository through the GitHub App: no registry, no token to create.
 - [x] **Mail filters**: spam to Junk and folders by sender, recipient or subject for docker-mailserver mailboxes, from the API and MCP (`mail_filters`, `set_mail_filters`), applied without a restart, never over a script Mas did not write.
 - [x] **DNS without an app**: read and write A, AAAA, CNAME and TXT records on any connected zone from the API and MCP (`dns_zones`, `dns_records`, `set_dns_record`), including `_dmarc` / `_domainkey` names; TXT values kept side by side, one SPF / DMARC / DKIM per name, nothing deleted.
-- [x] **Other systems**: OpenRC (Alpine, Gentoo, Artix) besides systemd: services detected, driven and logged, `systemctl` commands of Mas translated to `rc-service` / `rc-update`, Alpine installer with `/etc/init.d/mas`; Podman besides Docker (its Docker-compatible socket and CLI); listening ports read from `/proc/net` when `ss` is missing; HAProxy and Traefik routes (file provider and container labels) give their apps a domain; `mas platform`, `GET /api/platform` and a *This server* card on the Health page say what works on the machine and how to get the rest.
+- [x] **Other systems**: OpenRC (Alpine, Gentoo, Artix) besides systemd: services detected, driven and logged, `systemctl` commands of Mas translated to `rc-service` / `rc-update`, Alpine installer with `/etc/init.d/mas`; Node, Next.js and Python apps deployed there under `supervise-daemon`; Podman besides Docker (its Docker-compatible socket and CLI); listening ports read from `/proc/net` when `ss` is missing; HAProxy and Traefik routes (file provider and container labels) give their apps a domain; `mas platform`, `GET /api/platform` and a *This server* card on the Health page say what works on the machine and how to get the rest.
 - [x] **Security review (December 2026)**: an API token can no longer join a server to the cluster or copy an app to one (both send secrets), change the SMTP server or a site's notification targets, upload or restore a CMS backup, change build or start commands (they run with the app's variables) or create an app outside `/api/agent/apps`; build logs hide the app's variables; restored site rules and maintenance states are checked again before reaching nginx; webhooks never reach a private address nor follow a redirect; `X-Real-IP` is believed only from the web server's own connection; the SMTP password is dropped when the server changes; Supabase Studio refuses networks wider than /8.
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 

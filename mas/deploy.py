@@ -46,7 +46,7 @@ from mas.config import Config
 from mas.db import Database
 from mas.dns import server_ips
 from mas.domains import check_app, describe
-from mas.envcrypt import EnvError, decrypt_env, load_fernet, systemd_env_file
+from mas.envcrypt import EnvError, decrypt_env, load_fernet, shell_env_file, systemd_env_file
 from mas.health import _resolve
 from mas.github import GitHubApp, GitHubError, git_auth_env
 
@@ -132,8 +132,31 @@ def unit_name(app_id: str) -> str:
     return f"mas-app-{app_id}.service"
 
 
-def unit_path(app_id: str) -> str:
-    return f"/etc/systemd/system/{unit_name(app_id)}"
+def unit_path(app_id: str, init: str = "systemd") -> str:
+    return unit_file(unit_name(app_id), init)
+
+
+def unit_file(unit: str, init: str = "systemd") -> str:
+    """Where the service of an app instance is defined: a systemd unit, or on OpenRC an /etc/init.d script named
+    like the unit without ``.service`` (``rc-service mas-app-blog restart``)."""
+    if init == "openrc":
+        return f"/etc/init.d/{unit.removesuffix('.service')}"
+    return f"/etc/systemd/system/{unit}"
+
+
+def extra_unit_glob(app_id: str, init: str = "systemd") -> str:
+    """Files of the instances after the first (``mas-app-<id>.<n>``)."""
+    return f"/etc/init.d/mas-app-{app_id}.*" if init == "openrc" else f"/etc/systemd/system/mas-app-{app_id}.*.service"
+
+
+def shell_env_path(app_id: str) -> str:
+    """The app's variables for its OpenRC script (sourced by root, every value single-quoted)."""
+    return f"{ENV_DIR}/{app_id}.env.sh"
+
+
+def app_log(unit: str) -> str:
+    """Output of an app instance on OpenRC (systemd keeps it in the journal)."""
+    return f"/var/log/mas/{unit.removesuffix('.service')}.log"
 
 
 # Where nginx sites live. Debian and Ubuntu: a file in sites-available, enabled by a link in sites-enabled. The other
@@ -433,11 +456,6 @@ class Deployer:
             raise DeployError(f"unknown app {app_id}")
         if missing := pending_env(app):
             raise PendingEnvError(app_id, missing)
-        if (app.get("mode") == "managed" and app.get("type") in ("nextjs", "node", "python")
-                and self.host.init_system == "openrc"):
-            raise DeployError("this server runs OpenRC: apps with a process (Node, Next.js, Python) run as systemd "
-                              "units and need systemd. Static and PHP sites deploy; run the others as a ready-made "
-                              "service (container).")
         rid = self.db.create_release(app_id, trigger, actor, sha)
         if rollback_to is not None:
             target = self.db.get_release(rollback_to)
@@ -615,9 +633,13 @@ class Deployer:
         else:
             rlog.line("nothing to build")
 
-    def _exec_start(self, app: dict, app_type: ServiceType, current: str, release: str | None = None) -> str:
+    def _exec_start(self, app: dict, app_type: ServiceType, current: str, release: str | None = None,
+                    shell: bool = False) -> str:
+        """The command starting the app: a systemd ExecStart value, or with ``shell`` a plain shell command
+        (OpenRC runs it with /bin/sh -c "exec …")."""
+        quote = (lambda c: c) if shell else templates.systemd_quote
         if app.get("start_command"):
-            return templates.systemd_quote(app["start_command"])
+            return quote(app["start_command"])
         if app_type == ServiceType.NEXTJS and self.host.exists(f"{release or current}/.next/standalone/server.js"):
             # about half the memory of next start: no full node_modules loaded (HOSTNAME and PORT come from the unit)
             return f"{shutil.which('node') or '/usr/bin/node'} {current}/.next/standalone/server.js"
@@ -629,7 +651,7 @@ class Deployer:
             start = scripts.get("start")
             if (isinstance(start, str) and start.strip() and not CONTROL_RE.search(start)
                     and not scripts.get("prestart") and not scripts.get("poststart")):
-                return templates.systemd_quote(start.strip())
+                return quote(start.strip())
             if release and not start and not self.host.exists(f"{release}/server.js"):
                 raise DeployError("nothing to start: package.json has no start script (and there is no server.js). "
                                   "A site that only builds pages is a static app: set the type to static and the "
@@ -649,7 +671,8 @@ class Deployer:
 
     def _drop_units(self, app: dict, rlog: ReleaseLog) -> None:
         """Units left by a former type (the app was node, it is static now): stopped and removed."""
-        paths = [unit_path(app["id"]), *self.host.glob(f"/etc/systemd/system/mas-app-{app['id']}.*.service")]
+        init = self.host.init_system
+        paths = [unit_path(app["id"], init), *self.host.glob(extra_unit_glob(app["id"], init))]
         for path in [p for p in paths if self.host.exists(p)]:
             unit = PurePosixPath(path).name
             self.host.run(["systemctl", "disable", "--now", unit], timeout=120)
@@ -660,7 +683,7 @@ class Deployer:
 
     def _stop_unit(self, app: dict, rlog: ReleaseLog) -> None:
         for unit, _ in app_instances(app):
-            if self.host.exists(f"/etc/systemd/system/{unit}"):
+            if self.host.exists(unit_file(unit, self.host.init_system)):
                 rlog.line(f"stopping {unit} (not needed for a static site)")
                 self.host.run(["systemctl", "disable", "--now", unit], timeout=120)
 
@@ -674,8 +697,11 @@ class Deployer:
     def _remove_extra_units(self, app_id: str, keep: set[str], rlog: ReleaseLog | None) -> list[str]:
         """Units of instances that are not configured anymore (scaled down)."""
         removed = []
-        for path in self.host.glob(f"/etc/systemd/system/mas-app-{app_id}.*.service"):
+        init = self.host.init_system
+        for path in self.host.glob(extra_unit_glob(app_id, init)):
             unit = PurePosixPath(path).name
+            if init == "openrc":
+                unit += ".service"
             if unit in keep:
                 continue
             self.host.run(["systemctl", "disable", "--now", unit], timeout=120)
@@ -690,11 +716,14 @@ class Deployer:
                       workdir: str | None = None) -> None:
         self.host.makedirs(ENV_DIR, mode=0o700)
         self.host.write_text(env_file(app["id"]), systemd_env_file(env), mode=0o600)
+        if self.host.init_system == "openrc":
+            self.host.write_text(shell_env_path(app["id"]), shell_env_file(env), mode=0o600)
         instances = app_instances(app)
         changed = self._write_units(app, app_type, paths, workdir, rlog)
         if changed:
             self._system(rlog, ["systemctl", "daemon-reload"])
-            self._system(rlog, ["systemctl", "enable", *(u for u, _ in instances)])
+            for unit, _ in instances:  # one at a time: rc-update takes a single service
+                self._system(rlog, ["systemctl", "enable", unit])
         # One instance at a time: nginx sends the traffic to the others meanwhile.
         for i, (unit, port) in enumerate(instances):
             rlog.step(f"Restarting {unit}" + (f" ({i + 1}/{len(instances)})" if len(instances) > 1 else ""))
@@ -707,19 +736,30 @@ class Deployer:
         """The unit file of every instance (and none for instances not configured anymore)."""
         instances = app_instances(app)
         changed = bool(self._remove_extra_units(app["id"], {u for u, _ in instances}, rlog))
+        init = self.host.init_system
         for unit, port in instances:
             one = {**app, "port": port}
-            content = templates.unit(
-                app["id"], app["repo"], app_user(app["id"]), paths.current, env_file(app["id"]),
-                port, self._unit_path(app_type, paths.current),
-                self._exec_start(one, app_type, paths.current, workdir), app.get("bind") or "127.0.0.1",
-                app_resources(app).get("memory_mb"), app_type in (ServiceType.NODE, ServiceType.NEXTJS),
-            )
-            path = f"/etc/systemd/system/{unit}"
+            bind = app.get("bind") or "127.0.0.1"
+            memory = app_resources(app).get("memory_mb")
+            node = app_type in (ServiceType.NODE, ServiceType.NEXTJS)
+            if init == "openrc":
+                self.host.makedirs("/var/log/mas", mode=0o755)
+                content = templates.openrc_unit(
+                    app["id"], app["repo"], app_user(app["id"]), paths.current, shell_env_path(app["id"]), port,
+                    self._unit_path(app_type, paths.current),
+                    self._exec_start(one, app_type, paths.current, workdir, shell=True), app_log(unit), bind,
+                    memory, node)
+            else:
+                content = templates.unit(
+                    app["id"], app["repo"], app_user(app["id"]), paths.current, env_file(app["id"]),
+                    port, self._unit_path(app_type, paths.current),
+                    self._exec_start(one, app_type, paths.current, workdir), bind, memory, node,
+                )
+            path = unit_file(unit, init)
             if self.host.read_text(path) != content:
                 rlog.line(f"writing {path}")
                 self.host.backup(path)
-                self.host.write_text(path, content)
+                self.host.write_text(path, content, mode=0o755 if init == "openrc" else 0o644)
                 changed = True
         return changed
 
@@ -1348,7 +1388,7 @@ class Deployer:
             raise DeployError(f"unknown app {app_id}")
         done = []
         if app["mode"] == "managed":
-            unit = unit_path(app_id)
+            unit = unit_path(app_id, self.host.init_system)
             if self.host.exists(unit):
                 self.host.run(["systemctl", "disable", "--now", unit_name(app_id)], timeout=120)
                 self.host.backup(unit)
@@ -1376,6 +1416,7 @@ class Deployer:
                 done.append(f"removed {available}")
         if app["mode"] == "managed":
             self.host.remove(env_file(app_id))
+            self.host.remove(shell_env_path(app_id))
             if purge_files:
                 self.host.remove(app_paths(self.config, app_id).base)
                 done.append("removed release files")

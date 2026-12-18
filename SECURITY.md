@@ -122,6 +122,13 @@ OpenRC service go through the same allow-list as systemd units. `/etc/init.d/mas
 `mas.service` (OpenRC offers none): the API still listens on 127.0.0.1 only. When only Podman is installed, `docker`
 commands run as `podman` with the same arguments, and the Docker API is read from Podman's socket.
 
+Apps deployed on OpenRC run from `/etc/init.d/mas-app-<id>[.<n>]` under `supervise-daemon`, as their own system user
+(`mas-<id>`), with umask 027 and the memory limit as cgroup settings. OpenRC has none of the protections the systemd
+unit adds (read-only `/usr` and `/etc`, private `/tmp` and devices, no new privileges, no capabilities): on such a
+server, an app is isolated by its user only. The script sources the app's variables as root from
+`/etc/mas/apps/<id>.env.sh` (mode 600), where every value is single-quoted and every name must be a plain shell name,
+so a variable cannot run a command; the start command is expanded by the app's own shell, never by root's.
+
 HAProxy and Traefik configurations and container labels are only read. A domain read from them must look like a
 host name (letters, digits, dots and dashes) to be shown; a broken file is skipped. Without `ss`, listening ports are
 read from `/proc/net` and their processes from the `socket:[inode]` links of `/proc/<pid>/fd` (at most 200,000 links
