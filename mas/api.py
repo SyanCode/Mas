@@ -1332,6 +1332,8 @@ def create_app(
     app.router.routes.append(Route("/mcp", mcp, methods=["GET", "POST", "DELETE"]))
 
     goal_limiter = auth.RateLimiter(max_hits=120, window_seconds=60)  # goals per visitor address
+    preview_limiter = auth.RateLimiter(max_hits=120, window_seconds=600)  # previews read GitHub: its hourly quota is shared
+    consent_limiter = auth.RateLimiter(max_hits=30, window_seconds=86400)  # cookie choices per address and day
 
     @app.get("/t.js", include_in_schema=False)
     def tracker_script() -> Response:
@@ -1366,9 +1368,19 @@ def create_app(
     PREVIEW_HEADERS = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer",
                        "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"}
 
+    def preview_allowed(request: Request) -> bool:
+        ip = client_ip(request)
+        if preview_limiter.blocked(ip):
+            return False
+        preview_limiter.hit(ip)
+        return True
+
     @app.get("/preview/{token}", include_in_schema=False)
-    def preview_page(token: str) -> Response:
+    def preview_page(token: str, request: Request) -> Response:
         """A private preview of one CMS entry (see mas.preview): signed link, no account."""
+        if not preview_allowed(request):
+            return Response("Too many requests, try again in a few minutes.", status_code=429, media_type="text/plain",
+                            headers=PREVIEW_HEADERS)
         ref = preview_mod.check(db, token)
         target = db.get_app(ref["app_id"]) if ref else None
         if ref is None or target is None:
@@ -1385,7 +1397,9 @@ def create_app(
                         media_type="text/html; charset=utf-8", headers=PREVIEW_HEADERS)
 
     @app.get("/preview/{token}/image", include_in_schema=False)
-    def preview_image(token: str, src: str = Query(max_length=500)) -> Response:
+    def preview_image(token: str, request: Request, src: str = Query(max_length=500)) -> Response:
+        if not preview_allowed(request):
+            return Response("too many requests", status_code=429, media_type="text/plain", headers=PREVIEW_HEADERS)
         ref = preview_mod.check(db, token)
         if ref is None:
             return Response("not found", status_code=404, media_type="text/plain", headers=PREVIEW_HEADERS)
@@ -1413,8 +1427,9 @@ def create_app(
         try:
             body = await request.body()
             ip = client_ip(request)
-            if len(body) <= goals_mod.MAX_BODY and not goal_limiter.blocked(ip):
+            if len(body) <= goals_mod.MAX_BODY and not goal_limiter.blocked(ip) and not consent_limiter.blocked(ip):
                 goal_limiter.hit(ip)
+                consent_limiter.hit(ip)  # a visitor chooses once or twice: past 30 a day, a script
                 host = urlparse(request.headers.get("origin", "")).hostname or ""
                 sent = json.loads(body)
                 await asyncio.to_thread(cookies_mod.record, db, host.lower(), str(sent.get("d", "")), None,

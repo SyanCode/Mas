@@ -90,3 +90,13 @@ def test_search_reads_the_words_of_the_content(env):
     client.cookies.clear()
     ed = {"x-csrf-token": login(client, "ed", "correct horse battery")}
     assert client.get("/api/cms/sites/site/search?q=bread", headers=ed).status_code == 404
+
+
+def test_previews_are_rate_limited(env):
+    """Each preview reads GitHub, whose hourly quota deploys need too: 120 views per address in 10 minutes."""
+    client, db, gh, h, slug = prepare(env)
+    path = client.post(f"{BASE}/{slug}/preview", json={"days": 3}, headers=h).json()["path"]
+    client.cookies.clear()
+    codes = [client.get(path).status_code for _ in range(121)]
+    assert codes[:120] == [200] * 120 and codes[120] == 429
+    assert client.get(path + "/image", params={"src": "/x.png"}).status_code == 429

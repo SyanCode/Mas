@@ -173,6 +173,12 @@ Found by an internal review and fixed:
   visitor reaching the server directly could claim `127.0.0.1` and pass the local-only rules). Checked with real
   Caddy 2 and Apache 2.4. Files written before are named on the Health page; `sudo mas front caddy` (or
   `apache`) writes them again.
+- **Public routes without an account**: each choice on a site's cookie banner (`/t/k`) added a proof to the
+  consent log, kept 13 months, up to 120 a minute per address: a script could fill the database and drown the
+  real proofs a regulator may ask for. An address now counts 30 choices a day at most, a site keeps 20,000 proofs
+  a day (past that, choices are counted, not kept), and the pruning of old proofs uses an index instead of
+  reading the whole log at every choice. Private previews read GitHub at every view, on the quota deploys need
+  too: 120 views per address in 10 minutes, then 429.
 - **Large request bodies**: uvicorn sets no limit, and a route that reads its body (or a JSON model) keeps it all
   in memory before any check. An agent of a cluster listens on its private address without nginx, so anyone on
   that network could send gigabytes before the join token was even checked. Mas now refuses bodies over 8 MB on

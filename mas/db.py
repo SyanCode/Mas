@@ -208,6 +208,7 @@ CREATE TABLE IF NOT EXISTS consent_log (     -- proof of each cookie choice: a r
     banner TEXT                                -- version of the banner text the visitor saw
 );
 CREATE INDEX IF NOT EXISTS consent_log_app ON consent_log(app_id, id);
+CREATE INDEX IF NOT EXISTS consent_log_at ON consent_log(app_id, at);
 CREATE TABLE IF NOT EXISTS consent_versions ( -- what each banner version said (to read a proof later)
     app_id TEXT NOT NULL,
     version TEXT NOT NULL,
@@ -925,12 +926,20 @@ class Database:
                       "ON CONFLICT(app_id, day, decision) DO UPDATE SET n = n + 1", (app_id, day, decision))
 
     def add_consent_log(self, app_id: str, consent_id: str, decision: str, categories: str, banner: str,
-                        keep_months: int) -> None:
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=30 * keep_months)).isoformat(timespec="seconds")
+                        keep_months: int, max_per_day: int = 0) -> bool:
+        """Keep one proof; False past ``max_per_day`` proofs for the site today (a script cannot drown the real ones)."""
+        now = datetime.now(timezone.utc)
+        cutoff = (now - timedelta(days=30 * keep_months)).isoformat(timespec="seconds")
         with self.tx() as c:
+            if max_per_day:
+                today = now.date().isoformat()
+                n = c.execute("SELECT COUNT(*) FROM consent_log WHERE app_id = ? AND at >= ?", (app_id, today)).fetchone()[0]
+                if n >= max_per_day:
+                    return False
             c.execute("INSERT INTO consent_log (app_id, at, consent_id, decision, categories, banner) VALUES (?, ?, ?, ?, ?, ?)",
                       (app_id, _now(), consent_id, decision, categories, banner))
             c.execute("DELETE FROM consent_log WHERE app_id = ? AND at < ?", (app_id, cutoff))
+        return True
 
     def consent_log(self, app_id: str, limit: int = 100) -> list[dict]:
         with self.tx() as c:

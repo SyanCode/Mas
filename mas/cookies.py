@@ -98,6 +98,7 @@ def public_config(db: Database, host: str) -> dict:
 
 ID_RE = re.compile(r"^[0-9a-f]{16,32}$")
 LOG_MONTHS = 13  # a consent is proven for as long as it is valid, then forgotten
+LOG_PER_DAY = 20_000  # proofs kept per site and day: past that, only counted (no one fills the database)
 
 
 def record(db: Database, host: str, decision: str, today: date | None = None, consent_id: str = "",
@@ -110,7 +111,7 @@ def record(db: Database, host: str, decision: str, today: date | None = None, co
     if ID_RE.fullmatch(consent_id or ""):
         cats = {c: bool((choice or {}).get(c)) for c in CATEGORIES if c in (choice or {})}
         db.add_consent_log(app["id"], consent_id, decision, json.dumps(cats), re.sub(r"[^0-9a-f]", "", banner)[:16],
-                           LOG_MONTHS)
+                           LOG_MONTHS, LOG_PER_DAY)
     return True
 
 

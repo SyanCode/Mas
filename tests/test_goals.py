@@ -146,3 +146,24 @@ def test_consent_proof_is_kept_exported_and_forgotten(tmp_path):
         c.execute("UPDATE consent_log SET at = '2020-01-01T00:00:00+00:00'")
     cookies.record(db, "shop.example.com", "accept", None, "f" * 16, {"analytics": True}, version)
     assert db.consent_log_count("shop") == 1
+
+
+def test_consent_proofs_cannot_be_flooded(tmp_path, monkeypatch):
+    from mas import cookies
+    host, db = make(tmp_path)
+    client = TestClient(create_app(host, Config(cookie_secure=False), db, background=False))
+    csrf = client.post("/api/login", json={"username": "admin", "password": "correct horse battery"}).json()["csrf"]
+    client.put("/api/cms/sites/shop/cookies", headers={"x-csrf-token": csrf}, json={"enabled": True})
+    # one address: 30 choices a day, then nothing is counted or kept
+    for n in range(35):
+        client.post("/t/k", content=json.dumps({"d": "accept", "i": f"{n:016x}"}), headers={"origin": SITE})
+    assert db.consent_log_count("shop") == 30 and cookies.report(db, "shop")["accept"] == 30
+    # many addresses: past the proofs of the day, choices are still counted but no longer kept
+    monkeypatch.setattr(cookies, "LOG_PER_DAY", 32)
+    for n in range(5):
+        assert cookies.record(db, "shop.example.com", "reject", None, f"{n + 100:016x}")
+    assert db.consent_log_count("shop") == 32 and cookies.report(db, "shop")["reject"] == 5
+    with db.tx() as c:  # a new day starts afresh
+        c.execute("UPDATE consent_log SET at = '2026-01-01T00:00:00+00:00'")
+    cookies.record(db, "shop.example.com", "accept", None, "a" * 16)
+    assert db.consent_log_count("shop") == 33
