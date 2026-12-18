@@ -2334,5 +2334,6 @@
   "Deploy these apps again": "Desplegar de nuevo estas apps",
   "Each app is deployed again from its branch, one after the other, as with Deploy: its variables are rewritten in the new format.": "Cada app se despliega de nuevo desde su rama, una tras otra, como con Desplegar: sus variables se reescriben en el nuevo formato.",
   "Where to fix it:": "Dónde corregirlo:",
-  "Or on the server:": "O en el servidor:"
+  "Or on the server:": "O en el servidor:",
+  "This file is too large to be sent.": "Este archivo es demasiado grande para enviarse."
 }

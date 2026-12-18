@@ -968,7 +968,8 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
 
 - **Network**: the API listens on `127.0.0.1:7070` only (`mas serve` refuses anything else).
   The public entry point is the nginx vhost: HTTPS only, HSTS, `X-Frame-Options: SAMEORIGIN`, CSP,
-  `client_max_body_size 2m`.
+  `client_max_body_size 2m` (9 MB for CMS images, 81 MB for CMS backups, 16 MB for maintenance pages). Mas
+  itself refuses bodies over 16 MB (8 MB on a cluster agent) before any route reads them.
 - **Authentication**: administrator accounts are created on the server (`mas user create`), never
   from the web. CMS editor accounts are created by an administrator in the dashboard and can only
   reach the CMS routes of the sites they were given. Passwords are hashed with argon2id. **TOTP 2FA** (RFC 6238, 30 s, ±1 step), and

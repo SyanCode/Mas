@@ -10,6 +10,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from mas import __version__, api_cluster
+from mas.bodylimit import AGENT_LIMIT, BodyLimit
 from mas.cluster import Cluster
 from mas.config import Config
 from mas.db import Database
@@ -31,4 +32,5 @@ def create_agent_app(host: Host, config: Config, db: Database, cluster_opener=No
 
     api_cluster.register(app, db=db, current_session=None, cluster=cluster, deployer=deployer)
     app.state.deployer, app.state.cluster = deployer, cluster
+    app.add_middleware(BodyLimit, limit=AGENT_LIMIT)  # no nginx in front of an agent
     return app

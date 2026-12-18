@@ -593,7 +593,10 @@ export async function uploadFile<T>(path: string, file: Blob): Promise<T> {
   if (as) headers["X-Mas-View-As"] = String(as.id);  // refused by the server: a preview changes nothing
   const res = await fetch(`/api${path}`, { method: "POST", headers, body: file, credentials: "same-origin", cache: "no-store" });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);
+  if (!res.ok) {
+    const fallback = res.status === 413 ? tr("This file is too large to be sent.") : `HTTP ${res.status}`;
+    throw new ApiError(res.status, typeof data.detail === "string" ? data.detail : fallback);
+  }
   return data as T;
 }
 

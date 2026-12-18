@@ -164,6 +164,14 @@ Found by an internal review and fixed:
   limit on their number: now 200 per person and 1 GB for everyone. Images added to a site's media library are
   committed to its repository, where they stay in the history for good: a folder is now capped at 1000 images or
   500 MB, and a site at 300 additions a day. Rescan requests that arrive together now share one scan instead of queuing one each.
+- **Large request bodies**: uvicorn sets no limit, and a route that reads its body (or a JSON model) keeps it all
+  in memory before any check. An agent of a cluster listens on its private address without nginx, so anyone on
+  that network could send gigabytes before the join token was even checked. Mas now refuses bodies over 8 MB on
+  an agent and 16 MB on the dashboard before any route runs (a chunked body is cut off as it passes the limit);
+  the uploads that count their own bytes (hosted files, CMS images and backups, webhooks) keep their own limits.
+  In the other direction, the dashboard's nginx refused everything over 2 MB, so a CMS backup, an image of the
+  media library or a maintenance page above 2 MB failed with a bare "HTTP 413": those three routes now get
+  their own limit in nginx (9, 81 and 16 MB), and the dashboard says the file is too large.
 - A remote copy was never read back: a storage that lost or truncated it, a changed access key or a lost
   recovery key showed only on the day of a restore. Every week Mas downloads the last copy of its own backup,
   decrypts it and checks it as a restore would; a failure is an error on the Health page (and so a host alert).

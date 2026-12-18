@@ -19,6 +19,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from mas.bodylimit import DEFAULT_LIMIT as BODY_LIMIT, STREAMED as STREAMED_ROUTES, BodyLimit
 from mas import preview as preview_mod
 from mas import __version__, advisor as advisor_mod, ai as ai_mod, claudelogin as claudelogin_mod, api_advisor, robot as robot_mod, agent_apps, api_cluster, cms_backup, mcp_endpoint, api_cms, api_maintenance, api_projects, api_resources, api_shares, shares as shares_mod, api_deploy, api_dns, api_stacks, api_supabase, auth, masclient, runtime
 from mas import api_gitlab, gitlab as gitlab_mod
@@ -1432,4 +1433,6 @@ def create_app(
             return JSONResponse({"detail": "dashboard not built (cd web && npm ci && npm run build)"},
                                 status_code=503)
 
+    # Outermost: refuses large bodies before any route or middleware reads them (see mas.bodylimit).
+    app.add_middleware(BodyLimit, limit=BODY_LIMIT, exempt=STREAMED_ROUTES)
     return app
