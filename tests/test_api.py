@@ -292,3 +292,22 @@ def test_a_browser_sent_to_a_data_file_gets_the_page(tmp_path):
     assert r.status_code == 302 and r.headers["location"] == "/cms/seo/?app=x"
     rsc = c.get("/cms/seo/index.txt", headers={"RSC": "1", "Accept": "*/*"})
     assert rsc.status_code == 200 and rsc.text == "1:payload" and rsc.headers["cache-control"] == "no-cache"
+
+
+def test_wrong_passwords_from_elsewhere_do_not_lock_out_a_known_device(env):
+    client, *_ = env
+    mine = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", "X-Real-IP": "203.0.113.7"}
+    assert client.post("/api/login", json={"username": "admin", "password": PASSWORD}, headers=mine).status_code == 200
+    client.cookies.clear()
+    for n in range(5):  # someone else, from other addresses, knows the name
+        other = {"User-Agent": "curl/8", "X-Real-IP": f"198.51.100.{n}"}
+        assert client.post("/api/login", json={"username": "admin", "password": "x"}, headers=other).status_code == 401
+    other = {"User-Agent": "curl/8", "X-Real-IP": "198.51.100.50"}
+    assert client.post("/api/login", json={"username": "admin", "password": PASSWORD}, headers=other).status_code == 429
+    # the administrator, from the network and browser they signed in with before, still gets in
+    again = {**mine, "X-Real-IP": "203.0.113.9"}
+    assert client.post("/api/login", json={"username": "admin", "password": PASSWORD}, headers=again).status_code == 200
+    client.cookies.clear()
+    for _ in range(5):  # and a known device still has its own limit
+        client.post("/api/login", json={"username": "admin", "password": "x"}, headers=again)
+    assert client.post("/api/login", json={"username": "admin", "password": PASSWORD}, headers=again).status_code == 429

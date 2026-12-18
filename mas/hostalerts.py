@@ -65,6 +65,15 @@ def device_key(ip: str | None, agent: str | None) -> str:
     return f"{net}|{_browser(agent or '')}"
 
 
+def known_device(db: Database, user_id: int, ip: str | None, agent: str | None) -> bool:
+    """The account already signed in from this network with this browser (see HostAlerts.sign_in)."""
+    try:
+        known = json.loads(db.get_setting(KNOWN_DEVICES.format(user_id)) or "[]")
+    except ValueError:
+        return False
+    return isinstance(known, list) and device_key(ip, agent) in known
+
+
 class HostAlerts:
     def __init__(self, db: Database, host: Host, config: Config, notifier: Notifier, scanner=None) -> None:
         self.db, self.host, self.config, self.notifier = db, host, config, notifier

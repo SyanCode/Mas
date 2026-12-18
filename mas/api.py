@@ -40,7 +40,7 @@ from mas.autopilot import Autopilot
 from mas import selfbackup
 from mas.envcrypt import EnvError
 from mas.offsite import Offsite, OffsiteError
-from mas.hostalerts import HostAlerts
+from mas.hostalerts import HostAlerts, device_key, known_device
 from mas.depaudit import OSV, DepAudit
 from mas.depupdate import DepUpdater, UpdateError as DepUpdateError
 from mas.notify import NotifyError, Notifier
@@ -695,18 +695,24 @@ def create_app(
     @app.post("/api/login")
     def login(body: LoginBody, request: Request, response: Response) -> dict:
         ip, username = client_ip(request), body.username.strip().lower()
-        if ip_limiter.blocked(ip) or user_limiter.blocked(username):
+        agent = request.headers.get("user-agent")
+        # Wrong passwords lock an account for 15 minutes, but only for the devices it never signed in from:
+        # whoever knows an administrator's name must not keep them out. A known device (same network, same
+        # browser) has its own count, and the per-address limit still applies to everyone.
+        known = db.get_user(username)
+        known = bool(known) and known_device(db, known["id"], ip, agent)
+        user_key = f"{username}|{device_key(ip, agent)}" if known else username
+        if ip_limiter.blocked(ip) or user_limiter.blocked(user_key):
             raise HTTPException(429, "too many attempts, retry in 15 minutes")
         try:
             user = auth.authenticate(db, username, body.password, body.otp)
         except auth.AuthError as exc:
             if exc.code != "otp_required":
                 ip_limiter.hit(ip)
-                user_limiter.hit(username)
+                user_limiter.hit(user_key)
                 db.audit(username or "?", "login", False, detail=f"{exc.code} from {ip}")
             raise HTTPException(401, exc.code) from None
-        user_limiter.reset(username)
-        agent = request.headers.get("user-agent")
+        user_limiter.reset(user_key)
         new = auth.create_session(db, user["id"], session_ttl, ip, agent)
         announce = functools.partial(sign_in_alert, user["id"], username, user["role"], ip, agent)
         if background:  # e-mail and webhook can take seconds: not on the way of the sign-in

@@ -282,6 +282,10 @@ Found by an internal review and fixed:
   database. Two pushes to a branch delivered out of order no longer deploy the older one last either. GitLab signs
   nothing (a shared token): its deliveries are now remembered by body too, but whoever holds the token can forge any
   push, so keep it secret like a password.
+- **Locking an administrator out**: five wrong passwords for a name blocked that account for 15 minutes from
+  everywhere, so whoever knew an administrator's name could keep them out by trying again every 15 minutes. The
+  account-wide limit now applies only to devices the account never signed in from; a known device (the same /24
+  or /48 network and the same browser) has its own count of five, and the limit of ten tries per address stays.
 - **Shared files could fill the disk**: free space was checked when a share was announced, not when its bytes came.
   Two large shares announced one after the other each passed, and their uploads together ate the 1 GB Mas keeps
   free; a full disk stops the database of Mas and the apps. The upload now checks the room again before writing and
