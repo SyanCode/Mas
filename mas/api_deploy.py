@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Literal
 
 import asyncio
+import hashlib
 import threading
 import json
 import logging
@@ -396,15 +397,18 @@ def register(
         body = bytes(body)
         if not verify_signature(config.github_webhook_secret, body, request.headers.get("x-hub-signature-256")):
             raise HTTPException(401, "invalid signature")
-        # A captured (validly signed) delivery must not be replayable.
+        # A captured (validly signed) delivery must not be replayable. The delivery id is not signed (GitHub signs
+        # the body only), so a replay could drop or change it: the body itself is remembered too.
         delivery = request.headers.get("x-github-delivery", "")
-        if delivery:
-            if delivery in seen_deliveries:
-                raise HTTPException(409, "delivery already processed")
-            seen_deliveries[delivery] = time.time()
-            if len(seen_deliveries) > 2000:
-                for key in sorted(seen_deliveries, key=seen_deliveries.get)[:1000]:
-                    seen_deliveries.pop(key, None)
+        digest = "body:" + hashlib.sha256(body).hexdigest()
+        if digest in seen_deliveries or (delivery and delivery in seen_deliveries):
+            raise HTTPException(409, "delivery already processed")
+        for key in (digest, delivery):
+            if key:
+                seen_deliveries[key] = time.time()
+        if len(seen_deliveries) > 4000:
+            for key in sorted(seen_deliveries, key=seen_deliveries.get)[:2000]:
+                seen_deliveries.pop(key, None)
         event = request.headers.get("x-github-event", "")
         try:
             payload = json.loads(body)
@@ -420,6 +424,20 @@ def register(
                 return {"ok": True, "deployed": []}
             branch = ref[len("refs/heads/"):]
             actor = (payload.get("pusher") or {}).get("name") or "github"
+            # repository.pushed_at is inside the signed body: a push older than the last one seen for this branch is
+            # a replay (after a restart too) or a delivery that came late; deploying it would roll the app back.
+            pushed_at = (payload.get("repository") or {}).get("pushed_at")
+            if isinstance(pushed_at, (int, float)) and not isinstance(pushed_at, bool):
+                key = f"github:pushed_at:{repo}@{branch}"
+                try:
+                    last = float(db.get_setting(key) or 0)
+                except ValueError:
+                    last = 0.0
+                if pushed_at < last:
+                    db.audit(f"github:{actor}", "webhook-push", False,
+                             detail=f"{repo}@{branch} {sha[:7]}: older than the last push seen, ignored")
+                    return {"ok": True, "deployed": [], "ignored": "older than the last push"}
+                db.set_setting(key, str(pushed_at))
             head = payload.get("head_commit") or {}
             commits = payload.get("commits") if isinstance(payload.get("commits"), list) else []
             mirror = getattr(request.app.state, "mirror", None)

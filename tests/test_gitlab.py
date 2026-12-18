@@ -217,6 +217,9 @@ def test_connect_webhook_deploy_and_merge_request_preview(api, monkeypatch):
     out = client.post("/api/gitlab/webhook", json=push, headers=head).json()
     assert out["deployed"] == ["web"] and enqueued[-1] == ("web", "push", "gitlab:ann", "a" * 40)
     assert client.post("/api/gitlab/webhook", json=push, headers=head).status_code == 409
+    assert client.post("/api/gitlab/webhook", json=push, headers={**head, "X-Gitlab-Event-UUID": "other"}).status_code == 409
+    no_id = {k: v for k, v in head.items() if k != "X-Gitlab-Event-UUID"}
+    assert client.post("/api/gitlab/webhook", json=push, headers=no_id).status_code == 409  # same body: same delivery
     # a GitHub push of a repository with the same name does not deploy the GitLab app
     assert db.apps_for_push("acme/front/web", "main") == [] and len(db.apps_for_push("acme/front/web", "main", source="gitlab")) == 1
 

@@ -1178,3 +1178,36 @@ def test_installer_records_the_same_selinux_rule():
     from mas import selinux
     script = (Path(__file__).resolve().parent.parent / "deploy" / "install.sh").read_text()
     assert f"semanage fcontext -a -t {selinux.RW_TYPE} '{selinux.HOME_RULE}'" in script
+
+
+def test_a_replayed_or_late_push_never_rolls_an_app_back(api):
+    """The delivery id is not signed: a replay without it is caught by its body, and an older push (a replay after a
+    restart, or a delivery that came late) by repository.pushed_at, which is."""
+    client, db, queued, _ = api
+    db.create_app("web", name="web", repo="acme/web", branch="main", type="nextjs", port=7100)
+    old = {"ref": "refs/heads/main", "after": SHA1, "repository": {"full_name": "acme/web", "pushed_at": 1000},
+           "pusher": {"name": "alice"}}
+    new = {**old, "after": "b" * 40, "repository": {"full_name": "acme/web", "pushed_at": 2000}}
+
+    def send(payload, delivery=None):
+        raw, sig = signed(payload)
+        headers = {"X-GitHub-Event": "push", "X-Hub-Signature-256": sig}
+        if delivery:
+            headers["X-GitHub-Delivery"] = delivery
+        return client.post("/api/github/webhook", content=raw, headers=headers)
+
+    assert send(old, "d-1").json()["deployed"] == ["web"]
+    assert send(old, "d-1").status_code == 409
+    assert send(old).status_code == 409 and send(old, "forged-id").status_code == 409  # same body: same delivery
+    assert send(new, "d-2").json()["deployed"] == ["web"]
+    assert queued == [("web", "push", SHA1), ("web", "push", "b" * 40)]
+
+    # after a restart (nothing in memory) the old push, even re-signed with another id, is older: ignored
+    stale = {**old, "commits": []}  # a different body, still pushed_at 1000
+    r = send(stale, "d-3")
+    assert r.status_code == 200 and r.json()["deployed"] == [] and "older" in r.json()["ignored"]
+    assert len(queued) == 2
+    # another branch keeps its own order
+    db.create_app("web-staging", name="s", repo="acme/web", branch="staging", type="nextjs", port=7101)
+    staging = {**old, "ref": "refs/heads/staging", "after": "c" * 40}
+    assert send(staging, "d-4").json()["deployed"] == ["web-staging"]

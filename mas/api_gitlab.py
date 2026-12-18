@@ -4,6 +4,7 @@ and the mirror of an app's GitHub repository into it. See mas.gitlab."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 from collections.abc import Callable
@@ -181,15 +182,18 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
                 raise HTTPException(413, "webhook payload too large")
         if not gl_mod.verify_token(secret(), request.headers.get("x-gitlab-token")):
             raise HTTPException(401, "invalid token")
-        delivery = request.headers.get("x-gitlab-event-uuid", "")  # a captured delivery must not be replayable
+        # A captured delivery must not be replayable, with its id or without it (the id is a header like any other).
+        delivery = request.headers.get("x-gitlab-event-uuid", "")
+        keys = [f"body:{hashlib.sha256(bytes(body)).hexdigest()}"]
         if delivery:
-            key = f"{delivery}:{request.headers.get('x-gitlab-event', '')}"
-            if key in seen:
-                raise HTTPException(409, "delivery already processed")
-            seen[key] = time.time()
-            if len(seen) > 2000:
-                for k in sorted(seen, key=seen.get)[:1000]:
-                    seen.pop(k, None)
+            keys.append(f"{delivery}:{request.headers.get('x-gitlab-event', '')}")
+        if any(k in seen for k in keys):
+            raise HTTPException(409, "delivery already processed")
+        for k in keys:
+            seen[k] = time.time()
+        if len(seen) > 4000:
+            for k in sorted(seen, key=seen.get)[:2000]:
+                seen.pop(k, None)
         try:
             payload = json.loads(bytes(body))
         except ValueError:

@@ -274,6 +274,14 @@ Found by an internal review and fixed:
   PHP, so a hole in an app cannot rewrite its code), and each deploy runs `restorecon` on the releases and labels
   the app's folder (with `chcon` where `semanage` is missing). Not checked on a machine with SELinux enforcing:
   containers share the host's kernel, which has none here.
+- **Replayed GitHub pushes**: a captured delivery was refused by its `X-GitHub-Delivery` id, but GitHub signs the
+  body only: the same delivery sent again without that header, or with another id, deployed again, and after a
+  restart (the ids were kept in memory) any old push did. An old push replayed deploys an old commit: a rollback
+  chosen by whoever captured it. Mas now also remembers the body of each delivery, and refuses a push whose
+  `repository.pushed_at` (inside the signed body) is older than the last push seen for that branch, kept in the
+  database. Two pushes to a branch delivered out of order no longer deploy the older one last either. GitLab signs
+  nothing (a shared token): its deliveries are now remembered by body too, but whoever holds the token can forge any
+  push, so keep it secret like a password.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.
