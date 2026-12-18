@@ -138,6 +138,10 @@ looked at). `GET /api/platform` is read-only and needs a signed-in session or a 
 
 Found by an internal review and fixed:
 
+- A remote copy was never read back: a storage that lost or truncated it, a changed access key or a lost
+  recovery key showed only on the day of a restore. Every week Mas downloads the last copy of its own backup,
+  decrypts it and checks it as a restore would; a failure is an error on the Health page (and so a host alert).
+  Checked against a real S3 server (SeaweedFS over TLS): signed upload, multipart upload, download, wrong key refused.
 - On a server without a time zone file (Alpine without `tzdata`), the mail server's mount of `/etc/localtime`
   made Docker create a **folder** there on the host: the container failed to start and installing a time zone
   failed after. The file is mounted only when it exists, and the Health page points out a folder left by Docker.

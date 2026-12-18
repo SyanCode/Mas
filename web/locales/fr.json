@@ -2326,5 +2326,9 @@
   "Key fingerprint": "Empreinte de la clé",
   "Show the recovery key": "Afficher la clé de secours",
   "Certificates, nginx, DNS, backups, memory and this server.": "Certificats, nginx, DNS, sauvegardes, mémoire et ce serveur.",
-  "{n} similar problems": "{n} problèmes semblables"
+  "{n} similar problems": "{n} problèmes semblables",
+  "The last copy was downloaded, decrypted and checked.": "La dernière copie a été téléchargée, déchiffrée et vérifiée.",
+  "Last copy read back and checked {when}.": "Dernière copie relue et vérifiée {when}.",
+  "The last copy could not be read back ({when}): {error}": "La dernière copie n'a pas pu être relue ({when}) : {error}",
+  "Check the last copy": "Vérifier la dernière copie"
 }

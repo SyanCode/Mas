@@ -311,6 +311,14 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
     if remote.get("enabled") and (failed := db.get_setting("selfbackup:remote:failed")):
         out.append(Check("error", "backup", "A backup did not reach the remote storage", failed,
                          "Settings → Backup of Mas → Test the storage (keys, bucket, network)"))
+    try:
+        verified = json.loads(db.get_setting("selfbackup:remote:verified") or "null") or {}
+    except ValueError:
+        verified = {}
+    if remote.get("enabled") and verified and not verified.get("ok"):
+        out.append(Check("error", "backup", "The last remote copy could not be read back",
+                         f"{verified.get('name', '')}: {verified.get('error', '')}",
+                         "Settings → Backup of Mas → Check the last copy (storage keys, recovery key)"))
     if remote.get("enabled") and not remote.get("key_seen"):
         out.append(Check("warning", "backup", "Write down the recovery key of the remote copies",
                          "The copies sent to the storage are encrypted with it: if this server is lost, they cannot "

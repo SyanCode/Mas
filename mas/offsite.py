@@ -30,6 +30,10 @@ from mas.notify import Notifier
 log = logging.getLogger(__name__)
 
 SETTING = "selfbackup:remote"
+LAST = "selfbackup:remote:last"  # storage key of the last backup of Mas sent
+VERIFIED = "selfbackup:remote:verified"  # {"at", "name", "ok", "error"}: the last time a copy was read back
+VERIFY_EVERY = 7 * 86400
+MAX_DOWNLOAD = 512 * 1024 * 1024
 FAILED = "selfbackup:remote:failed"  # the last copy that did not reach the storage ("" once one does)
 MAX_UPLOAD = 256 * 1024 * 1024  # sent in one request up to here
 PART = 64 * 1024 * 1024  # above it: an S3 multipart upload, one part of this size in memory at a time
@@ -139,7 +143,7 @@ class Offsite:
         payload = hashlib.sha256(data).hexdigest()
         headers = {"host": urlsplit(url).netloc, "x-amz-content-sha256": payload, "x-amz-date": now.strftime("%Y%m%dT%H%M%SZ")}
         auth = sign_v4(method, url, headers, payload, cfg["access_key"], cfg["secret_key"], cfg["region"], now)
-        req = urllib.request.Request(url, data=data, method=method, headers={
+        req = urllib.request.Request(url, data=data if method != "GET" else None, method=method, headers={
             "x-amz-content-sha256": payload, "x-amz-date": headers["x-amz-date"], "Authorization": auth,
             "Content-Type": "application/octet-stream", "User-Agent": "mas"})
         try:
@@ -225,7 +229,68 @@ class Offsite:
             return None
         self.db.audit("offsite", "mas-backup-offsite", True, detail=f"{archive.name} → {cfg['bucket']}/{key}")
         self.db.set_setting(FAILED, "")
+        from mas.selfbackup import NAME_RE
+        if NAME_RE.match(archive.name):
+            self.db.set_setting(LAST, key)
         return key
+
+    # -- reading a copy back -------------------------------------------------------------------------------
+
+    def verify(self, now: float | None = None) -> dict:
+        """Download the last backup of Mas sent, decrypt it with the recovery key and check it as a restore would
+        (manifest, database integrity). Recorded either way; raises OffsiteError when the copy is not usable."""
+        import time
+
+        from mas import selfbackup
+        now = now or time.time()
+        key = self.db.get_setting(LAST) or ""
+        if not key:
+            raise OffsiteError("no backup of Mas was sent to the storage yet")
+        name = key.rsplit("/", 1)[-1]
+        try:
+            cfg = self._ready(None)
+            _, body = self._send("GET", self._url(cfg, key), b"", cfg)
+            if len(body) > MAX_DOWNLOAD:
+                raise OffsiteError("the copy is too large to check here")
+            with tempfile.TemporaryDirectory(prefix="mas-verify-") as tmp:
+                sealed, plain = Path(tmp) / "copy.enc", Path(tmp) / "copy.tar.gz"
+                sealed.write_bytes(body)
+                try:
+                    sealedfile.decrypt_file(sealed, plain, self._key())
+                    manifest = selfbackup.inspect(plain)
+                except (sealedfile.SealError, selfbackup.SelfBackupError) as exc:
+                    raise OffsiteError(str(exc)) from None
+        except (OffsiteError, EnvError, OSError) as exc:
+            result = {"at": now, "name": name, "ok": False, "error": str(exc)[:300]}
+            self.db.set_setting(VERIFIED, json.dumps(result))
+            self.db.audit("offsite", "mas-backup-verify", False, detail=f"{name}: {exc}"[:300])
+            raise OffsiteError(str(exc)) from None
+        result = {"at": now, "name": name, "ok": True, "error": "", "version": manifest.get("version", ""),
+                  "files": manifest.get("files", [])}
+        self.db.set_setting(VERIFIED, json.dumps(result))
+        self.db.audit("offsite", "mas-backup-verify", True, detail=f"{name} read back and checked")
+        return result
+
+    def verified(self) -> dict | None:
+        try:
+            return json.loads(self.db.get_setting(VERIFIED) or "null")
+        except ValueError:
+            return None
+
+    def verify_tick(self, now: float | None = None) -> bool:
+        """Once a week, read the last copy back (the background loop). Never raises."""
+        import time
+        now = now or time.time()
+        if not self.settings()["enabled"] or not self.db.get_setting(LAST):
+            return False
+        last = self.verified()
+        if last and now - float(last.get("at") or 0) < VERIFY_EVERY:
+            return False
+        try:
+            self.verify(now)
+        except OffsiteError as exc:
+            log.warning("remote copy check failed: %s", exc)
+        return True
 
     def test(self) -> str:
         return self.put("mas-test.txt", b"Mas can write here.\n")

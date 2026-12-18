@@ -302,6 +302,7 @@ def create_app(
                 made = await asyncio.to_thread(selfbackup.nightly, db, config)
                 if made:
                     await asyncio.to_thread(offsite.upload, made)
+                await asyncio.to_thread(offsite.verify_tick)  # once a week: the last copy is read back
             except Exception:
                 log.exception("Mas backup failed")
             try:  # GDPR audit of the sites changed since the last one
@@ -1037,7 +1038,16 @@ def create_app(
 
     @app.get("/api/self-backup/remote")
     def offsite_get(_: SessionInfo = Depends(current_session)) -> dict:
-        return offsite.settings()
+        return {**offsite.settings(), "verified": offsite.verified()}
+
+    @app.post("/api/self-backup/remote/verify")
+    async def offsite_verify(s: SessionInfo = Depends(current_session)) -> dict:
+        """Download the last copy, decrypt it and check it as a restore would."""
+        try:
+            await asyncio.to_thread(offsite.verify)
+        except OffsiteError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {**offsite.settings(), "verified": offsite.verified()}
 
     @app.put("/api/self-backup/remote")
     def offsite_put(body: dict, s: SessionInfo = Depends(current_session)) -> dict:

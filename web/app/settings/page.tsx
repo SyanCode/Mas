@@ -689,7 +689,8 @@ function ClaudeCard({ totp }: { totp: boolean }) {
   );
 }
 
-interface Remote { enabled: boolean; endpoint: string; region: string; bucket: string; prefix: string; access_key: string; has_secret: boolean; key_fingerprint: string; key_seen: boolean }
+interface Remote { enabled: boolean; endpoint: string; region: string; bucket: string; prefix: string; access_key: string; has_secret: boolean; key_fingerprint: string; key_seen: boolean;
+  verified?: { at: number; name: string; ok: boolean; error: string } | null }
 
 function RemoteCopy() {
   const t = useT();
@@ -699,6 +700,7 @@ function RemoteCopy() {
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
+  const [checking, setChecking] = useState(false);
   useEffect(() => { api<Remote>("/self-backup/remote").then(setR).catch(() => {}); }, []);
   if (!r) return null;
   const set = (patch: Partial<Remote>) => setR({ ...r, ...patch });
@@ -722,6 +724,18 @@ function RemoteCopy() {
       setR({ ...r!, key_fingerprint: shown.key_fingerprint, key_seen: true });
     } catch (err) {
       setError((err as ApiError).detail);
+    }
+  }
+  async function verify() {
+    setError(""); setMsg(""); setChecking(true);
+    try {
+      setR(await api<Remote>("/self-backup/remote/verify", { method: "POST" }));
+      setMsg(t("The last copy was downloaded, decrypted and checked."));
+    } catch (err) {
+      setError((err as ApiError).detail);
+      api<Remote>("/self-backup/remote").then(setR).catch(() => {});
+    } finally {
+      setChecking(false);
     }
   }
   async function test() {
@@ -761,9 +775,20 @@ function RemoteCopy() {
                 : <Button type="button" onClick={showKey}>{t("Show the recovery key")}</Button>}
             </div>
           )}
+          {r.verified && (
+            <p className={r.verified.ok ? "text-zinc-500" : "text-rose-600 dark:text-rose-400"}>
+              {r.verified.ok
+                ? t("Last copy read back and checked {when}.", { when: timeAgo(new Date(r.verified.at * 1000).toISOString()) })
+                : t("The last copy could not be read back ({when}): {error}", { when: timeAgo(new Date(r.verified.at * 1000).toISOString()), error: r.verified.error })}
+            </p>
+          )}
           <ErrorText>{error}</ErrorText>
           {msg && <p className="text-emerald-700 dark:text-emerald-400">{msg}</p>}
-          <div className="flex gap-2"><Button variant="primary" type="submit">{t("Save")}</Button><Button type="button" onClick={test}>{t("Test the storage")}</Button></div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" type="submit">{t("Save")}</Button>
+            <Button type="button" onClick={test}>{t("Test the storage")}</Button>
+            {r.enabled && <Button type="button" onClick={verify} disabled={checking}>{checking && <Spinner />}{t("Check the last copy")}</Button>}
+          </div>
         </form>
       )}
     </div>

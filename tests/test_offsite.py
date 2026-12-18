@@ -188,3 +188,61 @@ def test_sealed_files_refuse_a_wrong_key_a_cut_and_a_change(tmp_path, monkeypatc
     sealedfile.encrypt_file(empty, enc, key)
     sealedfile.decrypt_file(enc, out, key)
     assert out.read_bytes() == b""
+
+
+def test_the_last_copy_is_read_back_decrypted_and_checked(tmp_path, monkeypatch):
+    import json
+
+    from mas import selfbackup
+    from mas.config import Config
+    from mas.db import Database
+    from mas.health import check_backups
+    client, db, sent, h = setup(tmp_path)
+    store: dict[str, bytes] = {}
+
+    class Resp:
+        status = 200
+        headers: dict = {}
+
+        def __init__(self, body=b""):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return self.body
+
+    def opener(req, timeout=0):
+        if req.get_method() == "PUT":
+            store[req.full_url] = req.data
+            return Resp()
+        return Resp(store[req.full_url])
+    off = client.app.state.offsite
+    off.opener = opener
+    assert client.post("/api/self-backup/remote/verify", headers=h).status_code == 400  # nothing sent yet
+    client.put("/api/self-backup/remote", headers=h, json=BODY)
+    monkeypatch.setattr(selfbackup, "CONFIG_PATH", str(tmp_path / "none.toml"))
+    (tmp_path / "secret.key").write_text("k")
+    source = Config(db_path=str(tmp_path / "src.db"), secret_key_path=str(tmp_path / "secret.key"),
+                    github_private_key_path=str(tmp_path / "none.pem"))
+    Database(source.db_path).set_setting("hello", "world")
+    archive = selfbackup.create(source, tmp_path / "out")
+    assert off.upload(archive).endswith(".tar.gz.enc")
+
+    r = client.post("/api/self-backup/remote/verify", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["verified"]["ok"] and r.json()["verified"]["name"] == archive.name + ".enc"
+    assert not off.verify_tick()  # checked this week already
+
+    (url,) = [u for u in store if u.endswith(".enc")]
+    store[url] = store[url][:-40]  # the storage lost the end of it
+    r = client.post("/api/self-backup/remote/verify", headers=h)
+    assert r.status_code == 400 and "cut short" in r.json()["detail"]
+    (c,) = [c for c in check_backups(db, directory=str(tmp_path / "out")) if c.level == "error"]
+    assert c.title == "The last remote copy could not be read back"
+    seven_days_later = json.loads(db.get_setting("selfbackup:remote:verified"))["at"] + 7 * 86400 + 1
+    assert off.verify_tick(seven_days_later)  # tried again a week later

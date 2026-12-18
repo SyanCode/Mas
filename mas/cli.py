@@ -1278,6 +1278,22 @@ def backup_key(ctx: typer.Context) -> None:
                   "restore a remote copy (mas backup restore <file>.enc --key …).")
 
 
+@backup_app.command("verify-remote")
+def backup_verify_remote(ctx: typer.Context) -> None:
+    """Download the last copy sent to the S3 storage, decrypt it and check it as a restore would."""
+    from mas.notify import Notifier
+    from mas.offsite import Offsite, OffsiteError
+
+    env: Env = ctx.obj
+    _need_root(env)
+    try:
+        result = Offsite(env.db, Notifier(env.db, env.host, env.config)).verify()
+    except OffsiteError as exc:
+        fail(f"the last copy is not usable: {exc}")
+    console.print(f"[green]✓[/] {result['name']}: downloaded, decrypted and checked "
+                  f"(Mas {result.get('version') or '?'}, database + {', '.join(result.get('files') or []) or 'no file'})")
+
+
 def _ask_key(key: Optional[str]) -> str:
     return key or typer.prompt("Recovery key (masbk1-…)", hide_input=True)
 
