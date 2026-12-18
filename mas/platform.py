@@ -88,11 +88,40 @@ def _rc_name(unit: str) -> str | None:
     return name if _SAFE_NAME.fullmatch(name) and not name.startswith("-") else None
 
 
+# Options of systemd-run that take their value as the next argument.
+_RUN_VALUE_OPTS = {"--unit", "-u", "--property", "-p", "--setenv", "-E", "--description", "--slice", "--uid",
+                   "--gid", "--working-directory", "--nice"}
+
+
+def _without_systemd_run(argv: list[str]) -> list[str]:
+    """``systemd-run --wait --pipe [options] cmd…`` on OpenRC: Mas runs without a sandbox there, so the command
+    runs as it is (``--setenv`` kept through ``env``). A detached run (``--no-block``) is left as it is: its
+    caller starts it in the background itself (mas.webupdate)."""
+    env: list[str] = []
+    i = 1
+    while i < len(argv) and argv[i].startswith("-"):
+        opt = argv[i]
+        if opt == "--no-block":
+            return argv
+        name, eq, value = opt.partition("=")
+        if name in _RUN_VALUE_OPTS and not eq:
+            value = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 1
+        if name in ("--setenv", "-E") and "=" in value:
+            env.append(value)
+        i += 1
+    command = argv[i:]
+    if not command:
+        return argv
+    return (["env", *env] if env else []) + command
+
+
 def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
     """The command to run on this machine for ``argv`` written for Debian + systemd + Docker.
 
     - ``docker …`` becomes ``podman …`` when only Podman is installed (Podman takes the same arguments, including
       ``compose``).
+    - On OpenRC, ``systemd-run … cmd`` runs ``cmd`` itself (no sandbox to leave there).
     - On OpenRC, ``systemctl start|stop|restart|reload|status|is-active|enable|disable <unit>`` becomes the matching
       ``rc-service`` / ``rc-update`` command, and ``systemctl daemon-reload`` a no-op (``true``). Anything else is
       left as is: it fails as it would without systemd, which the caller already handles.
@@ -102,6 +131,8 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
     head = argv[0]
     if head == "docker" and which("docker") is None and which("podman") is not None:
         return ["podman", *argv[1:]]
+    if head == "systemd-run" and init == "openrc":
+        return _without_systemd_run(argv)
     if head != "systemctl" or init != "openrc":
         return argv
     args = [a for a in argv[1:] if not a.startswith("-")]

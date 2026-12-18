@@ -309,3 +309,36 @@ def test_installer_knows_openrc_and_alpine():
     assert subprocess.run(["bash", "-n", str(root / "deploy" / "install.sh")]).returncode == 0
     openrc_script = (root / "deploy" / "mas.openrc").read_text()
     assert openrc_script.startswith("#!/sbin/openrc-run") and 'command_args="serve"' in openrc_script
+
+
+def test_systemd_run_runs_the_command_itself_on_openrc():
+    w = which_only("rc-service")
+    assert translate_argv(["systemd-run", "--quiet", "--wait", "--collect", "--pipe", "bash", "-c", "x"], "openrc", w) \
+        == ["bash", "-c", "x"]
+    assert translate_argv(["systemd-run", "--quiet", "--wait", "--unit", "mas-certbot-1", "--setenv=A=1", "certbot", "renew"],
+                          "openrc", w) == ["env", "A=1", "certbot", "renew"]
+    detached = ["systemd-run", "--unit=u", "--no-block", "mas", "self-update"]
+    assert translate_argv(detached, "openrc", w) == detached  # started in the background by its caller
+    assert translate_argv(["systemd-run", "--wait", "x"], "systemd", w) == ["systemd-run", "--wait", "x"]
+
+
+def test_dashboard_update_runs_detached_on_openrc(tmp_path, monkeypatch):
+    from mas import webupdate
+    host = _alpine(tmp_path)
+    db = Database(tmp_path / "mas.db")
+    cfg = Config(db_path=str(tmp_path / "mas.db"), venv_dir=str(tmp_path / "venv"), src_dir=str(tmp_path / "src"))
+    started = []
+
+    class Proc:
+        pid = 4242
+
+    monkeypatch.setattr(webupdate.subprocess, "Popen", lambda argv, **kw: started.append((argv, kw)) or Proc())
+    up = webupdate.Updater(host, cfg, db)
+    assert up.start("admin") == {"started": True}
+    argv, kw = started[0]
+    assert argv[-1] == "self-update" and kw["start_new_session"] and kw["env"]["MAS_NO_UPDATE_CHECK"] == "1"
+    assert up._unit_state() == "inactive"  # no /proc/4242 in the fixture: finished
+    (tmp_path / "root/proc/4242").mkdir(parents=True)
+    (tmp_path / "root/proc/4242/cmdline").write_text("/opt/mas/venv/bin/mas\0self-update\0")
+    assert up._unit_state() == "active"
+    assert not any(a[0] == "systemd-run" for a in host.executed)

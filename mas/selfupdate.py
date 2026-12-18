@@ -25,6 +25,9 @@ class UpdateError(Exception):
 
 
 def _run(argv: list[str], cwd: Path | None = None, log=print) -> None:
+    from mas.host import Host
+    from mas.platform import translate_argv
+    argv = translate_argv(argv, Host().init_system)  # OpenRC: rc-service mas restart, …
     log(f"$ {' '.join(argv)}")
     proc = subprocess.run(argv, cwd=cwd, check=False)
     if proc.returncode != 0:

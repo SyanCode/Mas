@@ -6,6 +6,8 @@ unit (``systemd-run``), outside this service, and writes its output to a log the
 from __future__ import annotations
 
 import json
+import subprocess
+import os
 import re
 import time
 import urllib.error
@@ -75,8 +77,20 @@ class Updater:
         return Path(self.config.db_path).parent / "update.log"
 
     def _unit_state(self) -> str:
+        if self.host.init_system == "openrc":  # no transient unit there: the pid of the detached update
+            info = json.loads(self.db.get_setting(STARTED) or "null") or {}
+            pid = info.get("pid")
+            cmdline = self.host.read_text(f"/proc/{pid}/cmdline") if isinstance(pid, int) else None
+            return "active" if cmdline and "self-update" in cmdline else "inactive"
         res = self.host.run(["systemctl", "is-active", UNIT], timeout=10)
         return (res.stdout if res else "").strip()
+
+    def _start_detached(self, argv: list[str], log: Path) -> int:
+        """OpenRC: the update restarts this service, so it runs in its own session, its output in the log."""
+        with log.open("ab") as out:
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True,
+                                    env={**os.environ, "MAS_NO_UPDATE_CHECK": "1"}, close_fds=True)
+        return proc.pid
 
     def status(self, force: bool = False, now: float | None = None) -> dict:
         now = now or time.time()
@@ -111,12 +125,20 @@ class Updater:
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a", encoding="utf-8") as f:
             f.write(f"\n=== update started by {actor} at {time.strftime('%Y-%m-%d %H:%M:%S')} (from {__version__}) ===\n")
-        res = self.host.run(["systemd-run", f"--unit={UNIT}", "--collect", "--no-block",
-                             f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}",
-                             "--setenv=MAS_NO_UPDATE_CHECK=1", str(mas), "self-update"], timeout=20)
-        if res is None or res.returncode != 0:
-            raise UpdateError(f"could not start the update: {(res.stderr if res else 'systemd-run not found').strip()[:300]}")
-        self.db.set_setting(STARTED, json.dumps({"at": time.time(), "offset": size, "from": __version__, "by": actor}))
+        pid = None
+        if self.host.init_system == "openrc":
+            try:
+                pid = self._start_detached([str(mas), "self-update"], log)
+            except OSError as exc:
+                raise UpdateError(f"could not start the update: {exc}") from None
+        else:
+            res = self.host.run(["systemd-run", f"--unit={UNIT}", "--collect", "--no-block",
+                                 f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}",
+                                 "--setenv=MAS_NO_UPDATE_CHECK=1", str(mas), "self-update"], timeout=20)
+            if res is None or res.returncode != 0:
+                raise UpdateError(f"could not start the update: {(res.stderr if res else 'systemd-run not found').strip()[:300]}")
+        self.db.set_setting(STARTED, json.dumps({"at": time.time(), "offset": size, "from": __version__, "by": actor,
+                                                 "pid": pid}))
         self.db.set_setting(SETTING, None)  # the next look is a fresh one
         return {"started": True}
 

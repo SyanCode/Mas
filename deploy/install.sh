@@ -85,8 +85,8 @@ for id in $ID ${ID_LIKE:-}; do
 done
 [ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Arch, openSUSE or Alpine)"
 log "Distribution: ${PRETTY_NAME:-$ID} ($FAMILY, $INIT)"
-[ "$INIT" = systemd ] || warn "OpenRC: every feature works, but apps run under supervise-daemon without systemd's \
-sandbox, and the dashboard update needs 'sudo mas self-update' (see 'mas platform')"
+[ "$INIT" = systemd ] || warn "OpenRC: every feature works, but apps (and Mas) run without systemd's sandbox \
+(see 'mas platform')"
 
 # -- packages -----------------------------------------------------------------
 log "Installing system packages"
