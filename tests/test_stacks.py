@@ -674,3 +674,27 @@ def test_nothing_takes_over_the_dashboard_of_mas(env, tmp_path):
     r = client.put("/api/apps/kuma/stack", json={"replace_service": sid}, headers=ha)  # not even an administrator
     assert r.status_code == 400 and "belongs to Mas" in r.json()["detail"]
     assert host.exists("/etc/nginx/sites-enabled/mas.conf") and db.get_app("kuma")["domain"] != "mas.example.com"
+
+
+def test_mail_dovecot_listens_on_ipv4_only_without_ipv6(env, tmp_path):
+    from mas.deploy import ReleaseLog
+    client, host, db, deployer, h = env
+    stacks = client.app.state.stacks
+    r = client.post("/api/stacks", json={"template": "mail", "id": "mx", "domain": "mx.example.com", "options": {"mail_domain": "example.com",
+                                                                                     "mailbox": "contact"}}, headers=h)
+    assert r.status_code == 200, r.text
+    ctx = stacks.ctx(db.get_app("mx"))
+    path = f"{ctx.data}/config/dovecot.cf"
+    rlog = ReleaseLog(tmp_path / "log")
+    host.makedirs(ctx.data)
+    if host.exists("/proc/net/if_inet6"):
+        host.real("/proc/net/if_inet6").unlink()
+    stacks._mail_ipv6(ctx, rlog)
+    assert host.read_text(path).endswith("listen = *\n")
+    host.write_text("/proc/net/if_inet6", "00000000000000000000000000000001 01 80 10 80       lo\n")
+    stacks._mail_ipv6(ctx, rlog)
+    assert host.read_text(path) is None  # IPv6 is back: Dovecot's default again
+    host.write_text(path, "mail_max_userip_connections = 50\n")
+    host.real("/proc/net/if_inet6").unlink()
+    stacks._mail_ipv6(ctx, rlog)
+    assert host.read_text(path) == "mail_max_userip_connections = 50\n"  # the administrator's file is left alone
