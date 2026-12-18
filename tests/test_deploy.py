@@ -1020,3 +1020,82 @@ def test_web_group_follows_nginx_conf(env):
     assert deployer.web_group() == "http"
     host.write_text("/etc/nginx/nginx.conf", "user ghost;\nevents {}\n")  # unknown: releases stay open
     assert deployer.web_group() is None
+
+
+def test_php_fpm_layouts_of_every_distribution(tmp_path):
+    from mas import phpfpm
+    cases = [("/etc/php/8.2/fpm/pool.d", ("php8.2-fpm", "php-fpm8.2")),      # Debian / Ubuntu
+             ("/etc/php/php-fpm.d", ("php-fpm", "php-fpm")),                 # Arch
+             ("/etc/php-fpm.d", ("php-fpm", "php-fpm")),                     # Fedora / RHEL
+             ("/etc/php8/fpm/php-fpm.d", ("php-fpm", "php-fpm")),            # openSUSE
+             ("/etc/php83/php-fpm.d", ("php-fpm83", "php-fpm83"))]           # Alpine
+    for i, (folder, (service, binary)) in enumerate(cases):
+        host = FixtureHost(server.build(tmp_path / f"s{i}"))
+        assert phpfpm.layout(host) is None
+        host.makedirs(folder)
+        assert phpfpm.layout(host) == phpfpm.Layout(folder, service, binary), folder
+    host = FixtureHost(server.build(tmp_path / "two"))
+    host.makedirs("/etc/php/8.2/fpm/pool.d")
+    host.makedirs("/etc/php/8.10/fpm/pool.d")
+    assert phpfpm.layout(host).service == "php8.10-fpm"  # the newest, compared as numbers
+
+
+def test_a_php_app_gets_its_own_pool(env):
+    """Its own user, its own socket that only nginx's group opens, its sessions; removed with the app."""
+    from mas import phpfpm
+    from mas.deploy import app_user
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host.write_text("/etc/group", "root:x:0:\nwww-data:x:33:\n")
+    host.makedirs("/etc/php/8.2/fpm/pool.d")
+    host.makedirs("/run/php")
+    host.write_text("/run/php/php8.2-fpm.sock", "")
+    db.update_app("web", type="php")
+
+    def php(argv, cwd, env_vars):
+        if argv[:2] == ["git", "clone"]:
+            (Path(argv[-1]) / "package.json").unlink()
+            (Path(argv[-1]) / "index.php").write_text("<?php echo 'hi';")
+
+    host.stream_hooks.append(php)
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+    user = app_user("web")
+    pool = host.read_text("/etc/php/8.2/fpm/pool.d/mas-web.conf")
+    assert "[mas-web]" in pool and f"user = {user}\ngroup = {user}\n" in pool
+    assert "listen = /run/mas-php-web.sock\nlisten.owner = www-data\nlisten.group = www-data\nlisten.mode = 0660" in pool
+    assert "pm = ondemand" in pool and "/srv/mas/apps/web/home/php-sessions" in pool.replace(str(host.real("/")), "/") \
+        or "php-sessions" in pool
+    assert ["php-fpm8.2", "-t"] in host.executed and ["systemctl", "reload", "php8.2-fpm"] in host.executed
+    vhost = host.read_text("/etc/nginx/sites-available/mas-app-web.conf")
+    assert "fastcgi_pass unix:/run/mas-php-web.sock;" in vhost and "include snippets/fastcgi-php.conf" not in vhost
+    assert "include fastcgi_params;" in vhost and "$realpath_root$fastcgi_script_name" in vhost
+    rel = host.real(f"/srv/mas/apps/web/releases/{SHA1}")
+    assert ["chmod", "750", str(rel)] in host.executed  # its own pool: closed like every other app
+
+    # PHP-FPM refuses a pool: the previous one stays, the deploy fails
+    host._commands = {"php-fpm8.2 -t": {"returncode": 1, "stderr": "ERROR: bad"}, **host._commands}
+    with pytest.raises(phpfpm.FpmError):
+        phpfpm.apply(host, "web", "broken")
+    assert "[mas-web]" in host.read_text("/etc/php/8.2/fpm/pool.d/mas-web.conf")
+    del host._commands["php-fpm8.2 -t"]
+
+    deployer.remove_app("web")
+    assert not host.exists("/etc/php/8.2/fpm/pool.d/mas-web.conf")
+
+
+def test_php_without_a_known_layout_keeps_the_shared_pool(env):
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host.makedirs("/run/php")
+    host.write_text("/run/php/php8.2-fpm.sock", "")
+    db.update_app("web", type="php")
+
+    def php(argv, cwd, env_vars):
+        if argv[:2] == ["git", "clone"]:
+            (Path(argv[-1]) / "package.json").unlink()
+            (Path(argv[-1]) / "index.php").write_text("<?php echo 'hi';")
+
+    host.stream_hooks.append(php)
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+    assert "fastcgi_pass unix:/run/php/php8.2-fpm.sock;" in host.read_text("/etc/nginx/sites-available/mas-app-web.conf")
+    assert "shared pool" in deployer.log_path("web", rid).read_text()

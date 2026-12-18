@@ -108,8 +108,17 @@ PHP_BODY = """
     location / {
         try_files $uri $uri/ /index.php?$query_string;
     }
-    location ~ \\.php$ {
-        include snippets/fastcgi-php.conf;
+    location ~ \\.php(/|$) {
+        # Written out (snippets/fastcgi-php.conf exists on Debian only); fastcgi_params ships with nginx everywhere.
+        # $realpath_root: the release behind the current symlink, so OPcache never serves the previous one.
+        fastcgi_split_path_info ^(.+?\\.php)(/.*)$;
+        set $mas_path_info $fastcgi_path_info;
+        try_files $fastcgi_script_name =404;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_param PATH_INFO $mas_path_info;
+        fastcgi_index index.php;
         fastcgi_pass unix:@@FPM@@;
     }
     location ~ /\\.(?!well-known) {

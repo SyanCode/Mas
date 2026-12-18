@@ -179,7 +179,9 @@ Found by an internal review and fixed:
   file. A release is now owned by its app's user and the group of nginx's workers (read from the `user` line of
   `nginx.conf`, else `www-data`, `nginx` or `http`), mode `0750`: nginx still serves its files, the other apps
   get *Permission denied* (checked with a real nginx). Every release of the app is closed at its next deploy.
-  PHP apps keep `0755`: they share the server's PHP-FPM pool, which runs as its own user (`apache` on RHEL).
+  PHP apps now get a PHP-FPM pool of their own, running as their user, so their releases are closed too; only
+  where the pool folder or nginx's user is unknown do they keep the server's shared pool and `0755` releases.
+  PHP apps deployed before keep the shared pool until their next deploy.
 - **Public routes without an account**: each choice on a site's cookie banner (`/t/k`) added a proof to the
   consent log, kept 13 months, up to 120 a minute per address: a script could fill the database and drown the
   real proofs a regulator may ask for. An address now counts 30 choices a day at most, a site keeps 20,000 proofs

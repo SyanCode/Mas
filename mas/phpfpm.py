@@ -1,0 +1,128 @@
+"""One PHP-FPM pool per PHP app, running as the app's own user.
+
+The server's shared pool (``www``) runs every PHP site as one user (www-data, apache, nginx…): each site could read
+the files of the others, and one busy site took every worker. With a pool of its own, an app runs as its user
+(its release is then closed to the other apps, mas.deploy), with a few workers started on demand, its sessions in
+its own folder, and nginx reaching it through a socket only nginx's group may open.
+
+Where pools live and what the service is called depends on the distribution:
+
+- Debian / Ubuntu: ``/etc/php/8.2/fpm/pool.d``, service ``php8.2-fpm``, binary ``php-fpm8.2``
+- Arch: ``/etc/php/php-fpm.d``, ``php-fpm``
+- Fedora / RHEL / Rocky / Alma: ``/etc/php-fpm.d``, ``php-fpm``
+- openSUSE: ``/etc/php8/fpm/php-fpm.d``, ``php-fpm``
+- Alpine: ``/etc/php83/php-fpm.d``, ``php-fpm83`` (OpenRC)
+
+Every change is checked with ``php-fpm -t`` before the reload, and the previous file is put back if it fails.
+Without a known layout, apps keep the shared pool (as before).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from mas.host import Host
+
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+
+
+class FpmError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Layout:
+    pool_dir: str
+    service: str
+    binary: str
+
+
+def _version_key(path: str, part: int) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", PurePosixPath(path).parts[part]))
+
+
+def layout(host: Host) -> Layout | None:
+    debian = [d for d in host.glob("/etc/php/*/fpm/pool.d") if re.fullmatch(r"\d+\.\d+", PurePosixPath(d).parts[3])]
+    if debian:
+        d = max(debian, key=lambda p: _version_key(p, 3))
+        version = PurePosixPath(d).parts[3]
+        return Layout(d, f"php{version}-fpm", f"php-fpm{version}")
+    if host.is_dir("/etc/php/php-fpm.d"):  # Arch
+        return Layout("/etc/php/php-fpm.d", "php-fpm", "php-fpm")
+    if host.is_dir("/etc/php-fpm.d"):  # Fedora, RHEL
+        return Layout("/etc/php-fpm.d", "php-fpm", "php-fpm")
+    suse = sorted(host.glob("/etc/php*/fpm/php-fpm.d"), key=lambda p: _version_key(p, 2))
+    if suse:
+        return Layout(suse[-1], "php-fpm", "php-fpm")
+    alpine = [d for d in host.glob("/etc/php*/php-fpm.d") if re.fullmatch(r"php\d+", PurePosixPath(d).parts[2])]
+    if alpine:
+        d = max(alpine, key=lambda p: _version_key(p, 2))
+        suffix = PurePosixPath(d).parts[2][len("php"):]
+        return Layout(d, f"php-fpm{suffix}", f"php-fpm{suffix}")
+    return None
+
+
+def socket_path(app_id: str) -> str:
+    return f"/run/mas-php-{app_id}.sock"
+
+
+def pool_file(lay: Layout, app_id: str) -> str:
+    return f"{lay.pool_dir}/mas-{app_id}.conf"
+
+
+def pool_conf(app_id: str, user: str, web_user: str, web_group: str, sessions: str, max_children: int = 5) -> str:
+    return (f"; Written by Mas for app {app_id}. Changes are overwritten on the next deploy.\n"
+            f"[mas-{app_id}]\n"
+            f"user = {user}\n"
+            f"group = {user}\n"
+            f"listen = {socket_path(app_id)}\n"
+            f"listen.owner = {web_user}\n"
+            f"listen.group = {web_group}\n"
+            "listen.mode = 0660\n"
+            "pm = ondemand\n"
+            f"pm.max_children = {max_children}\n"
+            "pm.process_idle_timeout = 30s\n"
+            "pm.max_requests = 500\n"
+            "chdir = /\n"
+            "catch_workers_output = yes\n"
+            f"php_value[session.save_path] = {sessions}\n"
+            "php_admin_flag[allow_url_include] = off\n"
+            "php_admin_flag[expose_php] = off\n")
+
+
+def has_pool(host: Host, app_id: str) -> bool:
+    lay = layout(host)
+    return bool(lay and ID_RE.fullmatch(app_id) and host.exists(pool_file(lay, app_id)))
+
+
+def _test_and_reload(host: Host, lay: Layout) -> tuple[bool, str]:
+    res = host.run([lay.binary, "-t"], timeout=60)
+    if res is not None and not res.ok:
+        return False, (res.stderr + res.stdout).strip()[-1500:]
+    host.run(["systemctl", "reload", lay.service], timeout=60)  # rc-service on OpenRC (mas.platform)
+    return True, ""
+
+
+def apply(host: Host, app_id: str, content: str | None) -> bool:
+    """Write (None: remove) the pool of an app, check, reload. False when the server has no known layout."""
+    lay = layout(host)
+    if lay is None or not ID_RE.fullmatch(app_id):
+        return False
+    path = pool_file(lay, app_id)
+    old = host.read_text(path)
+    if old == content:
+        return True
+    if content is None:
+        host.remove(path)
+    else:
+        host.write_text(path, content, mode=0o644)
+    ok, detail = _test_and_reload(host, lay)
+    if not ok:
+        if old is None:
+            host.remove(path)
+        else:
+            host.write_text(path, old, mode=0o644)
+        raise FpmError(f"PHP-FPM refused the pool of {app_id}, nothing changed:\n{detail}")
+    return True

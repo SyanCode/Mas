@@ -37,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from mas import phpfpm
 from mas import templates
 from mas.actions import ActionError, available_actions, run_action
 from mas.collectors import ScanContext
@@ -621,11 +622,22 @@ class Deployer:
             return None
         return next((name for name in ("www-data", "nginx", "http", "www") if name in groups), None)
 
+    def web_user(self) -> str | None:
+        """User of nginx's workers: the ``user`` line of nginx.conf, else the usual names."""
+        users = {line.split(":")[0] for line in (self.host.read_text("/etc/passwd") or "").splitlines() if ":" in line}
+        conf = self.host.read_text("/etc/nginx/nginx.conf") or ""
+        m = re.search(r"(?m)^[ \t]*user[ \t]+([A-Za-z0-9_.-]+)", conf)
+        if m:
+            return m.group(1) if m.group(1) in users else None
+        return next((name for name in ("www-data", "nginx", "http", "wwwrun") if name in users), None)
+
     def _close_releases(self, app_type: ServiceType, paths: AppPaths, user: str, rlog: ReleaseLog) -> None:
         """Releases readable by the app and nginx only (0750, group of nginx): builds run with the app's secrets,
-        and another app of the server must not read what they left (a Next.js build, a config file). PHP apps
-        share the server's PHP-FPM pool, which runs as its own user: they stay open (0755)."""
-        group = None if app_type == ServiceType.PHP else self.web_group()
+        and another app of the server must not read what they left (a Next.js build, a config file). A PHP app
+        gets a PHP-FPM pool of its own (mas.phpfpm); where the server's layout is unknown it keeps the shared
+        pool, which runs as its own user, and its releases stay open (0755)."""
+        php_alone = app_type != ServiceType.PHP or (phpfpm.layout(self.host) is not None and self.web_user())
+        group = self.web_group() if php_alone else None
         for rel in self.host.listdir(paths.releases):
             if rel.startswith("."):
                 continue
@@ -865,6 +877,28 @@ class Deployer:
                 self._system(rlog, ["systemctl", "daemon-reload"])
             return len(after)
 
+    def _php_pool(self, app: dict, paths: AppPaths, user: str, rlog: ReleaseLog) -> None:
+        """The app's own PHP-FPM pool, as its user (mas.phpfpm); the shared pool where the layout is unknown."""
+        lay = phpfpm.layout(self.host)
+        web_user, web_group = self.web_user(), self.web_group()
+        if lay is None or not web_user or not web_group:
+            rlog.line("PHP-FPM: shared pool of the server (its pool folder or nginx's user is unknown here)")
+            return
+        sessions = f"{paths.home}/php-sessions"
+        self.host.makedirs(sessions, mode=0o700)
+        self._system(rlog, ["chown", f"{user}:{user}", self._r(sessions)])
+        content = phpfpm.pool_conf(app["id"], user, web_user, web_group, self._r(sessions))
+        try:
+            phpfpm.apply(self.host, app["id"], content)
+        except phpfpm.FpmError as exc:
+            raise DeployError(str(exc)) from None
+        rlog.line(f"PHP-FPM: pool mas-{app['id']} as {user} ({phpfpm.pool_file(lay, app['id'])})")
+        socket = phpfpm.socket_path(app["id"])
+        for _ in range(20):  # the reload creates the socket
+            if self.host.exists(socket):
+                break
+            time.sleep(0.25)
+
     def _fpm_socket(self) -> str:
         # Debian/Ubuntu: /run/php/php8.2-fpm.sock; Fedora/RHEL: /run/php-fpm/www.sock; openSUSE, Arch: php-fpm.sock
         sockets = sorted(self.host.glob("/run/php/php*-fpm.sock")) or sorted(
@@ -912,7 +946,8 @@ class Deployer:
                                         templates.upstream_name(app["id"]) if balanced else None, app["id"],
                                         self.config.port if sleeps else None)
         if app_type == ServiceType.PHP:
-            return templates.php_body(root, self._fpm_socket())
+            socket = phpfpm.socket_path(app["id"]) if phpfpm.has_pool(self.host, app["id"]) else self._fpm_socket()
+            return templates.php_body(root, socket)
         return templates.static_body(root)
 
     def _nginx_apply(self, rlog: ReleaseLog, path: str, content: str, link: str | None) -> None:
@@ -1317,6 +1352,8 @@ class Deployer:
         try:
             if app_type in PROXY_TYPES:
                 self._install_unit(app, app_type, paths, env_vars, rlog, workdir=rel)
+            if app_type == ServiceType.PHP:
+                self._php_pool(app, paths, user, rlog)
             backends = copies() if copies else []
             if backends or app.get("cluster_backends"):
                 app = {**app, "cluster_backends": json.dumps(backends) if backends else None}
@@ -1349,6 +1386,9 @@ class Deployer:
             self._stop_unit(app, rlog)
         elif app_type not in PROXY_TYPES:
             self._drop_units(app, rlog)
+        if app_type != ServiceType.PHP and phpfpm.has_pool(self.host, app["id"]):
+            rlog.line("removing its PHP-FPM pool (not a PHP app anymore)")
+            phpfpm.apply(self.host, app["id"], None)
         if app["domain"] and self._ensure_certificate(app, rlog):  # retry if it failed while preparing
             self._install_vhost(app, app_type, paths, rlog)
         self._mark_live(app, release["id"], rel)
@@ -1468,6 +1508,12 @@ class Deployer:
                 self.host.run(["systemctl", "daemon-reload"])
                 done.append(f"removed {unit}")
             done += [f"removed {u}" for u in self._remove_extra_units(app_id, set(), None)]
+            if phpfpm.has_pool(self.host, app_id):
+                try:
+                    phpfpm.apply(self.host, app_id, None)
+                    done.append(f"removed its PHP-FPM pool mas-{app_id}")
+                except phpfpm.FpmError as exc:  # the app is gone anyway: said, not fatal
+                    done.append(f"could not remove its PHP-FPM pool: {exc}")
         if app["mode"] in self.remove_handlers:
             done += self.remove_handlers[app["mode"]](app, purge_files)
         if app["mode"] != "adopted":
