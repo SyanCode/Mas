@@ -453,3 +453,17 @@ Found by an internal review and fixed:
   - Goal beacons: past 50,000 visitors per site, goal and day, a new visitor only counts as a hit.
   - Known and kept: the consent log records what browsers send; a script can add made-up choices to it (30 per
     address — per /64 for IPv6 — and day, 20,000 per site and day). It proves the banner worked, not each choice.
+- Review of the installer, the self-update and the restore (December 2026):
+  - The source tree root runs (`/opt/mas/src`) belongs to root whoever cloned it: the installer extracts it with
+    `--no-same-owner`, then `chown -R root:root` and `chmod -R go-w`. Before, an install from a user's clone left that
+    user owning the code and the dashboard root serves.
+  - The dashboard is built by `nobody` (`setpriv`) in a copy of `web/`, at install and at each update: the install
+    scripts of npm packages never run as root. Only the static `out/` comes back, owned by root.
+  - The installer's `nginx -t` output goes to a `mktemp` file, not a fixed path of `/tmp`.
+  - The installer sets `umask 022` and runs Python with `-I`: run from a user's clone, it never imports that
+    folder's code as root, and nothing it installs is writable by others.
+  - Restoring a backup keeps this server's `[paths]` in `config.toml`: an archive never decides where root takes the
+    code, the venv or the dashboard from.
+  - Known and kept: `mas.service` may write `/etc/systemd/system` and `/root` (it installs units and timers and reads
+    users' folders for adopted apps): its sandbox limits mistakes, it does not contain a compromised Mas. OpenRC has
+    no sandbox. Node.js downloaded by the installer is checked against nodejs.org's SHA-256 list (same host, no GPG).

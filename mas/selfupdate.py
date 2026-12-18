@@ -24,12 +24,12 @@ class UpdateError(Exception):
     pass
 
 
-def _run(argv: list[str], cwd: Path | None = None, log=print) -> None:
+def _run(argv: list[str], cwd: Path | None = None, log=print, env: dict | None = None) -> None:
     from mas.host import Host
     from mas.platform import translate_argv
     argv = translate_argv(argv, Host().init_system)  # OpenRC: rc-service mas restart, …
     log(f"$ {' '.join(argv)}")
-    proc = subprocess.run(argv, cwd=cwd, check=False)
+    proc = subprocess.run(argv, cwd=cwd, check=False, env=env)
     if proc.returncode != 0:
         raise UpdateError(f"command failed ({proc.returncode}): {' '.join(argv)}")
 
@@ -82,8 +82,53 @@ def build_web(src: Path, log=print) -> None:
     npm = shutil.which("npm")
     if npm is None:
         raise UpdateError("npm not found: install nodejs/npm to build the dashboard")
-    _run([npm, "ci", "--no-audit", "--no-fund"], cwd=web, log=log)
-    _run([npm, "run", "build"], cwd=web, log=log)
+    drop = unprivileged()
+    if drop is None:  # not root (a developer's machine), or no setpriv / nobody here
+        _run([npm, "ci", "--no-audit", "--no-fund"], cwd=web, log=log)
+        _run([npm, "run", "build"], cwd=web, log=log)
+        return
+    # The install scripts of hundreds of npm packages run during `npm ci`: never as root. The dashboard is built
+    # by nobody in a copy of web/, and only its static output comes back (owned by root).
+    uid, gid, prefix = drop
+    with tempfile.TemporaryDirectory(prefix="mas-web-") as tmp:
+        build = Path(tmp) / "web"
+        shutil.copytree(web, build, symlinks=True, ignore=shutil.ignore_patterns("node_modules", ".next", "out"))
+        for path in [Path(tmp), *Path(tmp).rglob("*")]:
+            os.lchown(path, uid, gid)
+        env = {k: v for k, v in os.environ.items() if k in PASSED_ENV or k.lower().endswith("_proxy")}
+        env.update(HOME=tmp, npm_config_cache=f"{tmp}/.npm", NEXT_TELEMETRY_DISABLED="1",
+                   PATH=os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"))
+        _run([*prefix, npm, "ci", "--no-audit", "--no-fund"], cwd=build, log=log, env=env)
+        _run([*prefix, npm, "run", "build"], cwd=build, log=log, env=env)
+        if not (build / "out" / "index.html").is_file():
+            raise UpdateError("the dashboard build produced no out/index.html")
+        fresh = web / "out.mas-new"
+        shutil.rmtree(fresh, ignore_errors=True)
+        shutil.copytree(build / "out", fresh, symlinks=False)  # copied by root: files of root, no link kept
+        for path in [fresh, *fresh.rglob("*")]:  # whatever umask the build had: only root writes what is served
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        old = web / "out.mas-old"
+        shutil.rmtree(old, ignore_errors=True)
+        if (web / "out").exists():
+            (web / "out").rename(old)
+        fresh.rename(web / "out")
+        shutil.rmtree(old, ignore_errors=True)
+
+
+PASSED_ENV = ("LANG", "LC_ALL", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "npm_config_registry", "NODE_OPTIONS")
+
+
+def unprivileged() -> tuple[int, int, list[str]] | None:
+    """(uid, gid, argv prefix) to run a command as nobody, when running as root with setpriv; else None."""
+    import pwd
+    setpriv = shutil.which("setpriv")
+    if os.geteuid() != 0 or setpriv is None:
+        return None
+    try:
+        user = pwd.getpwnam("nobody")
+    except KeyError:
+        return None
+    return user.pw_uid, user.pw_gid, [setpriv, f"--reuid={user.pw_uid}", f"--regid={user.pw_gid}", "--clear-groups", "--"]
 
 
 DASHBOARD_VHOSTS = (Path("/etc/nginx/sites-available/mas.conf"), Path("/etc/nginx/conf.d/mas.conf"))
@@ -268,3 +313,11 @@ def self_update(config: Config, tarball: Path | None = None, restart: bool = Tru
     refresh_openrc(src, log=log)
     if restart:
         _run(["systemctl", "restart", "mas"], log=log)
+
+
+if __name__ == "__main__":  # the installer: python -m mas.selfupdate build-web <src>
+    import sys
+    if sys.argv[1:2] == ["build-web"] and len(sys.argv) == 3:
+        build_web(Path(sys.argv[2]))
+    else:
+        raise SystemExit("usage: python -m mas.selfupdate build-web <src>")

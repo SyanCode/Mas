@@ -9,6 +9,7 @@
 #
 # Layout: /opt/mas/{src,venv}  /etc/mas/config.toml  /var/lib/mas/mas.db
 set -euo pipefail
+umask 022  # whatever the caller had: nothing root installs is writable by others
 
 MAS_HOME=/opt/mas
 SRC=$MAS_HOME/src
@@ -124,7 +125,7 @@ case "$FAMILY" in
     alpine)
         # iproute2 gives `ss` (Mas reads /proc/net without it), procps `pgrep`, tar a GNU tar for the copy below.
         # shellcheck disable=SC2086
-        apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar shadow runuser $NEED >/dev/null ;;
+        apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar shadow runuser setpriv $NEED >/dev/null ;;
 esac
 # -- Node.js 20+ (the dashboard's Next.js and most apps need it) ----------------------------------------
 # Node 20 at least: the dashboard's CSS (Tailwind's native module) needs it, and Node 18 is out of support.
@@ -278,17 +279,21 @@ if [ "$REPO" != "$SRC" ]; then
     fi
     install -d -m 755 "$SRC"
     tar -C "$REPO" --exclude=./.venv --exclude=./web/node_modules --exclude=./web/.next \
-        --exclude=./web/out --exclude='*.tar.gz' -cf - . | tar -C "$SRC" -xf -
+        --exclude=./web/out --exclude='*.tar.gz' -cf - . | tar -C "$SRC" --no-same-owner -xf -
 fi
+# The code root runs belongs to root, whoever cloned it: a user who owned it could change what root runs next.
+chown -R root:root "$SRC"
+chmod -R go-w "$SRC"
 
 log "Installing Python package in $VENV"
-[ -x "$VENV/bin/python" ] || "$PYTHON" -m venv "$VENV"
+[ -x "$VENV/bin/python" ] || "$PYTHON" -I -m venv "$VENV"
 "$VENV/bin/pip" install --quiet --upgrade pip
 "$VENV/bin/pip" install --quiet --upgrade "$SRC"
 ln -sf "$VENV/bin/mas" /usr/local/bin/mas
 
 log "Building the dashboard"
-(cd "$SRC/web" && npm ci --no-audit --no-fund --loglevel=error && NEXT_TELEMETRY_DISABLED=1 npm run build >/dev/null)
+# Built by nobody in a copy of web/ (npm runs the install scripts of its packages), only out/ comes back.
+"$VENV/bin/python" -I -m mas.selfupdate build-web "$SRC" >/dev/null  # -I: never the current folder's code
 
 # -- config & data ------------------------------------------------------------
 install -d -m 700 "$ETC" "$DATA"
@@ -408,11 +413,13 @@ if [ "$WITH_NGINX" -eq 1 ] && [ -n "$DOMAIN" ]; then
     mv "$NGINX_CONF.tmp" "$NGINX_CONF"
     [ -z "$NGINX_LINK" ] || ln -sf "$NGINX_CONF" "$NGINX_LINK"
 
-    if ! nginx -t 2>/tmp/mas-nginx-test.log; then
-        cat /tmp/mas-nginx-test.log >&2
+    NGINX_TEST_LOG=$(mktemp)
+    if ! nginx -t 2>"$NGINX_TEST_LOG"; then
+        cat "$NGINX_TEST_LOG" >&2
         if [ -n "$BACKUP" ]; then mv "$BACKUP" "$NGINX_CONF"; else rm -f "$NGINX_CONF" ${NGINX_LINK:+"$NGINX_LINK"}; fi
         die "nginx -t failed, previous configuration restored, nginx NOT reloaded"
     fi
+    rm -f "$NGINX_TEST_LOG"
     svc reload nginx
     URL="https://$DOMAIN"
 else

@@ -56,7 +56,11 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, deployer:
                                                 {"id": a["id"], "n": deployer.config.keep_releases})
         return out
 
-    disk = DiskUsage(deployer.host, labels)
+    def deeper() -> list[str]:
+        apps_dir = deployer.config.apps_dir.rstrip("/")
+        return [apps_dir, str(PurePosixPath(apps_dir).parent / "stacks")]
+
+    disk = DiskUsage(deployer.host, labels, deeper)
     app.state.disk_usage = disk
 
     @app.get("/api/disk/usage")

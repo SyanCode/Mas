@@ -39,7 +39,11 @@ def test_du_becomes_a_tree_of_the_biggest_folders():
 def test_the_disk_is_measured_on_demand_by_a_person(tmp_path):
     host = FixtureHost(server.build(tmp_path / "srv"))
     root = str(host.real("/")).rstrip("/")
-    host._commands = {"du -x -k -d 3 *": {"output": "".join(f"{n}\t{root}{p if p != '/' else ''}\n" for n, p in (
+    apps = f"{root}/srv/mas/apps"
+    host.makedirs("/srv/mas/apps")
+    host._commands = {f"du -x -k -d 1 {apps}": {"output": f"15000000\t{apps}\n9000000\t{apps}/web\n"},
+                      "du -x -k -d 1 *": {"output": ""},
+                      "du -x -k -d 3 *": {"output": "".join(f"{n}\t{root}{p if p != '/' else ''}\n" for n, p in (
         line.split("\t") for line in DU.splitlines()))}, **host._commands}
     db = Database(tmp_path / "mas.db")
     db.create_user("admin", auth.hash_password("correct horse battery"))
@@ -52,6 +56,8 @@ def test_the_disk_is_measured_on_demand_by_a_person(tmp_path):
     srv = next(c for c in out["tree"]["children"] if c["path"] == "/srv")
     mas = srv["children"][0]
     assert mas["path"] == "/srv/mas" and mas["children"][0]["label"].startswith("Sites deployed by Mas")
+    web = mas["children"][0]["children"][0]  # one level further under the folders of Mas: each site
+    assert web["path"] == "/srv/mas/apps/web" and web["params"] == {"id": "web", "n": 5}
     assert client.get("/api/disk/usage").json()["measured_at"] == out["measured_at"]  # kept
     # a token reads the last measure, but never starts one
     client.cookies.clear()

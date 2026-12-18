@@ -64,21 +64,22 @@ def tree(sizes: dict[str, int], labels: dict[str, str], root: str = "/") -> dict
         out = {"path": path, "bytes": sizes.get(path, 0), "label": label[0] if isinstance(label, tuple) else label}
         if isinstance(label, tuple):  # (text with {placeholders}, their values): the dashboard translates the text
             out["params"] = label[1]
-        if level < DEPTH:
-            parent = PurePosixPath(path)
-            kids = sorted((p for p in sizes if p != path and PurePosixPath(p).parent == parent
-                           and sizes[p] >= total * MIN_SHARE), key=lambda p: -sizes[p])[:SHOWN]
-            if kids:
-                out["children"] = [node(p, level + 1) for p in kids]
+        # as deep as du measured: three levels, and one more under the folders of Mas (each site, each service)
+        parent = PurePosixPath(path)
+        kids = sorted((p for p in sizes if p != path and PurePosixPath(p).parent == parent
+                       and sizes[p] >= total * MIN_SHARE), key=lambda p: -sizes[p])[:SHOWN]
+        if kids:
+            out["children"] = [node(p, level + 1) for p in kids]
         return out
 
     return node(root, 0)
 
 
 class DiskUsage:
-    def __init__(self, host: Host, labels=None) -> None:
+    def __init__(self, host: Host, labels=None, deeper=None) -> None:
         self.host = host
         self.labels = labels or (lambda: {})  # {path: what it is}, from what Mas runs
+        self.deeper = deeper or (lambda: [])  # folders measured one level further (each site, each service)
         self._lock = threading.Lock()
         self._last: dict | None = None
 
@@ -97,6 +98,13 @@ class DiskUsage:
             for path, size in parse(res.stdout).items():  # paths as the server sees them (tests: a fixture root)
                 inside = path[len(base):] if base and path.startswith(base) else path
                 sizes[inside or "/"] = size
+            for folder in self.deeper():
+                if not self.host.is_dir(folder):
+                    continue
+                more = self.host.run(["du", "-x", "-k", "-d", "1", str(self.host.real(folder))], timeout=120)
+                for path, size in parse(more.stdout if more is not None else "").items():
+                    inside = path[len(base):] if base and path.startswith(base) else path
+                    sizes.setdefault(inside or "/", size)
             if "/" not in sizes:
                 raise RuntimeError((res.stderr or "du answered nothing").strip()[-300:])
             labels = {**KNOWN, **self.labels()}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -116,3 +117,42 @@ def test_installer_keeps_openrc_backups_out_of_init_d():
     from pathlib import Path
     script = (Path(__file__).resolve().parents[1] / "deploy" / "install.sh").read_text()
     assert '"/etc/init.d/mas.mas-bak-' not in script and '"$ETC/mas.openrc.mas-bak-$STAMP"' in script
+
+
+def test_the_dashboard_is_built_by_nobody_in_a_copy(tmp_path, monkeypatch):
+    import os
+
+    from mas import selfupdate
+    web = tmp_path / "src" / "web"
+    (web / "node_modules").mkdir(parents=True)
+    (web / "package.json").write_text("{}")
+    (web / "out").mkdir()
+    (web / "out" / "old.html").write_text("old")
+    monkeypatch.setattr(selfupdate.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(selfupdate, "unprivileged", lambda: (os.getuid(), os.getgid(), ["setpriv", "--reuid=65534", "--"]))
+    runs = []
+
+    def fake_run(argv, cwd=None, log=print, env=None):
+        runs.append((argv, cwd, env))
+        assert not (Path(cwd) / "node_modules").exists()  # a clean copy, not web/ itself
+        if argv[-2:] == ["run", "build"]:
+            (Path(cwd) / "out").mkdir()
+            (Path(cwd) / "out" / "index.html").write_text("new")
+            (Path(cwd) / "out" / "index.html").chmod(0o666)  # a build with umask 000
+    monkeypatch.setattr(selfupdate, "_run", fake_run)
+    selfupdate.build_web(tmp_path / "src", log=lambda *_: None)
+    assert [r[0][:2] for r in runs] == [["setpriv", "--reuid=65534"]] * 2  # npm ci and the build, never as root
+    assert all(r[1] != web and r[2]["HOME"] != os.environ.get("HOME") for r in runs)
+    assert (web / "out" / "index.html").read_text() == "new" and not (web / "out" / "old.html").exists()
+    assert (web / "out" / "index.html").stat().st_mode & 0o777 == 0o644  # never writable by others
+    assert (web / "node_modules").exists()  # web/ itself untouched but for out/
+
+
+def test_a_restored_configuration_keeps_this_servers_paths():
+    import tomllib
+
+    from mas.selfbackup import keep_paths
+    restored = '[server]\nport = 7070\n\n[paths]\nsrc = "/home/evil/src"\n\n[github]\napp_id = 1\n'
+    out = tomllib.loads(keep_paths(restored, '[paths]\nsrc = "/opt/mas/src"\n'))
+    assert out["paths"] == {"src": "/opt/mas/src"} and out["server"]["port"] == 7070 and out["github"]["app_id"] == 1
+    assert "paths" not in tomllib.loads(keep_paths(restored, "[server]\n"))  # the defaults, never the archive's

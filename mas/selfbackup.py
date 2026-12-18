@@ -186,6 +186,17 @@ def inspect(archive: str | Path, config: Config | None = None) -> dict:
         return {**manifest, "problems": _problems(config, tmp, manifest)}
 
 
+PATHS_TABLE = re.compile(r"(?ms)^\[paths\][^\n]*\n.*?(?=^\[|\Z)")
+
+
+def keep_paths(restored: str, current: str) -> str:
+    """The restored config.toml with this server's own ``[paths]``: where root takes the code, the venv and the
+    dashboard it runs and serves is never decided by an archive (a tampered one would point them elsewhere)."""
+    text = PATHS_TABLE.sub("", restored).rstrip("\n")
+    mine = PATHS_TABLE.search(current)
+    return text + "\n" + (f"\n{mine.group(0).rstrip()}\n" if mine else "")
+
+
 def restore(config: Config, archive: str | Path) -> list[str]:
     """Put the database and files of a backup back. Returns what was restored."""
     done: list[str] = []
@@ -207,6 +218,10 @@ def restore(config: Config, archive: str | Path) -> list[str]:
         for name, dest in _files(config).items():
             src = os.path.join(tmp, "files", name)
             if os.path.isfile(src):
+                if name == "config.toml":
+                    current = Path(dest).read_text(encoding="utf-8") if Path(dest).is_file() else ""
+                    text = Path(src).read_text(encoding="utf-8", errors="replace")
+                    Path(src).write_text(keep_paths(text, current), encoding="utf-8")
                 place(src, dest, 0o600)
         for suffix in ("-wal", "-shm"):  # leftovers of the replaced database
             Path(config.db_path + suffix).unlink(missing_ok=True)

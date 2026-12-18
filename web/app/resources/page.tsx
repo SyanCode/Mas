@@ -54,7 +54,7 @@ function DiskRow({ node, total, depth }: { node: DiskNode; total: number; depth:
         <span className="min-w-0">
           <span className="mono text-xs">{kids.length ? (open ? "▾ " : "▸ ") : "· "}{node.path}</span>
           {node.label && <span className="ml-2 text-xs text-zinc-500">{t(node.label, node.params)}</span>}
-          <span className="mt-1 block"><Bar value={node.bytes} max={total} className={node.bytes > total * 0.3 ? "bg-amber-500" : "bg-indigo-500"} /></span>
+          <span className="mt-1 block"><Bar value={node.bytes} max={total} className={depth === 0 ? "bg-zinc-400" : node.bytes > total * 0.3 ? "bg-amber-500" : "bg-indigo-500"} /></span>
         </span>
         <span className="text-right text-sm tabular-nums">{gb(node.bytes)}</span>
       </button>
