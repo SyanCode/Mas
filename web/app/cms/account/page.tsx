@@ -1,6 +1,6 @@
 "use client";
 
-import { PasswordForm, ProfileCard, TwoFactor } from "@/components/AccountCards";
+import { DevicesCard, PasswordForm, ProfileCard, TwoFactor } from "@/components/AccountCards";
 import { CmsLayout, PageTitle, useCms } from "@/components/cms/CmsLayout";
 import { SessionProvider } from "@/components/Shell";
 import { useT } from "@/lib/i18n";
@@ -16,6 +16,7 @@ function Account() {
         <ProfileCard />
         <TwoFactor enabled={!!session.totp_enabled} />
         <PasswordForm />
+        <DevicesCard />
         <p className="text-xs text-muted-foreground">{t("Signed in as {name}", { name: session.username })}</p>
       </div>
     </SessionProvider>

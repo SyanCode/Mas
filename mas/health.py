@@ -418,6 +418,18 @@ def check_tokens(db, now: float | None = None) -> list[Check]:
         fix="Settings → Claude → Revoke, or: sudo mas token revoke <id>", action="tokens-revoke-idle", target="idle")]
 
 
+def check_accounts(db) -> list[Check]:
+    """Administrators without two-factor: a guessed or reused password is enough to take the whole server."""
+    bare = [u["username"] for u in db.list_users() if u["role"] == "admin" and not u["totp_secret"]]
+    if not bare:
+        return []
+    return [Check(
+        "warning", "security", "Administrator accounts without two-factor authentication",
+        f"{', '.join(bare[:8])}{' …' if len(bare) > 8 else ''}: a password found elsewhere (a leak, a reused "
+        "password) is enough to run anything on this server. A code from an authenticator app stops that.",
+        fix="Each of them: Settings → Account → Two-factor authentication → Turn on")]
+
+
 def openrc_old_env(host: Host) -> list[str]:
     """Apps whose OpenRC variables file predates the _masenv_ prefix (written by root's shell as is)."""
     return sorted(p.rsplit("/", 1)[-1][:-len(".env.sh")] for p in host.glob("/etc/mas/apps/*.env.sh")
@@ -482,7 +494,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     checks += check_platform(host)
     if db is not None:
         from mas.depaudit import checks_from
-        checks += check_backups(db) + checks_from(db) + check_tokens(db)
+        checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db)
     if dns:
         names = {n for s in sites for n in s.names} | {d for lin in lineages for d in lin.domains}
         checks += check_dns(names, public_ip or ctx.config.public_ip)

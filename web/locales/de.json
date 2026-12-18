@@ -2355,5 +2355,14 @@
   "Optional. Addresses or networks, for example 203.0.113.4 or 10.0.0.0/8: a stolen token is useless anywhere else. Empty: from anywhere.": "Optional. Adressen oder Netze, zum Beispiel 203.0.113.4 oder 10.0.0.0/8: ein gestohlenes Token nützt anderswo nichts. Leer: von überall.",
   "from {ips}": "von {ips}",
   "Revoke these tokens": "Diese Tokens widerrufen",
-  "The API tokens listed are revoked now: whatever still uses one of them loses access. The others are kept.": "Die aufgeführten API-Tokens werden jetzt widerrufen: was eines davon noch nutzt, verliert den Zugriff. Die anderen bleiben."
+  "The API tokens listed are revoked now: whatever still uses one of them loses access. The others are kept.": "Die aufgeführten API-Tokens werden jetzt widerrufen: was eines davon noch nutzt, verliert den Zugriff. Die anderen bleiben.",
+  "Signed-in devices": "Angemeldete Geräte",
+  "Sign out everywhere else": "Überall sonst abmelden",
+  "Every browser signed in to your account. One you do not recognise: sign it out, then change your password.": "Jeder Browser, der bei Ihrem Konto angemeldet ist. Einen, den Sie nicht kennen: abmelden, dann Ihr Passwort ändern.",
+  "this device": "dieses Gerät",
+  "signed in {when}": "angemeldet {when}",
+  "seen {when}": "gesehen {when}",
+  "Sign out": "Abmelden",
+  "Sign out everywhere else?": "Überall sonst abmelden?",
+  "Every other browser signed in to your account has to sign in again. This one stays signed in.": "Alle anderen Browser, die bei Ihrem Konto angemeldet sind, müssen sich neu anmelden. Dieser bleibt angemeldet."
 }

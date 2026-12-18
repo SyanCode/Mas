@@ -193,7 +193,7 @@ def test_localtime_folder_and_old_openrc_variables_have_their_fix(env):
     db.create_app("shop", name="shop", repo="acme/shop", branch="main", type="node", port=7300, installation_id=1)
     host.write_text("/etc/mas/apps/shop.env.sh", "API='1'\n")
     checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
-    old = next(c for c in checks if c["category"] == "security")
+    old = next(c for c in checks if c["category"] == "security" and c["action"])
     assert old["action"]["id"] == "apps-redeploy"
     r = fix(client, h, "apps-redeploy", "openrc-env")
     assert r.status_code == 200 and "shop" in r.json()["output"], r.json()
@@ -231,3 +231,16 @@ def test_idle_api_tokens_are_reported_and_revoked(env):
     left = {t["name"] for t in db.list_api_tokens()}
     assert left == {"fresh", "expired", "agent"} and str(tid["old-ci"]) in r.json()["output"]
     assert fix(client, h, "tokens-revoke-idle", "idle").status_code == 400  # nothing left to revoke
+
+
+def test_administrators_without_two_factor_are_reported(env):
+    import pyotp  # noqa: F401  (2FA secrets come from pyotp)
+
+    client, host, db, h = env
+    db.create_user("editor1", auth.hash_password(PASSWORD), role="editor")
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    bare = next(c for c in checks if c["title"] == "Administrator accounts without two-factor authentication")
+    assert bare["level"] == "warning" and "admin" in bare["detail"] and "editor1" not in bare["detail"]
+    db.update_user(db.get_user("admin")["id"], totp_secret=auth.new_totp_secret())
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    assert not any(c["title"] == "Administrator accounts without two-factor authentication" for c in checks)

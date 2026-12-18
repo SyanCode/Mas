@@ -238,6 +238,14 @@ Found by an internal review and fixed:
   using it. The Health page now names every valid token unused (or never used) for 60 days, and *Revoke these
   tokens* revokes them after a confirmation. Only an administrator signed in can do it: an API token cannot revoke
   tokens, there either.
+- **Sessions you cannot see**: a browser left signed in (a shared computer, a stolen laptop) stayed signed in for
+  up to 7 days, and only a password change signed it out, along with everything else. *Signed-in devices* now lists
+  the account's sessions (address, browser, sign-in and last activity) and signs out one, or all but the current
+  one; each sign-out is in the history. A session is named by 16 characters of the hash of its cookie, never by
+  the cookie, and only its own account can sign it out. API tokens cannot reach these routes (`/api/account/`), and
+  an administrator viewing the CMS as an editor does not see that editor's devices.
+- An administrator without two-factor authentication is one leaked or reused password away from a root shell: the
+  Health page now names such accounts.
 - **A write token could swap the image of a custom service**: the variables it cannot read (`***`) and the data
   folder were kept, so an image of its choice received them. A caller who sees the variables masked can no longer
   change the image, nor make a service take over a site.

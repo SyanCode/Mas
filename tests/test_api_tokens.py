@@ -439,3 +439,47 @@ def test_cli_token_limited_to_an_address(tmp_path):
     r = CliRunner().invoke(cli, [*base, "create", "ci", "--ip", "198.51.100.7", "--ip", "10.0.0.0/8"])
     assert r.exit_code == 0, r.output
     assert db.list_api_tokens()[0]["ips"] == '["198.51.100.7", "10.0.0.0/8"]'
+
+
+def test_signed_in_devices(env):
+    client, db, uid = env
+    laptop = TestClient(client.app, client=("198.51.100.7", 1))
+    r = laptop.post("/api/login", json={"username": "admin", "password": "correct horse battery"},
+                    headers={"User-Agent": "Firefox on the laptop"})
+    assert r.status_code == 200
+    csrf = _login(client)
+    listed = client.get("/api/account/sessions").json()
+    assert len(listed) == 2 and sum(x["current"] for x in listed) == 1
+    other = next(x for x in listed if not x["current"])
+    assert other["ip"] == "198.51.100.7" and other["agent"] == "Firefox on the laptop"
+    assert len(other["id"]) == 16  # never the session's hash in full, nor its cookie
+    assert laptop.get("/api/account/sessions").status_code == 200
+
+    mine = next(x for x in listed if x["current"])
+    assert client.delete(f"/api/account/sessions/{mine['id']}", headers=csrf).status_code == 400
+    assert client.delete("/api/account/sessions/nope", headers=csrf).status_code == 404
+    assert client.delete(f"/api/account/sessions/{other['id']}", headers=csrf).json()["ok"]
+    assert laptop.get("/api/account/sessions").status_code == 401  # the laptop is signed out
+    assert client.get("/api/account/sessions").status_code == 200
+
+    laptop.post("/api/login", json={"username": "admin", "password": "correct horse battery"})
+    assert client.post("/api/account/sessions/others", headers=csrf).json()["signed_out"] == 1
+    assert laptop.get("/api/account/sessions").status_code == 401
+
+    # never with an API token (accounts are out of a token's reach)
+    h = make(db, uid, "write")
+    assert TestClient(client.app).get("/api/account/sessions", headers=h).status_code == 403
+
+
+def test_another_account_session_cannot_be_signed_out(env):
+    client, db, uid = env
+    db.create_user("bob", auth.hash_password("correct horse battery"), role="admin")
+    bob = TestClient(client.app)
+    bob.post("/api/login", json={"username": "bob", "password": "correct horse battery"})
+    bob_csrf = {"X-CSRF-Token": bob.post("/api/login", json={"username": "bob",
+                                                            "password": "correct horse battery"}).json()["csrf"]}
+    csrf = _login(client)
+    mine = [x["id"] for x in client.get("/api/account/sessions").json()]
+    for sid in mine:
+        assert bob.delete(f"/api/account/sessions/{sid}", headers=bob_csrf).status_code == 404
+    assert len(client.get("/api/account/sessions").json()) == len(mine)

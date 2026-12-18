@@ -156,9 +156,10 @@ class NewSession:
     csrf: str
 
 
-def create_session(db: Database, user_id: int, ttl_seconds: float, ip: str | None) -> NewSession:
+def create_session(db: Database, user_id: int, ttl_seconds: float, ip: str | None,
+                   agent: str | None = None) -> NewSession:
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    db.create_session(hash_token(token), user_id, csrf, ttl_seconds, ip)
+    db.create_session(hash_token(token), user_id, csrf, ttl_seconds, ip, agent)
     return NewSession(token, csrf)
 
 

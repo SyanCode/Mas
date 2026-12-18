@@ -11,7 +11,7 @@ import { AiAccountsList } from "@/components/AiAccounts";
 import { SitePermsPicker, usePermSummary, type SiteAccess } from "@/components/SitePermsPicker";
 import Link from "next/link";
 import { GitLabCard } from "@/components/GitLab";
-import { AppearanceCard, PasswordForm, ProfileCard, TwoFactor } from "@/components/AccountCards";
+import { AppearanceCard, DevicesCard, PasswordForm, ProfileCard, TwoFactor } from "@/components/AccountCards";
 function GitHubCard() {
   const t = useT();
   const [status, setStatus] = useState<GitHubStatus | null>(null);
@@ -968,6 +968,7 @@ function Settings() {
         <AppearanceCard />
         <TwoFactor enabled={!!session?.totp_enabled} />
         <PasswordForm />
+        <DevicesCard />
         <p className="text-xs text-zinc-500">{t("Signed in as {name}", { name: session?.username ?? "" })}</p>
       </div>
     );
@@ -988,6 +989,7 @@ function Settings() {
       <ClaudeCard totp={!!session?.totp_enabled} />
       <TwoFactor enabled={!!session?.totp_enabled} />
       <PasswordForm />
+      <DevicesCard />
       <p className="text-xs text-zinc-500">Mas {session?.version} · {t("signed in as {name}", { name: session?.username ?? "" })}</p>
     </div>
   );

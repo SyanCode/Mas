@@ -184,6 +184,10 @@ dashboard) a token only reaches those apps: no other app, no service, no server 
 (an address or a CIDR network, repeatable) it only works from there, on the API and on `/mcp`.
 The Health page warns about tokens unused for 60 days (or never used) and revokes them in one click.
 
+**Signed-in devices** (Settings, and the account page of the CMS) lists every browser signed in to your
+account, with its address and when it was last seen: sign one out, or every one but this. The Health page
+also names administrator accounts without two-factor authentication.
+
 ### Claude (MCP)
 
 **Settings → Claude → Connect Claude** creates a token (your password and 2FA code are asked) and

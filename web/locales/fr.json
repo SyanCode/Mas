@@ -2359,5 +2359,14 @@
   "Optional. Addresses or networks, for example 203.0.113.4 or 10.0.0.0/8: a stolen token is useless anywhere else. Empty: from anywhere.": "Facultatif. Adresses ou réseaux, par exemple 203.0.113.4 ou 10.0.0.0/8 : un jeton volé ne sert à rien ailleurs. Vide : depuis n'importe où.",
   "from {ips}": "depuis {ips}",
   "Revoke these tokens": "Révoquer ces jetons",
-  "The API tokens listed are revoked now: whatever still uses one of them loses access. The others are kept.": "Les jetons API listés sont révoqués tout de suite : ce qui en utilise encore un perd l'accès. Les autres sont gardés."
+  "The API tokens listed are revoked now: whatever still uses one of them loses access. The others are kept.": "Les jetons API listés sont révoqués tout de suite : ce qui en utilise encore un perd l'accès. Les autres sont gardés.",
+  "Signed-in devices": "Appareils connectés",
+  "Sign out everywhere else": "Déconnecter partout ailleurs",
+  "Every browser signed in to your account. One you do not recognise: sign it out, then change your password.": "Chaque navigateur connecté à votre compte. Si vous n'en reconnaissez pas un : déconnectez-le, puis changez votre mot de passe.",
+  "this device": "cet appareil",
+  "signed in {when}": "connecté {when}",
+  "seen {when}": "vu {when}",
+  "Sign out": "Déconnecter",
+  "Sign out everywhere else?": "Déconnecter partout ailleurs ?",
+  "Every other browser signed in to your account has to sign in again. This one stays signed in.": "Tous les autres navigateurs connectés à votre compte devront se reconnecter. Celui-ci reste connecté."
 }

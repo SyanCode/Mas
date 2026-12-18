@@ -698,7 +698,7 @@ def create_app(
                 db.audit(username or "?", "login", False, detail=f"{exc.code} from {ip}")
             raise HTTPException(401, exc.code) from None
         user_limiter.reset(username)
-        new = auth.create_session(db, user["id"], session_ttl, ip)
+        new = auth.create_session(db, user["id"], session_ttl, ip, request.headers.get("user-agent"))
         response.set_cookie(cookie_name, new.token, max_age=session_ttl, httponly=True,
                             secure=config.cookie_secure, samesite="strict", path="/")
         db.audit(username, "login", True, detail=f"from {ip}")
@@ -753,7 +753,7 @@ def create_app(
             db.set_user_apps(user_id, [a for a in invite["apps"] if db.get_app(a)])
         db.audit(username, "signup", True,
                  detail=f"from {ip}" + (f", invited by {invite['created_by']}" if invite else ""))
-        new = auth.create_session(db, user_id, session_ttl, ip)
+        new = auth.create_session(db, user_id, session_ttl, ip, request.headers.get("user-agent"))
         response.set_cookie(cookie_name, new.token, max_age=session_ttl, httponly=True,
                             secure=config.cookie_secure, samesite="strict", path="/")
         return {"username": username, "csrf": new.csrf, "totp_enabled": False, "role": role,
@@ -971,6 +971,40 @@ def create_app(
         db.delete_user_sessions(user["id"], keep=s.token_hash)
         db.audit(s.username, "password-change", True)
         return {"ok": True}
+
+    # -- signed-in devices: every open session of the account, to sign one out (a lost laptop) ----------
+
+    def session_id(token_hash: str) -> str:
+        return token_hash[:16]  # a hash of the cookie: never usable as one
+
+    def own_sessions(s: SessionInfo) -> list[dict]:
+        if s.viewed_by:  # "view as": the administrator does not see an editor's devices
+            raise HTTPException(403, "not available while viewing as someone else")
+        return db.list_user_sessions(s.user_id)
+
+    @app.get("/api/account/sessions")
+    def sessions_list(s: SessionInfo = Depends(any_session)) -> list[dict]:
+        return [{"id": session_id(r["token_hash"]), "created_at": r["created_at"], "last_seen": r["last_seen"],
+                 "ip": r["ip"], "agent": r["agent"], "current": r["token_hash"] == s.token_hash}
+                for r in own_sessions(s)]
+
+    @app.delete("/api/account/sessions/{sid}")
+    def sessions_revoke(sid: str, s: SessionInfo = Depends(any_session)) -> dict:
+        found = next((r for r in own_sessions(s) if session_id(r["token_hash"]) == sid), None)
+        if found is None:
+            raise HTTPException(404, "unknown session")
+        if found["token_hash"] == s.token_hash:
+            raise HTTPException(400, "this is the session in use: sign out instead")
+        db.delete_user_session(s.user_id, found["token_hash"])
+        db.audit(s.username, "session-revoke", True, detail=f"from {found['ip'] or '?'}")
+        return {"ok": True}
+
+    @app.post("/api/account/sessions/others")
+    def sessions_revoke_others(s: SessionInfo = Depends(any_session)) -> dict:
+        count = len([r for r in own_sessions(s) if r["token_hash"] != s.token_hash])
+        db.delete_user_sessions(s.user_id, keep=s.token_hash)
+        db.audit(s.username, "session-revoke", True, detail=f"every other session ({count})")
+        return {"ok": True, "signed_out": count}
 
     # -- profile: full name, nickname, about, picture -------------------------------------------------
 

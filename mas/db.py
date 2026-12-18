@@ -331,8 +331,9 @@ USER_COLS = ("id, username, password_hash, totp_secret, totp_pending, totp_last_
              "display_name, nickname, bio, avatar_v, avatar_type IS NOT NULL AS has_avatar")  # not the picture itself
 
 MIGRATIONS = [
-    ("api_tokens", "apps TEXT"),
-    ("api_tokens", "ips TEXT"),  # JSON list of networks the token may be used from; NULL: anywhere  # JSON list of app ids the token is limited to; NULL: every app
+    ("api_tokens", "apps TEXT"),  # JSON list of app ids the token is limited to; NULL: every app
+    ("api_tokens", "ips TEXT"),  # JSON list of networks the token may be used from; NULL: anywhere
+    ("sessions", "agent TEXT"),  # the browser's User-Agent at sign-in, shown in the list of signed-in devices
     ("apps", "source TEXT"),  # where the code is: NULL / "github" (the GitHub App) or "gitlab" (mas.gitlab)
     ("robot_runs", "usage TEXT"),  # JSON {input, cache_write, cache_read, output, calls}: tokens of the run
     ("site_stats", "countries TEXT"),
@@ -537,13 +538,15 @@ class Database:
 
     # -- sessions --------------------------------------------------------
 
-    def create_session(self, token_hash: str, user_id: int, csrf: str, ttl: float, ip: str | None) -> None:
+    def create_session(self, token_hash: str, user_id: int, csrf: str, ttl: float, ip: str | None,
+                       agent: str | None = None) -> None:
         now = time.time()
         with self.tx() as c:
             c.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
             c.execute(
-                "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (token_hash, user_id, csrf, now, now + ttl, now, ip),
+                "INSERT INTO sessions (token_hash, user_id, csrf, created_at, expires_at, last_seen, ip, agent) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (token_hash, user_id, csrf, now, now + ttl, now, ip, (agent or "")[:300] or None),
             )
 
     def get_session(self, token_hash: str) -> sqlite3.Row | None:
@@ -562,6 +565,17 @@ class Database:
     def delete_session(self, token_hash: str) -> None:
         with self.tx() as c:
             c.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+
+    def list_user_sessions(self, user_id: int) -> list[dict]:
+        with self.tx() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT token_hash, created_at, last_seen, expires_at, ip, agent FROM sessions "
+                "WHERE user_id = ? AND expires_at >= ? ORDER BY last_seen DESC", (user_id, time.time()))]
+
+    def delete_user_session(self, user_id: int, token_hash: str) -> bool:
+        with self.tx() as c:
+            return c.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash = ?",
+                             (user_id, token_hash)).rowcount > 0
 
     def delete_user_sessions(self, user_id: int, keep: str | None = None) -> None:
         with self.tx() as c:

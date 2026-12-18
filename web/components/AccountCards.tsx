@@ -6,8 +6,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Avatar, myAvatarUrl, shrinkPicture } from "@/components/Avatar";
 import { useSession } from "@/components/Shell";
 import { ModePicker, ThemePicker } from "@/components/ThemePicker";
-import { Badge, Button, Card, ErrorText, Input, Label, Spinner, Textarea } from "@/components/ui";
-import { api, ApiError } from "@/lib/api";
+import { Badge, Button, Card, ConfirmDialog, ErrorText, Input, Label, Spinner, Textarea } from "@/components/ui";
+import { api, ApiError, timeAgo } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 
 
@@ -315,6 +315,73 @@ export function AppearanceCard() {
     <Card title={t("Appearance")} actions={<div className="w-56"><ModePicker /></div>}>
       <p className="mb-4 text-sm text-zinc-500">{t("Each theme has its colors and its own layout of the apps and services. The choice is kept in this browser.")}</p>
       <ThemePicker size="full" />
+    </Card>
+  );
+}
+
+interface Device { id: string; created_at: number; last_seen: number; ip: string | null; agent: string | null; current: boolean }
+
+/** "Firefox · Windows" from a User-Agent: enough to recognise a device, nothing more. */
+export function deviceName(agent: string | null): string {
+  if (!agent) return "?";
+  const browser = /Edg\//.test(agent) ? "Edge" : /OPR\//.test(agent) ? "Opera" : /Firefox\//.test(agent) ? "Firefox"
+    : /Chrome\//.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : /curl|python|httpx/i.test(agent) ? "Script" : "";
+  const os = /iPhone|iPad/.test(agent) ? "iOS" : /Android/.test(agent) ? "Android" : /Windows/.test(agent) ? "Windows"
+    : /Mac OS X|Macintosh/.test(agent) ? "macOS" : /CrOS/.test(agent) ? "ChromeOS" : /Linux/.test(agent) ? "Linux" : "";
+  return [browser, os].filter(Boolean).join(" · ") || agent.slice(0, 40);
+}
+
+export function DevicesCard() {
+  const t = useT();
+  const [devices, setDevices] = useState<Device[] | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [confirmAll, setConfirmAll] = useState(false);
+
+  const load = () => { api<Device[]>("/account/sessions").then(setDevices).catch((e: ApiError) => setError(e.detail)); };
+  useEffect(load, []);
+
+  async function run(label: string, fn: () => Promise<unknown>) {
+    setBusy(label); setError("");
+    try { await fn(); load(); } catch (e) { setError((e as ApiError).detail); } finally { setBusy(""); }
+  }
+
+  const others = (devices ?? []).filter((d) => !d.current).length;
+  return (
+    <Card title={t("Signed-in devices")} actions={others > 0 ? (
+      <Button variant="ghost" disabled={!!busy} onClick={() => setConfirmAll(true)}>{busy === "all" ? <Spinner /> : null}{t("Sign out everywhere else")}</Button>
+    ) : undefined}>
+      <p className="mb-3 text-sm text-zinc-500">{t("Every browser signed in to your account. One you do not recognise: sign it out, then change your password.")}</p>
+      <ErrorText>{error}</ErrorText>
+      {devices === null ? <Spinner /> : (
+        <ul className="divide-y divide-zinc-200/80 text-sm dark:divide-white/[0.06]">
+          {devices.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center gap-2 py-2.5">
+              <span className="font-medium" title={d.agent ?? ""}>{deviceName(d.agent)}</span>
+              {d.current && <Badge tone="emerald">{t("this device")}</Badge>}
+              <span className="mono text-xs text-zinc-500">{d.ip ?? "?"}</span>
+              <span className="text-xs text-zinc-500">
+                {t("signed in {when}", { when: timeAgo(new Date(d.created_at * 1000).toISOString()) })} · {t("seen {when}", { when: timeAgo(new Date(d.last_seen * 1000).toISOString()) })}
+              </span>
+              {!d.current && (
+                <Button variant="ghost" className="ml-auto" disabled={!!busy}
+                  onClick={() => run(d.id, () => api(`/account/sessions/${d.id}`, { method: "DELETE" }))}>
+                  {busy === d.id ? <Spinner /> : null}{t("Sign out")}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ConfirmDialog
+        open={confirmAll}
+        title={t("Sign out everywhere else?")}
+        message={t("Every other browser signed in to your account has to sign in again. This one stays signed in.")}
+        confirmLabel={t("Sign out everywhere else")}
+        danger
+        onConfirm={() => { setConfirmAll(false); run("all", () => api("/account/sessions/others", { method: "POST" })); }}
+        onCancel={() => setConfirmAll(false)}
+      />
     </Card>
   );
 }
