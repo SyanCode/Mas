@@ -91,6 +91,14 @@ def create(config: Config, directory: str | Path | None = None, keep: int = 7, n
             info.size = len(data)
             info.mtime = int(now or time.time())
             tar.addfile(info, io.BytesIO(data))
+        # Read back before it counts: a bad archive (full disk, damaged snapshot) must never push a good one out of
+        # the ones kept.
+        try:
+            with tempfile.TemporaryDirectory(prefix="mas-verify-") as check:
+                _read_archive(tmp_archive, check)
+        except SelfBackupError as exc:
+            tmp_archive.unlink(missing_ok=True)
+            raise SelfBackupError(f"the new backup does not read back, older ones kept: {exc}") from None
         os.replace(tmp_archive, archive)
     if keep > 0:
         for old in list_backups(target_dir)[keep:]:
@@ -175,6 +183,9 @@ AUTO = "selfbackup:auto"  # setting: "0" turns the nightly backup off, on by def
 LAST = "selfbackup:last"
 
 
+FAILED = "selfbackup:failed"  # why the last nightly backup failed ("" once one works again)
+
+
 def auto_enabled(db) -> bool:
     return db.get_setting(AUTO) != "0"
 
@@ -191,6 +202,8 @@ def nightly(db, config: Config, now: float | None = None, directory: str | Path 
         path = create(config, directory, keep, now)
     except (SelfBackupError, OSError, sqlite3.Error) as exc:
         db.audit("selfbackup", "mas-backup", False, detail=str(exc)[:300])
+        db.set_setting(FAILED, str(exc)[:300])  # the Health page and the host alerts say it the same night
         return None
     db.audit("selfbackup", "mas-backup", True, detail=f"{path.name} (nightly)")
+    db.set_setting(FAILED, "")
     return path

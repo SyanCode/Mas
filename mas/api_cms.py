@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from mas import auth, cms_backup, siterules as siterules_mod, preview as preview_mod, cookies as cookies_mod, legal as legal_mod, seo as seo_mod
-from mas.cms import MAX_UPLOAD_KB, CmsConflict, CmsError, CmsManager
+from mas.cms import MAX_UPLOAD_KB, CmsConflict, CmsError, CmsForbidden, CmsManager
 from mas.db import EDITOR_ROLES, MANAGED_ROLES, SITE_PERMS, Database
 from mas.geo import ATTRIBUTION, GeoError
 from mas.notify import EVENTS, NotifyError
@@ -125,6 +125,8 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
             return fn(*args)
         except CmsConflict as exc:
             raise HTTPException(409, str(exc)) from None
+        except CmsForbidden as exc:
+            raise HTTPException(403, str(exc)) from None
         except CmsError as exc:
             raise HTTPException(400, str(exc)) from None
 
@@ -624,7 +626,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         """Undo a change with a new commit (the history keeps both)."""
         site(s, app_id, "content", "publish")
         try:
-            result = await asyncio.to_thread(call, manager.revert, app_id, change_id, s.username)
+            result = await asyncio.to_thread(call, manager.revert, app_id, change_id, s.username, s.role == "admin")
         except HTTPException as exc:
             db.audit(s.username, "cms-revert", False, service_id=app_id, detail=f"#{change_id}: {exc.detail}"[:500])
             raise

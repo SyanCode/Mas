@@ -1245,6 +1245,7 @@ def backup_create(
     except selfbackup.SelfBackupError as exc:
         fail(str(exc))
     env.db.audit(actor(), "mas-backup", True, detail=path.name)
+    env.db.set_setting(selfbackup.FAILED, "")  # a backup works again
     console.print(f"[green]✓[/] {path} ({path.stat().st_size // 1024} KiB)")
     console.print("[yellow]It holds the keys that decrypt your secrets:[/] copy it off this server, keep it private.")
 

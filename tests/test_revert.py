@@ -106,3 +106,28 @@ def test_access_is_confined_to_the_site(env):
     assert client.get("/api/cms/sites/nope/changes").status_code == 404
     assert client.post("/api/cms/sites/nope/changes/1/revert", headers=h).status_code == 404
     assert client.post("/api/cms/sites/site/changes/999/revert", headers=h).status_code == 400
+
+
+def test_only_an_admin_undoes_a_backup_restore(env):
+    import copy
+
+    from mas import auth
+    from test_cms import SCHEMA, login
+    client, db, gh, h = setup(env)
+    original = gh.files["mas.cms.json"]
+    name = client.post("/api/cms/sites/site/backups", headers=h).json()["name"]
+    changed = copy.deepcopy(SCHEMA)
+    changed["pages"][0]["label"] = "ADMIN-CHANGED"
+    assert client.put("/api/apps/site/cms/schema", json={"schema": changed}, headers=h).status_code == 200
+    r = client.post(f"/api/cms/sites/site/backups/{name}/restore", json={"content": True, "data": False}, headers=h)
+    assert r.status_code == 200 and gh.files["mas.cms.json"] == original
+    uid = db.create_user("ed", auth.hash_password("correct horse battery"), role="editor")
+    db.set_user_apps(uid, ["site"])
+    client.cookies.clear()
+    he = {"x-csrf-token": login(client, "ed", "correct horse battery")}
+    restore = next(c for c in client.get("/api/cms/sites/site/changes", headers=he).json() if c["scope"] == "cms(backup)")
+    r = client.post(f"/api/cms/sites/site/changes/{restore['id']}/revert", headers=he)
+    assert r.status_code == 403 and gh.files["mas.cms.json"] == original  # the older schema stays away
+    client.cookies.clear()
+    ha = {"x-csrf-token": login(client, "admin", "correct horse battery")}
+    assert client.post(f"/api/cms/sites/site/changes/{restore['id']}/revert", headers=ha).status_code == 200

@@ -138,6 +138,13 @@ looked at). `GET /api/platform` is read-only and needs a signed-in session or a 
 
 Found by an internal review and fixed:
 
+- **An editor could undo an administrator's backup restore** (Changes → Undo needs only the publish right): the
+  undo rewrote every file of the restore, `mas.cms.json` included, and that file decides which files and folders
+  editors may write, so an editor could bring back an older, wider structure. Undoing a backup restore or any
+  change of `mas.cms.json` is now for administrators only (403 for editors and authors).
+- A damaged backup (full disk, unreadable snapshot) could push the last good one out of the seven kept, and a
+  failed night or remote copy reached nobody before the backup was three days old. Each archive is now read back
+  before it counts, and both failures are errors on the Health page, which the host alerts send by mail or webhook.
 - **The copies sent to the S3 storage left in clear**: the backup of Mas holds its secret key, its database and
   the GitHub App key, and the nightly backups of GitLab and of services (mailboxes…) went the same way, so whoever
   could read the bucket (the provider, a leaked access key, a bucket made public by mistake) could decrypt every

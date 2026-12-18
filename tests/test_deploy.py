@@ -921,3 +921,24 @@ def test_backup_check_asks_to_note_the_recovery_key(tmp_path):
         ["Write down the recovery key of the remote copies"]
     db.set_setting("selfbackup:remote", json.dumps({"enabled": True, "key_sealed": "x", "key_seen": True}))
     assert check_backups(db, directory=str(folder)) == []
+
+
+def test_backup_check_reports_a_failed_night_and_a_failed_copy_as_errors(tmp_path, monkeypatch):
+    import json
+    from mas import selfbackup
+    from mas.config import Config
+    from mas.health import check_backups
+    db = Database(tmp_path / "mas.db")
+    folder = tmp_path / "bk"
+    folder.mkdir()
+    (folder / "mas-20261114-030000.tar.gz").write_bytes(b"x")
+    monkeypatch.setattr(selfbackup, "create", lambda *a, **k: (_ for _ in ()).throw(selfbackup.SelfBackupError("disk full")))
+    monkeypatch.setattr(selfbackup, "NIGHT", range(0, 24))  # whatever the hour
+    assert selfbackup.nightly(db, Config(), now=1_700_000_000) is None
+    (c,) = check_backups(db, directory=str(folder))
+    assert c.level == "error" and c.title == "The nightly backup of Mas failed" and "disk full" in c.detail
+    db.set_setting(selfbackup.FAILED, "")
+    db.set_setting("selfbackup:remote", json.dumps({"enabled": True, "key_seen": True}))
+    db.set_setting("selfbackup:remote:failed", "mas-x.tar.gz: the storage answered 403")
+    (c,) = check_backups(db, directory=str(folder))
+    assert c.level == "error" and "403" in c.detail

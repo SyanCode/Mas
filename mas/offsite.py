@@ -30,6 +30,7 @@ from mas.notify import Notifier
 log = logging.getLogger(__name__)
 
 SETTING = "selfbackup:remote"
+FAILED = "selfbackup:remote:failed"  # the last copy that did not reach the storage ("" once one does)
 MAX_UPLOAD = 256 * 1024 * 1024  # sent in one request up to here
 PART = 64 * 1024 * 1024  # above it: an S3 multipart upload, one part of this size in memory at a time
 REGION_RE = __import__("re").compile(r"^[a-z0-9-]{2,30}$")
@@ -219,9 +220,11 @@ class Offsite:
                 Path(sealed).unlink(missing_ok=True)
         except (OffsiteError, EnvError, OSError, sealedfile.SealError) as exc:
             self.db.audit("offsite", "mas-backup-offsite", False, detail=f"{archive.name}: {exc}"[:300])
+            self.db.set_setting(FAILED, f"{archive.name}: {exc}"[:300])
             log.warning("offsite copy of %s failed: %s", archive.name, exc)
             return None
         self.db.audit("offsite", "mas-backup-offsite", True, detail=f"{archive.name} → {cfg['bucket']}/{key}")
+        self.db.set_setting(FAILED, "")
         return key
 
     def test(self) -> str:

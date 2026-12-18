@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 import tarfile
 
 import pytest
@@ -145,3 +146,17 @@ def test_cli_restores_an_encrypted_remote_copy(tmp_path, monkeypatch):
     out = tmp_path / "plain.tar.gz"
     assert run.invoke(app, ["backup", "decrypt", str(copy), "-o", str(out), "--key", key]).exit_code == 0
     assert out.read_bytes() == archive.read_bytes()
+
+
+def test_a_backup_that_does_not_read_back_never_replaces_the_good_ones(cfg, monkeypatch):
+    config, _, tmp_path = cfg
+    out = tmp_path / "keep"
+    good = selfbackup.create(config, out, keep=1, now=1_700_000_000)
+
+    def damaged(src, target):
+        Path(target).write_bytes(b"not a database")
+    monkeypatch.setattr(selfbackup, "_snapshot", damaged)
+    with pytest.raises(selfbackup.SelfBackupError, match="does not read back"):
+        selfbackup.create(config, out, keep=1, now=1_700_090_000)
+    assert [b["name"] for b in selfbackup.list_backups(out)] == [good.name]  # the good one is still there
+    assert not list(out.glob("*.tmp"))

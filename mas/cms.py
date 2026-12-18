@@ -81,6 +81,10 @@ class CmsError(Exception):
     pass
 
 
+class CmsForbidden(CmsError):
+    """The account may not do this (answered 403)."""
+
+
 class CmsConflict(CmsError):
     """The content changed on GitHub since the editor opened it."""
 
@@ -1334,9 +1338,10 @@ class CmsManager:
                         "undoable": not c["reverted_by"] and not c["scope"].startswith("cms(revert")})
         return out
 
-    def revert(self, app_id: str, change_id: int, username: str) -> dict:
+    def revert(self, app_id: str, change_id: int, username: str, admin: bool = False) -> dict:
         """Undo one CMS commit with a new commit. Refused when a file it touched changed since: the
-        restore would silently erase later work."""
+        restore would silently erase later work. Only an administrator undoes a backup restore or a change of
+        the schema: the schema decides which files editors may write, so an editor must not bring back an older one."""
         lock = self._locks.setdefault(app_id, threading.Lock())
         with lock:
             row = self.db.get_cms_commit(app_id, change_id)
@@ -1346,6 +1351,8 @@ class CmsManager:
                 raise CmsConflict("this change was already undone")
             if row["scope"].startswith("cms(revert"):
                 raise CmsError("an undo cannot be undone: make the change again")
+            if not admin and row["scope"].startswith("cms(backup"):
+                raise CmsForbidden("only an administrator can undo a backup restore")
             gh, app = self._target(app_id)
             schema, head = self.schema(app_id)
             ref = (app["installation_id"], app["repo"])
@@ -1357,6 +1364,8 @@ class CmsManager:
                 files: dict[str, bytes | None] = {}
                 for f in info["files"]:
                     path, status = f["filename"], f["status"]
+                    if not admin and path == SCHEMA_FILE:
+                        raise CmsForbidden("only an administrator can undo a change of the site's structure")
                     if status == "renamed" or f.get("previous_filename"):
                         raise CmsError("this change cannot be undone automatically")
                     now_bytes, now_sha = gh.read_file(*ref, path, head)

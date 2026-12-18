@@ -305,6 +305,12 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
         remote = json.loads(db.get_setting("selfbackup:remote") or "null") or {}
     except ValueError:
         remote = {}
+    if failed := db.get_setting(selfbackup.FAILED):
+        out.append(Check("error", "backup", "The nightly backup of Mas failed", failed,
+                         "sudo mas backup create   # shows the cause; free disk space if it is full"))
+    if remote.get("enabled") and (failed := db.get_setting("selfbackup:remote:failed")):
+        out.append(Check("error", "backup", "A backup did not reach the remote storage", failed,
+                         "Settings → Backup of Mas → Test the storage (keys, bucket, network)"))
     if remote.get("enabled") and not remote.get("key_seen"):
         out.append(Check("warning", "backup", "Write down the recovery key of the remote copies",
                          "The copies sent to the storage are encrypted with it: if this server is lost, they cannot "

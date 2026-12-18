@@ -1031,6 +1031,7 @@ def create_app(
         except (selfbackup.SelfBackupError, OSError) as exc:
             raise HTTPException(400, str(exc)) from None
         db.audit(s.username, "mas-backup", True, detail=path.name)
+        db.set_setting(selfbackup.FAILED, "")
         copied = await asyncio.to_thread(offsite.upload, path)
         return {"name": path.name, "offsite": bool(copied), **self_backup_get(s)}
 
