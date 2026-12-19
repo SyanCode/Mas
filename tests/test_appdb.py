@@ -255,6 +255,9 @@ def test_import_a_dev_database(env):
     assert any('drop type if exists public."mood" cascade; drop view if exists public."recent" cascade;'
                in " ".join(a) for a in host.executed)
     assert "CREATE OR REPLACE" in script  # functions of the dev database replace the ones already here
+    # the dump is written by the source server: psql gets it as one dollar-quoted EXECUTE, never as commands
+    tag = script.split("EXECUTE $", 1)[1].split("$", 1)[0]
+    assert tag.startswith("mas_") and f"echo '${tag}$; END ${tag}_do$;'" in script and "|| exit 3" in script
     assert r.json()["no_rls"] == ["profiles"]  # readable with the public anon key: shown to the user
     assert json.loads(db.get_setting("supabase:tables")) == {"posts": "web", "profiles": "web"}
     history = db.history(None, 20)

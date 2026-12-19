@@ -555,3 +555,6 @@ Found by an internal review and fixed:
   - **nginx checked links only inside the served folder**: a PHP app could replace that folder with a link to `/`
     once deployed and have nginx serve other apps' releases and `/etc`. The check now starts at the release, so the
     served folder itself is checked (verified with nginx 1.22: 200 before, 404 after).
+  - **Importing a dev database ran its dump through psql as written**: a crafted source database can put psql
+    commands in pg_dump's output (CVE-2025-8714; the Supabase image's pg_dump predates the fix). The dump is now
+    sealed like the migrations (data as INSERTs), checked against a real Supabase Postgres.

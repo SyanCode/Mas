@@ -619,18 +619,28 @@ class AppDatabases:
             if replace and drops:
                 self.supabase.run_sql(" ".join(drops), role=role)
             major = int(self._psql_source(url, "show server_version_num").strip() or "0") // 10000
+            # INSERTs, not COPY: the whole dump goes to the server as one EXECUTE (below), where COPY FROM stdin
+            # cannot run.
             dump = ('pg_dump "$SRC" --schema=public --no-owner --no-privileges --no-publications '
-                    '--no-subscriptions' + ("" if with_data else " --schema-only"))
+                    '--no-subscriptions' + (" --inserts --rows-per-insert=500" if with_data else " --schema-only"))
             keep = "grep -v -E '^(CREATE SCHEMA public|COMMENT ON SCHEMA public|ALTER SCHEMA public)'"
             if replace:
                 keep += " | sed -E 's/^CREATE (FUNCTION|PROCEDURE|VIEW) /CREATE OR REPLACE \\1 /'"
+            # The dump is written by the source database's server: a crafted name or comment can put psql commands
+            # in it (CVE-2025-8714), such as \c as supabase_admin. Sealed like the migrations: one dollar-quoted
+            # EXECUTE with a random tag, so psql reads a string; the \restrict lines of new pg_dumps are dropped.
+            tag = "mas_" + secrets.token_hex(12)
+            seal = (f"awk -v t='{tag}' 'index($0, t) {{ exit 3 }} /^\\\\(un)?restrict [A-Za-z0-9]+$/ {{ next }} "
+                    "{ print }'")
             login = f"-h 127.0.0.1 -U {role}" if role else "-U postgres"  # the site's own role when it has one
             load = (f"docker exec -i {DB_CONTAINER} psql {login} -d postgres -v ON_ERROR_STOP=1 "
                     "--single-transaction -q")
             if major <= 15:  # the pg_dump of the Supabase image is recent enough
-                script = f"docker exec -e SRC {DB_CONTAINER} sh -c '{dump}' | {keep} | {load}"
+                source = f"docker exec -e SRC {DB_CONTAINER} sh -c '{dump}'"
             else:  # pg_dump must be at least as new as the server it reads
-                script = f"docker run --rm -e SRC postgres:{major}-alpine sh -c '{dump}' | {keep} | {load}"
+                source = f"docker run --rm -e SRC postgres:{major}-alpine sh -c '{dump}'"
+            script = (f"{{ echo 'DO ${tag}_do$ BEGIN EXECUTE ${tag}$'; {source} | {keep} | {seal} || exit 3; "
+                      f"echo '${tag}$; END ${tag}_do$;'; }} | {load}")
             lines: list[str] = []
             rc = self.host.stream(["bash", "-o", "pipefail", "-c", script], lines.append, env=self._env(url),
                                   timeout=3600)
