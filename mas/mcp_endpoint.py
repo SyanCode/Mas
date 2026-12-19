@@ -99,7 +99,8 @@ class Endpoint:
         h = dict(headers)
         client = scope.get("client") or (None, None)
         real = h.get(b"x-real-ip")
-        ip = self.trust.client_ip(client[0], client[1], real.decode("latin-1") if real else None)
+        ip = self.trust.client_ip(client[0], client[1], real.decode("latin-1") if real else None,
+                                 scope.get("server"))
         authz = h.get(b"authorization", b"").decode()
         token = authz[7:].strip() if authz[:7].lower() == "bearer " else ""
         challenge = [(b"www-authenticate", b'Bearer realm="mas"')]

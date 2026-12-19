@@ -585,7 +585,7 @@ def create_app(
         """The visitor's address: X-Real-IP only from the web server's own connection (mas.proxytrust)."""
         peer = request.client.host if request.client else None
         port = request.client.port if request.client else None
-        return proxy_trust.client_ip(peer, port, request.headers.get("x-real-ip"))
+        return proxy_trust.client_ip(peer, port, request.headers.get("x-real-ip"), request.scope.get("server"))
 
     def any_session(request: Request) -> SessionInfo:
         """Any signed-in user, CMS editors included."""

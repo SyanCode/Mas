@@ -40,19 +40,26 @@ def _hex_endpoint(ip: str, port: int) -> set[str]:
     return forms
 
 
-def socket_uid(host, peer_ip: str, peer_port: int) -> int | None:
-    """uid owning the local TCP socket (peer_ip, peer_port), or None when it cannot be found."""
+def socket_uid(host, peer_ip: str, peer_port: int, server: tuple[str, int] | None = None) -> int | None:
+    """uid owning the local TCP socket (peer_ip, peer_port) connected to Mas, or None when it cannot be told.
+
+    Only a live connection counts (state 01, ESTABLISHED, with an inode), and with ``server`` only one whose other
+    end is Mas's own listening address. The kernel lists every TIME_WAIT socket as root's (uid 0, inode 0), and a
+    local user may bind the same port again over one: taking the first line that matches let them pass for root."""
     try:
         wanted = _hex_endpoint(peer_ip, peer_port)
+        remote = _hex_endpoint(server[0], server[1]) if server and server[0] and server[1] else None
     except ValueError:
         return None
+    found = set()
     for path in ("/proc/net/tcp", "/proc/net/tcp6"):
         text = host.read_text(path) or ""
         for line in text.splitlines()[1:]:
             cols = line.split()
-            if len(cols) > 7 and cols[1].upper() in wanted and cols[7].isdigit():
-                return int(cols[7])
-    return None
+            if (len(cols) > 9 and cols[1].upper() in wanted and cols[3] == "01" and cols[9] != "0"
+                    and cols[7].isdigit() and (remote is None or cols[2].upper() in remote)):
+                found.add(int(cols[7]))
+    return found.pop() if len(found) == 1 else None  # two owners: cannot tell, so not trusted
 
 
 class ProxyTrust:
@@ -71,7 +78,7 @@ class ProxyTrust:
             self._web_uids = (now, uids)
         return uids
 
-    def trusted(self, peer_ip: str | None, peer_port: int | None) -> bool:
+    def trusted(self, peer_ip: str | None, peer_port: int | None, server: tuple[str, int] | None = None) -> bool:
         """May this connection set X-Real-IP?"""
         if peer_ip not in LOOPBACK:
             return False
@@ -82,7 +89,7 @@ class ProxyTrust:
             hit = self._seen.get(key)
             if hit and now - hit[0] < _CACHE_SECONDS:
                 return hit[1]
-        uid = socket_uid(self.host, peer_ip, peer_port)
+        uid = socket_uid(self.host, peer_ip, peer_port, server)
         # A connection already gone (the client reset it right after sending) proves nothing: its header is not
         # trusted, or a local user could send X-Real-IP and vanish before the lookup.
         ok = uid is not None and uid in self.web_uids()
@@ -93,7 +100,10 @@ class ProxyTrust:
                 self._seen[key] = (now, ok)
         return ok
 
-    def client_ip(self, peer_ip: str | None, peer_port: int | None, real_ip: str | None) -> str:
-        if real_ip and self.trusted(peer_ip, peer_port):
+    def client_ip(self, peer_ip: str | None, peer_port: int | None, real_ip: str | None,
+                  server: tuple[str, int] | None = None) -> str:
+        """``server``: Mas's own (address, port) of this connection (the ASGI scope's), so that only the socket
+        connected to it counts."""
+        if real_ip and self.trusted(peer_ip, peer_port, server):
             return real_ip
         return peer_ip or "unknown"

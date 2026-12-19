@@ -219,6 +219,32 @@ def test_x_real_ip_is_believed_only_from_the_web_server(tmp_path):
     assert trust.client_ip("127.0.0.1", 49999, "203.0.113.9") == "127.0.0.1"
 
 
+def test_a_time_wait_socket_of_root_does_not_vouch_for_a_local_user(tmp_path):
+    """The kernel lists every TIME_WAIT socket as root's: a user binding the same port again must not pass for root."""
+    from mas.host import Host
+    from mas.proxytrust import ProxyTrust, socket_uid
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc/passwd").write_text("root:x:0:0::/root:/bin/sh\nmas-app-shop:x:990:990::/srv:/bin/false\n")
+    (tmp_path / "proc/net").mkdir(parents=True)
+    head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+    (tmp_path / "proc/net/tcp").write_text(head
+        # 127.0.0.1:41000 in TIME_WAIT towards the user's own listener (uid 0, inode 0), then their live one to Mas
+        + "   0: 0100007F:A028 0100007F:2328 06 00000000:00000000 03:00000F00 00000000     0        0 0 3\n"
+        + "   1: 0100007F:A028 0100007F:1B9E 01 00000000:00000000 00:00000000 00000000   990        0 7 1\n"
+        # a live socket of root on the same local port but towards another program: not the one talking to Mas
+        + "   2: 0100007F:A029 0100007F:2328 01 00000000:00000000 00:00000000 00000000     0        0 8 1\n"
+        + "   3: 0100007F:A029 0100007F:1B9E 01 00000000:00000000 00:00000000 00000000   990        0 9 1\n")
+    (tmp_path / "proc/net/tcp6").write_text(head)
+    host = Host(tmp_path)
+    mas = ("127.0.0.1", 7070)
+    assert socket_uid(host, "127.0.0.1", 41000, mas) == 990
+    assert socket_uid(host, "127.0.0.1", 41001, mas) == 990
+    assert socket_uid(host, "127.0.0.1", 41001) is None  # two owners and no server to tell them apart
+    trust = ProxyTrust(host)
+    assert trust.client_ip("127.0.0.1", 41000, "203.0.113.9", mas) == "127.0.0.1"
+    assert trust.client_ip("127.0.0.1", 41001, "203.0.113.9", mas) == "127.0.0.1"
+
+
 def test_nat64_and_ipv4_compatible_addresses_are_internal():
     from mas.notify import internal_address
     for address in ("64:ff9b::7f00:1", "::127.0.0.1", "64:ff9b::a9fe:a9fe", "::1"):

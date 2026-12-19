@@ -774,3 +774,9 @@ Found by an internal review and fixed:
     and `Referrer-Policy: strict-origin-when-cross-origin` when the app sends neither (nginx maps on
     `$upstream_http_…`: an app's own value is kept, never doubled). The compliance audit no longer reports them
     missing on apps deployed by Mas. Existing apps get them at their next deploy. Checked with nginx 1.31.
+  - **X-Real-IP could be believed from a local user posing as root.** Mas believes `X-Real-IP` only from a
+    connection owned by root or the web server's user, read in `/proc/net/tcp`. It took the first line with the
+    client's port, and the kernel lists every TIME_WAIT socket as root's: a local user (an app) could leave one on a
+    port, bind it again, connect to Mas and choose their address, escaping the login and token limits and a token's
+    address allowlist (reproduced: one try in three as `nobody`). Only a live connection whose other end is Mas
+    itself counts now, and two owners for one port mean "not trusted".
