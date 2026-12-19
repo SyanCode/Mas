@@ -767,7 +767,8 @@ On a server where Caddy or Apache already holds ports 80 and 443, `sudo mas fron
   `sudo mas front off` gives nginx the web ports back (stop the front server, or move its own sites, so nginx can
   listen there). On Fedora / RHEL / Rocky the welcome server block of `nginx.conf` is commented out (the file
   before is kept beside it). Checked on Debian 12 with Caddy 2.6 and Apache 2.4, on Rocky Linux 9 with httpd 2.4, and on Arch and
-  Alpine with Apache 2.4 (modules loaded, the sample accepted, a site served through Apache).
+  Alpine with Apache 2.4 (modules loaded, the sample accepted, a site served through Apache) and with Caddy (the
+  import added to their Caddyfile, `caddy validate` accepting it, a site served through Caddy).
 - the Health page watches the front server as it watches nginx: an error when it is stopped, when it no longer
   listens on 80/443, or when its configuration test fails (someone edited the Caddyfile or an Apache site by hand:
   it still runs, but its next reload or restart would take every site down).
@@ -1104,8 +1105,8 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
   without systemd's sandbox (read-only system, private `/tmp`…), and Mas itself is not sandboxed like `mas.service`
   (what it hands to `systemd-run` elsewhere, such as the dashboard update or a swap file, runs directly there). runit, s6 and WSL without systemd are
   not supported.
-- Administrator accounts are created on the server; no 2FA recovery codes yet (`sudo mas user 2fa-reset`).
-- No pull-request preview deployments yet; one production branch per app.
+- Administrator accounts are created on the server; a lost phone and lost recovery codes need
+  `sudo mas user 2fa-reset` on the server.
 - DNS providers other than OVH and Cloudflare are implemented from their API documentation and
   not yet battle-tested: please report issues.
 - The dashboard CSP keeps `'unsafe-inline'` (required by the static Next.js export).
