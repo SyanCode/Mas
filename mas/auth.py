@@ -234,9 +234,12 @@ class RateLimiter:
 
     MAX_KEYS = 10_000
 
-    def __init__(self, max_hits: int, window_seconds: float) -> None:
+    def __init__(self, max_hits: int, window_seconds: float, evict: bool = False) -> None:
         self.max_hits = max_hits
         self.window = window_seconds
+        # Full table: closed (refuse every new key: logins) or, with ``evict``, the key seen longest ago makes room
+        # (a public counter that a flood of addresses must not turn off for everyone, such as cookie choices).
+        self.evict = evict
         self._hits: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
 
@@ -262,8 +265,8 @@ class RateLimiter:
             hits = self._prune(key, now)
             if hits is None and len(self._hits) >= self.MAX_KEYS:
                 self._prune_expired(now)
-                # Fail closed under a key-flood rather than allocate without bound.
-                return len(self._hits) >= self.MAX_KEYS
+                # Fail closed under a key-flood rather than allocate without bound (or make room, with evict).
+                return len(self._hits) >= self.MAX_KEYS and not self.evict
             return len(hits or ()) >= self.max_hits
 
     def hit(self, key: str) -> None:
@@ -275,8 +278,12 @@ class RateLimiter:
                 if len(self._hits) >= self.MAX_KEYS:
                     self._prune_expired(now)
                 if len(self._hits) >= self.MAX_KEYS:
-                    return
+                    if not self.evict:
+                        return
+                    self._hits.pop(next(iter(self._hits)))  # the key seen longest ago
                 hits = self._hits.setdefault(key, deque())
+            elif self.evict:
+                self._hits[key] = self._hits.pop(key)  # most recently seen last
             hits.append(now)
 
     def reset(self, key: str) -> None:

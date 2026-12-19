@@ -1045,7 +1045,7 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
   and the same forbidden routes as API tokens (accounts, tokens, environment variables, credentials, server alerts,
   backups). The passwords and tokens a service shows (mail box, Vaultwarden admin) are hidden from them and from
   API tokens. No CMS access unless sites are given.
-- **Preview deployments**: off by default; pull requests from forks never run; production variables are not copied
+- **Preview deployments**: off by default; pull requests from forks never run; production variables are not copied (never for a bot's pull request, such as Dependabot)
   unless the owner ticks it; only the listed IP addresses can open a preview (403 for the others, `noindex`); at
   most 5 live per app.
 - **Backups of Mas** hold the database and the keys that decrypt the secrets: `0600`, never downloadable from the

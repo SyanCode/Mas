@@ -174,8 +174,11 @@ class Previews:
         label = "MR !" if parent.get("source") == "gitlab" else "PR #"
         fields = {"environment": "preview", "name": f"{parent.get('name') or parent['id']} · {label}{number}",
                   "source": parent.get("source")}
-        if settings["env"] and parent.get("env"):
+        bot = str((pr.get("user") or {}).get("type") or "").lower() == "bot"
+        if settings["env"] and parent.get("env") and not bot:
             fields["env"] = parent["env"]  # same key, same encrypted token: asked for by the owner
+        # A bot's pull request (dependency updates) brings code nobody here wrote: like GitHub Actions
+        # with Dependabot, its preview runs without the app's secrets.
         self.db.update_app(pid, **fields)
         self.db.set_setting(f"preview:{pid}", json.dumps({"parent": parent["id"], "pr": number, "repo": parent["repo"]}))
         self.db.audit(who, "preview-create", True, service_id=pid, detail=f"PR #{number} → {domain}")

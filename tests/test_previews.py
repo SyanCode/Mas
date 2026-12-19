@@ -61,6 +61,15 @@ def test_variables_copied_only_when_asked(api):  # noqa: F811
     assert db.get_app("web-pr7")["env"] == db.get_app("web")["env"]
 
 
+def test_a_bot_pull_request_never_gets_the_variables(api):  # noqa: F811
+    client, db, queued, h, _ = setup(api)
+    client.put("/api/apps/web/previews", json={"enabled": True, "env": True, "max": 2}, headers=h)
+    event = pr_event()
+    event["pull_request"]["user"] = {"login": "dependabot[bot]", "type": "Bot"}
+    assert send(client, event)["previews"] == ["web-pr7"]
+    assert db.get_app("web-pr7")["env"] is None
+
+
 def test_forks_drafts_and_limit(api):  # noqa: F811
     client, db, queued, h, _ = setup(api)
     assert send(client, pr_event(head_repo="mallory/web"))["ignored"] == "pull request from a fork"

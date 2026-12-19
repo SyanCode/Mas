@@ -1101,6 +1101,13 @@ def test_a_php_app_gets_its_own_pool(env):
     # its variables reach getenv() through a file only its user reads (never the world-readable pool file)
     assert "php_admin_value[auto_prepend_file] = " in pool and pool.rstrip().endswith("/.home/.mas-env.php")
     assert "s3cr3t" not in pool
+    # a script sent to the socket by another user of nginx's account (/tmp/x.php) is refused: the pool runs only
+    # .php files under the app's folder, and keeps its temporary files there
+    plain = pool.replace(str(host.real("/")).rstrip("/"), "")
+    assert "security.limit_extensions = .php" in pool
+    assert "php_admin_value[open_basedir] = /srv/mas/apps/web/:" in plain and "/tmp" not in plain.split("open_basedir")[1].split("\n")[0]
+    assert "php_admin_value[sys_temp_dir] = /srv/mas/apps/web/.home/php-tmp" in plain
+    assert host.is_dir("/srv/mas/apps/web/.home/php-tmp")
     script = host.read_text("/srv/mas/apps/web/.home/.mas-env.php")
     assert "'API_KEY' => 's3cr3t'," in script and "putenv(" in script
     assert host.real("/srv/mas/apps/web/.home/.mas-env.php").stat().st_mode & 0o777 == 0o600

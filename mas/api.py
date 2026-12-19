@@ -1432,8 +1432,10 @@ def create_app(
 
     goal_limiter = auth.RateLimiter(max_hits=120, window_seconds=60)  # goals per visitor address
     preview_limiter = auth.RateLimiter(max_hits=120, window_seconds=600)  # previews read GitHub: its hourly quota is shared
-    consent_limiter = auth.RateLimiter(max_hits=30, window_seconds=86400)  # cookie choices per address and day
-    consent_net_limiter = auth.RateLimiter(max_hits=1000, window_seconds=86400)  # per /24 or /48 and day
+    # cookie choices per address and day, then per /24 or /48: a flood of addresses pushes the oldest out instead of
+    # turning the proof log off for every visitor of every site
+    consent_limiter = auth.RateLimiter(max_hits=30, window_seconds=86400, evict=True)
+    consent_net_limiter = auth.RateLimiter(max_hits=1000, window_seconds=86400, evict=True)
 
     @app.get("/t.js", include_in_schema=False)
     def tracker_script() -> Response:

@@ -949,7 +949,7 @@ class Database:
             for day, hashes in (hashes_by_day or {}).items():
                 c.execute("DELETE FROM site_visitors WHERE app_id = ? AND day = ?", (app_id, day))
                 c.executemany("INSERT OR IGNORE INTO site_visitors (app_id, day, hash) VALUES (?, ?, ?)",
-                              [(app_id, day, h) for h in hashes])
+                              [(app_id, day, h) for h in list(hashes)[:SITE_VISITORS_PER_DAY]])
 
     def add_goal(self, app_id: str, day: str, goal: str, who: bytes, max_goals: int) -> bool:
         """Count a goal for a visitor (hits always, visitors once per day), plus the "_any" total."""

@@ -606,3 +606,11 @@ Found by an internal review and fixed:
   - **The off-site recovery key could never be replaced**: *Replace the key* (`mas backup key --rotate`) makes a new
     one for the next copies; Mas keeps the earlier keys sealed to read the earlier copies back.
   - `mas backup create --output DIR` writes its temporary file under a fresh name (O_EXCL), never through a link.
+  - **PHP pools are confined to their app**: each pool has `security.limit_extensions = .php`, an `open_basedir`
+    limited to the app's folder and the PHP libraries, and its own temporary folder. A script the web server's user
+    drops in `/tmp` and sends to an app's socket is refused (checked with php-fpm 8.2).
+  - **The consent log cannot be switched off by a flood of addresses**: when its rate limiter is full it forgets the
+    oldest address instead of refusing everyone.
+  - **Visitor statistics keep their daily cap when they are recounted** from the logs.
+  - **A preview of a bot's pull request (Dependabot and the like) never receives the app's variables**, even when
+    previews are set to copy them.

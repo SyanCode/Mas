@@ -904,13 +904,18 @@ class Deployer:
             self.host.remove(sessions)
         self.host.makedirs(sessions, mode=0o700)
         self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(sessions)])
+        tmp = f"{paths.home}/php-tmp"  # uploads and temporary files: the app's own, not the shared /tmp
+        if self.host.is_symlink(tmp):
+            self.host.remove(tmp)
+        self.host.makedirs(tmp, mode=0o700)
+        self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(tmp)])
         env_file = f"{paths.home}/.mas-env.php"  # the app's variables, readable by its user only
         self.host.write_text(env_file, phpfpm.env_script(env or {}), mode=0o600)
         self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(env_file)])
         for problem in selinux.writable(self.host, self._r(paths.home)):  # PHP-FPM writes its sessions there
             rlog.line(f"SELinux: {problem}")
         content = phpfpm.pool_conf(app["id"], user, web_user, web_group, self._r(sessions),
-                                   env_file=self._r(env_file))
+                                   env_file=self._r(env_file), base=self._r(paths.base), tmp=self._r(tmp))
         try:
             phpfpm.apply(self.host, app["id"], content)
         except phpfpm.FpmError as exc:

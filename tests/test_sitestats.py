@@ -245,3 +245,15 @@ def test_visitors_cannot_grow_a_day_without_limit(tmp_path, monkeypatch):
     sources = json.loads(row["sources"])
     assert kept == 50 and len(sources) == dbmod.TOP_TRAITS and sources["other"] > 0
     assert row["visitors"] >= 500  # counted, though no longer all remembered
+
+
+def test_a_recount_keeps_no_more_visitors_than_the_daily_cap(tmp_path, monkeypatch):
+    import mas.db as dbmod
+    monkeypatch.setattr(dbmod, "SITE_VISITORS_PER_DAY", 50)
+    db = dbmod.Database(tmp_path / "s.db")
+    db.create_app("web", name="web", repo="acme/web", branch="main", type="static")
+    hashes = {i.to_bytes(8, "big") for i in range(500)}
+    db.keep_site_visitors("web", "2026-11-01", {"2026-12-01": hashes})
+    with db.tx() as c:
+        kept = c.execute("SELECT count(*) FROM site_visitors WHERE app_id = 'web'").fetchone()[0]
+    assert kept == 50

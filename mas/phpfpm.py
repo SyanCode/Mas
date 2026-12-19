@@ -101,7 +101,14 @@ def env_script(env: dict[str, str]) -> str:
 
 
 def pool_conf(app_id: str, user: str, web_user: str, web_group: str, sessions: str, max_children: int = 5,
-              env_file: str | None = None) -> str:
+              env_file: str | None = None, base: str | None = None, tmp: str | None = None) -> str:
+    # The socket is open to nginx's user, which on many servers is also the user of the shared PHP pool and of
+    # other sites: code running as that user could send this pool a script of its own (/tmp/x.php) and run it as
+    # the app, with its variables. The pool only reads and runs files under the app's own folder (open_basedir
+    # covers the script itself), only .php ones, and keeps its temporary files there too.
+    confined = (f"php_admin_value[open_basedir] = {base}/:/usr/share/php/:/usr/share/pear/\n"
+                f"php_admin_value[sys_temp_dir] = {tmp}\n"
+                f"php_admin_value[upload_tmp_dir] = {tmp}\n" if base and tmp else "")
     return (f"; Written by Mas for app {app_id}. Changes are overwritten on the next deploy.\n"
             f"[mas-{app_id}]\n"
             f"user = {user}\n"
@@ -117,8 +124,10 @@ def pool_conf(app_id: str, user: str, web_user: str, web_group: str, sessions: s
             "chdir = /\n"
             "catch_workers_output = yes\n"
             f"php_value[session.save_path] = {sessions}\n"
+            "security.limit_extensions = .php\n"
             "php_admin_flag[allow_url_include] = off\n"
             "php_admin_flag[expose_php] = off\n"
+            + confined
             + (f"php_admin_value[auto_prepend_file] = {env_file}\n" if env_file else ""))
 
 
