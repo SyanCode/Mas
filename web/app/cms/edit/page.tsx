@@ -1,15 +1,12 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
-import { useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 
-/** Old address of the editor: now the dashboard of the site. */
-function Redirect() {
-  const app = useSearchParams().get("app");
-  useEffect(() => { window.location.replace(app ? `/cms/?app=${encodeURIComponent(app)}` : "/cms/"); }, [app]);
-  return null;
-}
-
+/** Old address of the editor: now the dashboard of the site. Reads the URL in the browser only (no Suspense bailout). */
 export default function CmsEditRedirect() {
-  return <Suspense fallback={null}><Redirect /></Suspense>;
+  useEffect(() => {
+    const app = new URLSearchParams(window.location.search).get("app");
+    window.location.replace(app ? `/cms/?app=${encodeURIComponent(app)}` : "/cms/");
+  }, []);
+  return null;
 }

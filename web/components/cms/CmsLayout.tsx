@@ -3,7 +3,7 @@
 import { RobotPill } from "@/components/RobotPill";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { createContext, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Archive, Eye, ScanSearch,
   Activity, BarChart3, Bell, Cookie, FileSignature, HeartPulse, Search, ShieldCheck, ExternalLink, FileText, Image as ImageIcon, LayoutDashboard, LogOut, Menu, Moon, Newspaper,
   Server, Settings as SettingsIcon, Sun, Users, X,
@@ -199,10 +199,29 @@ function Topbar({ onMenu, onSearch }: { onMenu: () => void; onSearch: () => void
 }
 
 function Frame({ children }: { children: ReactNode }) {
-  const t = useT();
-  const params = useSearchParams();
   const [session, setSession] = useState<Session | null>(null);
   const [sites, setSites] = useState<CmsSite[] | null>(null);
+
+  useEffect(() => {
+    api<Session>("/session").then((s) => { rememberSession(s); setSession(s); }).catch(() => {
+      if (viewingAs()) stopViewAs();  // the account previewed is gone: back to the administrator's own view
+      else window.location.href = "/login/";
+    });
+    api<CmsSite[]>("/cms/sites").then(setSites).catch(() => setSites([]));
+  }, []);
+
+  // The static export renders this loading state. Nothing above it reads the URL (useSearchParams), so the page
+  // has no client-only Suspense boundary: React hydrated one wrongly now and then (#418 on /cms).
+  if (!session || sites === null) {
+    return <div className="cms cms-page flex min-h-screen items-center justify-center"><Logo className="h-10 w-10 animate-pulse" /></div>;
+  }
+  return <Shell session={session} sites={sites}>{children}</Shell>;
+}
+
+/** The frame once the account and its sites are known: only ever rendered in the browser. */
+function Shell({ session, sites, children }: { session: Session; sites: CmsSite[]; children: ReactNode }) {
+  const t = useT();
+  const params = useSearchParams();
   const [overview, setOverview] = useState<CmsOverview | null>(null);
   const [overviewKey, setOverviewKey] = useState(0);
   const [open, setOpen] = useState(false);
@@ -215,16 +234,8 @@ function Frame({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(() => {
-    api<Session>("/session").then((s) => { rememberSession(s); setSession(s); }).catch(() => {
-      if (viewingAs()) stopViewAs();  // the account previewed is gone: back to the administrator's own view
-      else window.location.href = "/login/";
-    });
-    api<CmsSite[]>("/cms/sites").then(setSites).catch(() => setSites([]));
-  }, []);
-
   const site = useMemo(() => {
-    if (!sites?.length) return null;
+    if (!sites.length) return null;
     let remembered: string | null = null;
     try { remembered = localStorage.getItem(SITE_KEY); } catch {}
     return sites.find((s) => s.id === wanted) ?? sites.find((s) => s.id === remembered) ?? sites[0];
@@ -236,9 +247,6 @@ function Frame({ children }: { children: ReactNode }) {
     api<CmsOverview>(`/cms/sites/${encodeURIComponent(site.id)}/overview`).then(setOverview).catch(() => setOverview({ pages: [], collections: [] }));
   }, [site, overviewKey]);
 
-  if (!session || sites === null) {
-    return <div className="cms cms-page flex min-h-screen items-center justify-center"><Logo className="h-10 w-10 animate-pulse" /></div>;
-  }
   const ctx: CmsContextValue = { session, sites, site, overview, reloadOverview: () => setOverviewKey((k) => k + 1) };
   return (
     <CmsContext.Provider value={ctx}>
@@ -279,11 +287,7 @@ function ViewAsBanner({ name }: { name: string }) {
 
 /** The CMS back-office frame: dark sidebar, top bar, content. Every /cms page renders inside it. */
 export function CmsLayout({ children }: { children: ReactNode }) {
-  return (
-    <Suspense fallback={<div className="cms cms-page min-h-screen" />}>
-      <Frame>{children}</Frame>
-    </Suspense>
-  );
+  return <Frame>{children}</Frame>;
 }
 
 export function PageTitle({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {

@@ -8,6 +8,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { msg } from "@/lib/i18n";
+import { MODE_KEY, STYLE_KEY } from "@/lib/themeScript";
 
 export type Mode = "dark" | "light" | "system";
 export type Layout = "cards" | "bento" | "list";
@@ -43,13 +44,7 @@ export const STYLES: ThemeStyle[] = [
     swatch: { bg: "#f6f1e7", surface: "#fffdf8", text: "#1c1917", accents: ["#c2410c", "#1e3a8a", "#15803d"] } },
 ];
 
-const STYLE_KEY = "mas-style";
-const MODE_KEY = "mas-theme";  // the dark / light / system choice, kept under its historical name
-
 const isStyle = (v: string | null): v is StyleId => STYLES.some((s) => s.id === v);
-
-/** Runs before the first paint (layout.tsx) so the page never flashes another theme. */
-export const themeScript = `try{var s=localStorage.getItem("${STYLE_KEY}")||"studio";var f={terminal:"dark"}[s];var t=f||localStorage.getItem("${MODE_KEY}")||"dark";var d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);var e=document.documentElement;e.classList.toggle("dark",d);e.dataset.style=s}catch(e){}`;
 
 function apply(style: ThemeStyle, mode: Mode) {
   const forced = style.mode;

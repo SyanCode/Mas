@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { I18nProvider } from "@/lib/i18n";
-import { ThemeProvider, themeScript } from "@/lib/theme";
+import { ThemeProvider } from "@/lib/theme";
+import { themeScript } from "@/lib/themeScript";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "@fontsource/instrument-serif";
