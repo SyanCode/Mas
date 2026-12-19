@@ -39,6 +39,10 @@ class BackupError(Exception):
 
 
 class StackBackups:
+    checks_key = CHECKS
+    label = "stack"  # the audit names: stack-backup, stack-restore, stack-verify
+    errors: tuple = (BackupError, StackError)
+
     def __init__(self, stacks: StackManager, keep: int = 7) -> None:
         self.stacks, self.host, self.db = stacks, stacks.host, stacks.db
         self.keep = keep
@@ -74,7 +78,7 @@ class StackBackups:
     def checks(self) -> dict:
         """{app_id: {backup name: its last read-back check}}."""
         try:
-            return json.loads(self.db.get_setting(CHECKS) or "{}") or {}
+            return json.loads(self.db.get_setting(self.checks_key) or "{}") or {}
         except ValueError:
             return {}
 
@@ -91,10 +95,16 @@ class StackBackups:
         try:
             # gzip checks the checksum and length at the very end: tar alone stops at its end marker before it
             with gzip.open(archive, "rb") as gz, tarfile.open(fileobj=gz, mode="r|") as tar:
+                links: set[tuple] = set()
                 for member in tar:
                     parts = PurePosixPath(member.name).parts
                     if not parts or parts[0] != "data" or ".." in parts or member.name.startswith("/"):
                         raise BackupError(f"unexpected entry {member.name[:200]!r}")
+                    if any(parts[:i] in links for i in range(1, len(parts))):
+                        # written through a link the archive made: it would land wherever the link points
+                        raise BackupError(f"entry through a link {member.name[:200]!r}")
+                    if member.issym() or member.islnk():
+                        links.add(parts)
                     seen_data = True
                     if member.isfile():
                         stream = tar.extractfile(member)
@@ -116,7 +126,7 @@ class StackBackups:
         present = {p.name for p in self.dir(app_id).glob(f"{app_id}-*.tar.gz")}  # rotated ones are forgotten
         checks[app_id] = {n: c for n, c in (checks.get(app_id) or {}).items() if n in present}
         checks[app_id][name] = result
-        self.db.set_setting(CHECKS, json.dumps(checks))
+        self.db.set_setting(self.checks_key, json.dumps(checks))
         return result
 
     def _app(self, app_id: str) -> dict:
@@ -233,10 +243,10 @@ class StackBackups:
                     job["result"] = f"{name}: {check['files']} files, {check['bytes']} bytes read back"
                 else:
                     job["result"] = self.backup(app_id) if op == "backup" else self.restore(app_id, name or "")
-                self.db.audit(actor, f"stack-{op}", True, service_id=app_id, detail=str(job["result"])[:300])
-            except (BackupError, StackError) as exc:
+                self.db.audit(actor, f"{self.label}-{op}", True, service_id=app_id, detail=str(job["result"])[:300])
+            except self.errors as exc:
                 job["error"] = str(exc)
-                self.db.audit(actor, f"stack-{op}", False, service_id=app_id, detail=str(exc)[:300])
+                self.db.audit(actor, f"{self.label}-{op}", False, service_id=app_id, detail=str(exc)[:300])
             except Exception as exc:  # noqa: BLE001 - shown in the dashboard
                 log.exception("%s of %s failed", op, app_id)
                 job["error"] = repr(exc)

@@ -223,6 +223,8 @@ TOKEN_WRITABLE = {
     "POST /api/apps/{app_id}/mirror/sync",
     "POST /api/apps/{app_id}/rollback",
     "POST /api/apps/{app_id}/stack/actions/{action}",
+    "POST /api/apps/{app_id}/persistent/backups",
+    "POST /api/apps/{app_id}/persistent/backups/{name}/verify",
     "POST /api/apps/{app_id}/stack/backups",
     "POST /api/apps/{app_id}/stack/backups/{name}/restore",
     "POST /api/apps/{app_id}/stack/backups/{name}/verify",
@@ -297,6 +299,7 @@ TOKEN_WRITABLE = {
 # Open by path, refused to tokens inside the handler (the route also serves the dashboard): checked below.
 TOKEN_REFUSED_IN_HANDLER = {
     "PUT /api/apps/{app_id}/jobs",
+    "POST /api/apps/{app_id}/persistent/backups/{name}/restore",  # replaces a live app's uploads and databases
     "PUT /api/apps/{app_id}/persistent",  # which folders survive a deploy: a person's choice  # scheduled jobs run with the app's variables, like its build command
     "POST /api/apps/adopt",
     "POST /api/apps",
@@ -353,6 +356,9 @@ def test_routes_refused_in_their_handler_really_refuse_tokens(env):
     assert client.put("/api/apps/shop/jobs", headers=h, json=job).status_code == 403
     assert client.post("/api/apps/shop/jobs/abcd1234/run", headers=h).status_code == 403
     assert db.get_setting("jobs:shop") is None
+    # restoring a kept folder replaces a live app's uploads and databases
+    assert client.post("/api/apps/shop/persistent/backups/shop-20260101-030000.tar.gz/restore",
+                       headers=h).status_code == 403
 
 
 def _login(client):

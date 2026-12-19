@@ -212,6 +212,7 @@ def register(
     appdb=None,
     projects=None,
     client_ip: Callable | None = None,
+    kept_backups=None,
 ) -> None:
     manifest_states: dict[str, tuple[int, float]] = {}
     health_cache: dict[str, object] = {}
@@ -835,6 +836,46 @@ def register(
         dropped = [d for d in before if d not in dirs]
         return {**get_persistent(app_id), "dropped": dropped}
 
+    # -- backups of the kept folders (mas.kept_backups) --------------------------------------------------
+
+    def kept_call(fn, *args):
+        from mas.stack_backups import BackupError
+        try:
+            return fn(*args)
+        except BackupError as exc:
+            raise HTTPException(409 if "already running" in str(exc) else 400, str(exc)) from None
+
+    def kept_app(app_id: str) -> dict:
+        current = find_app(app_id)
+        if current["mode"] != "managed" or kept_backups is None:
+            raise HTTPException(400, "kept folders are for apps Mas deploys")
+        return current
+
+    @app.get("/api/apps/{app_id}/persistent/backups")
+    def list_kept_backups(app_id: str, _=Depends(current_session)) -> dict:
+        kept_app(app_id)
+        return {"backups": kept_backups.list(app_id), "job": kept_backups.jobs.get(app_id),
+                "folder": str(kept_backups.dir(app_id)), "keep": kept_backups.keep,
+                "nightly": kept_backups.eligible(find_app(app_id))}
+
+    @app.post("/api/apps/{app_id}/persistent/backups")
+    def kept_backup_now(app_id: str, s=Depends(current_session)) -> dict:
+        kept_app(app_id)
+        return {"job": kept_call(kept_backups.start, app_id, "backup", s.username)}
+
+    @app.post("/api/apps/{app_id}/persistent/backups/{name}/verify")
+    def kept_verify(app_id: str, name: str, s=Depends(current_session)) -> dict:
+        kept_app(app_id)
+        return {"job": kept_call(kept_backups.start, app_id, "verify", s.username, name)}
+
+    @app.post("/api/apps/{app_id}/persistent/backups/{name}/restore")
+    def kept_restore(app_id: str, name: str, s=Depends(current_session)) -> dict:
+        kept_app(app_id)
+        if s.token_id is not None:
+            # replacing the uploads and databases of a live app: only a person decides that
+            raise HTTPException(403, "a kept folder is restored from the dashboard (not with an API token)")
+        return {"job": kept_call(kept_backups.start, app_id, "restore", s.username, name)}
+
     @app.get("/api/apps/{app_id}/previews")
     def get_previews(app_id: str, request: Request, _=Depends(current_session)) -> dict:
         find_app(app_id)
@@ -866,6 +907,10 @@ def register(
             done = await asyncio.to_thread(deployer.remove_app, app_id, purge)
         except DeployError as exc:
             raise HTTPException(400, str(exc)) from None
+        if kept_backups is not None:  # a new app given the same name does not get them; nothing is deleted
+            aside = await asyncio.to_thread(kept_backups.retire, app_id)
+            if aside:
+                done.append(f"backups of the kept folders kept in {aside}")
         db.audit(s.username, "app-delete", True, detail=f"{app_id}: {'; '.join(done) or 'unregistered'}")
         return {"ok": True, "done": done}
 

@@ -72,14 +72,17 @@ interface Backups {
   keep: number;
 }
 
-function BackupsCard({ appId }: { appId: string }) {
+/** The backups of a ready-made service (stack/backups) or of an app's kept folders (persistent/backups). */
+export function BackupsCard({ appId, kind = "stack" }: { appId: string; kind?: "stack" | "kept" }) {
   const t = useT();
+  const kept = kind === "kept";
+  const base = `/apps/${encodeURIComponent(appId)}/${kept ? "persistent" : "stack"}/backups`;
   const [data, setData] = useState<Backups | null>(null);
   const [error, setError] = useState("");
   const [restoring, setRestoring] = useState<string | null>(null);
   const load = useCallback(() => {
-    api<Backups>(`/apps/${encodeURIComponent(appId)}/stack/backups`).then(setData).catch((e: ApiError) => setError(e.detail));
-  }, [appId]);
+    api<Backups>(base).then(setData).catch((e: ApiError) => setError(e.detail));
+  }, [base]);
   useEffect(load, [load]);
   const running = !!data?.job?.running;
   useEffect(() => {
@@ -92,22 +95,25 @@ function BackupsCard({ appId }: { appId: string }) {
     setError("");
     setRestoring(null);
     try {
-      await api(`/apps/${encodeURIComponent(appId)}/stack/backups${path}`, { method: "POST" });
+      await api(`${base}${path}`, { method: "POST" });
       load();
     } catch (e) {
       setError((e as ApiError).detail);
     }
   }
 
-  if (!data) return error ? <Card title={t("Backups")}><ErrorText>{error}</ErrorText></Card> : null;
+  const title = kept ? t("Backups of the kept folders") : t("Backups");
+  if (!data) return error ? <Card title={title}><ErrorText>{error}</ErrorText></Card> : null;
   const job = data.job;
   return (
-    <Card title={t("Backups")} actions={<Button disabled={running} onClick={() => start("")}>{running && job?.op === "backup" ? <Spinner /> : null}{t("Back up now")}</Button>}>
+    <Card title={title} actions={<Button disabled={running} onClick={() => start("")}>{running && job?.op === "backup" ? <Spinner /> : null}{t("Back up now")}</Button>}>
       <div className="space-y-3 text-sm">
-        <p className="text-xs text-zinc-500">{t("Every night between 3 and 5 a.m., the last {n} kept in {folder}. The service is stopped during the copy, a few seconds for most.", { n: data.keep, folder: data.folder })}</p>
+        <p className="text-xs text-zinc-500">{kept
+          ? t("Every night between 3 and 5 a.m. once the app is deployed, the last {n} kept in {folder}. The app is stopped during the copy only when a SQLite database is among its files.", { n: data.keep, folder: data.folder })
+          : t("Every night between 3 and 5 a.m., the last {n} kept in {folder}. The service is stopped during the copy, a few seconds for most.", { n: data.keep, folder: data.folder })}</p>
         {job?.running && <p className="flex items-center gap-2 text-zinc-500"><Spinner /> {job.op === "backup" ? t("Backing up…") : job.op === "verify" ? t("Reading the backup back…") : t("Restoring…")}</p>}
         {job && !job.running && job.error && <ErrorText>{job.error}</ErrorText>}
-        {job && !job.running && !job.error && job.result && <p className="text-xs text-emerald-600 dark:text-emerald-400">✓ {job.op === "backup" ? t("Backup done.") : job.op === "verify" ? t("This backup can be restored: every file was read back.") : t("Restored. The previous data is kept in data.before-restore.")}</p>}
+        {job && !job.running && !job.error && job.result && <p className="text-xs text-emerald-600 dark:text-emerald-400">✓ {job.op === "backup" ? t("Backup done.") : job.op === "verify" ? t("This backup can be restored: every file was read back.") : kept ? t("Restored. The previous folder is kept in shared.before-restore.") : t("Restored. The previous data is kept in data.before-restore.")}</p>}
         <ErrorText>{error}</ErrorText>
         <ul className="space-y-1.5">
           {data.backups.map((b) => (
@@ -129,7 +135,9 @@ function BackupsCard({ appId }: { appId: string }) {
         </ul>
       </div>
       <ConfirmDialog open={!!restoring} danger title={t("Restore this backup?")}
-        message={t("The service is stopped, its data replaced by the backup, then started again. The current data is kept aside in data.before-restore.")}
+        message={kept
+          ? t("The app is stopped, its kept folders replaced by the backup, then started again. The current folder is kept aside in shared.before-restore.")
+          : t("The service is stopped, its data replaced by the backup, then started again. The current data is kept aside in data.before-restore.")}
         confirmLabel={t("Restore")} onConfirm={() => restoring && start(`/${encodeURIComponent(restoring)}/restore`)}
         onCancel={() => setRestoring(null)} />
     </Card>

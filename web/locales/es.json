@@ -2484,5 +2484,9 @@
   "Kept folders": "Carpetas conservadas",
   "Each deploy starts from a fresh copy of the repository: files the app writes (uploads, a SQLite database) are lost unless their folder is kept. A kept folder lives beside the releases and every release links to it; the first time, what the repository has there is its starting content.": "Cada despliegue parte de una copia nueva del repositorio: los archivos que escribe la app (subidas, una base SQLite) se pierden si su carpeta no se conserva. Una carpeta conservada vive junto a las versiones y cada versión se enlaza a ella; la primera vez, lo que el repositorio tiene allí es su contenido inicial.",
   "created at the next deploy": "se crea en el próximo despliegue",
-  "One folder of the repository per line. Not backed up by Mas: copy them with your own backups.": "Una carpeta del repositorio por línea. Mas no hace copias de seguridad de ellas: inclúyelas en tus propias copias."
+  "Backups of the kept folders": "Copias de seguridad de las carpetas conservadas",
+  "Every night between 3 and 5 a.m. once the app is deployed, the last {n} kept in {folder}. The app is stopped during the copy only when a SQLite database is among its files.": "Cada noche entre las 3 y las 5 una vez desplegada la app, las {n} últimas guardadas en {folder}. La app solo se detiene durante la copia si hay una base SQLite entre sus archivos.",
+  "Restored. The previous folder is kept in shared.before-restore.": "Restaurado. La carpeta anterior se guarda en shared.before-restore.",
+  "The app is stopped, its kept folders replaced by the backup, then started again. The current folder is kept aside in shared.before-restore.": "La app se detiene, sus carpetas conservadas se sustituyen por la copia y vuelve a arrancar. La carpeta actual se aparta en shared.before-restore.",
+  "One folder of the repository per line. Mas backs them up every night (below).": "Una carpeta del repositorio por línea. Mas las guarda cada noche (abajo)."
 }

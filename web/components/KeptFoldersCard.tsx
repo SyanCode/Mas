@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { BackupsCard } from "@/components/StackCard";
 import { Badge, Button, Card, ErrorText, Textarea } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -44,6 +45,7 @@ export function KeptFoldersCard({ appId, type }: { appId: string; type: string }
   if (!info) return null;
   const example = type === "php" ? "public/uploads" : type === "python" ? "media" : "data";
   return (
+    <>
     <Card title={t("Kept folders")} actions={info.dirs.length ? <Badge tone="emerald">{info.dirs.length}</Badge> : <Badge>{t("none")}</Badge>}>
       <div className="space-y-3 text-sm">
         <p className="text-zinc-600 dark:text-zinc-400">
@@ -60,11 +62,13 @@ export function KeptFoldersCard({ appId, type }: { appId: string; type: string }
           </ul>
         )}
         <Textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={example} className="mono text-xs" />
-        <p className="text-xs text-zinc-500">{t("One folder of the repository per line. Not backed up by Mas: copy them with your own backups.")}</p>
+        <p className="text-xs text-zinc-500">{t("One folder of the repository per line. Mas backs them up every night (below).")}</p>
         <Button variant="primary" onClick={save}>{t("Save")}</Button>
         <ErrorText>{error}</ErrorText>
         {notice && <p className="text-emerald-700 dark:text-emerald-400">{notice}</p>}
       </div>
     </Card>
+    {info.dirs.length > 0 && <BackupsCard appId={appId} kind="kept" />}
+    </>
   );
 }

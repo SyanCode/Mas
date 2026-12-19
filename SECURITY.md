@@ -949,3 +949,9 @@ Found by an internal review and fixed:
     folder leads outside the release is refused; the link in the release belongs to the app's user, as nginx's
     `disable_symlinks if_not_owner` requires (checked with a real nginx: a root-owned link is refused). Chosen by a
     person only (403 to API tokens).
+  - **Backups of the kept folders**: written by root under `<db dir>/backups/apps/` (mode 700), under a temporary
+    name renamed once whole; owners stored by number, links stored as links (never followed). A restore reads the
+    whole archive back first and refuses any entry outside `data/`, unpacks into a fresh folder of the app, then
+    swaps it in (the current folder kept aside, never deleted) and gives the kept folders back to the app's user
+    (`chown -R -h`, so a link inside is not followed). A restore is a person's decision (403 to API tokens); backing
+    up and checking are open to write tokens. The remote copies are encrypted like the other backups.

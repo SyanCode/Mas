@@ -473,18 +473,20 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
             "removing old versions after some days) or Object Lock on the bucket, and give Mas a key without the "
             "right to delete.",
             "Settings → Backup of Mas → Test the storage   # after changing the bucket"))
-    try:
-        checks = json.loads(db.get_setting("stack_backup:checks") or "{}") or {}
-    except ValueError:
-        checks = {}
-    for app_id, per_name in sorted(checks.items()):
-        if not isinstance(per_name, dict) or not per_name or db.get_app(app_id) is None:
-            continue
-        check = max(per_name.values(), key=lambda c: c.get("name", ""))  # the newest backup that was checked
-        if not check.get("ok"):
-            out.append(Check("error", "backup", f"A backup of {app_id} cannot be restored",
-                             f"{check.get('name', '')}: {check.get('error', '')}",
-                             f"Apps → {app_id} → Backups → Back up now, then Check it   # a disk that damages files: see dmesg"))
+    for setting, what, where in (("stack_backup:checks", "A backup", "Backups"),
+                                 ("kept_backup:checks", "A backup of the kept folders", "Kept folders")):
+        try:
+            checks = json.loads(db.get_setting(setting) or "{}") or {}
+        except ValueError:
+            checks = {}
+        for app_id, per_name in sorted(checks.items()):
+            if not isinstance(per_name, dict) or not per_name or db.get_app(app_id) is None:
+                continue
+            check = max(per_name.values(), key=lambda c: c.get("name", ""))  # the newest backup that was checked
+            if not check.get("ok"):
+                out.append(Check("error", "backup", f"{what} of {app_id} cannot be restored",
+                                 f"{check.get('name', '')}: {check.get('error', '')}",
+                                 f"Apps → {app_id} → {where} → Back up now, then Check it   # a disk that damages files: see dmesg"))
     try:
         copies = json.loads(db.get_setting("selfbackup:remote:copies") or "{}") or {}
     except ValueError:

@@ -169,6 +169,7 @@ $ sudo mas backup key --rotate    # a new key for the next copies (earlier copie
 $ sudo mas backup restore <file>.enc [--key masbk1-…]  # restore a copy downloaded from the storage
 $ mas backup decrypt <file>.enc -o <file>  # decrypt a copy (backup of Mas, GitLab or a service)
 $ sudo mas backup verify-remote   # download the last S3 copy, decrypt and check it
+$ sudo mas backup kept <app> [--now | --restore NAME]  # the backups of an app's kept folders
 
 $ sudo mas jobs <app> [--run NAME]  # scheduled jobs of an app: schedule, next run, last result; --run runs one now
 $ sudo mas front caddy|apache|off  # nginx behind Caddy or Apache, which keep ports 80/443 and HTTPS
@@ -768,8 +769,15 @@ its starting content. The folder belongs to the app's user (and nginx's group fo
 files from it); the folders above it are root's, so nothing the app writes can send the deploy elsewhere, and a
 repository whose folder leads outside the release (a link) is refused. Taking a folder off the list stops the
 linking at the next deploy and deletes nothing. Folders made by the build (`node_modules`, `.next`, `vendor`,
-`dist`…) cannot be kept. Kept folders are per server (copies on other servers of a cluster have their own) and
-are not part of Mas's backups.
+`dist`…) cannot be kept. Kept folders are per server (copies on other servers of a cluster have their own).
+
+They are backed up every night between 3 and 5 a.m. once the app is deployed (`<db dir>/backups/apps/<app>/`, the
+last 7 kept, each one read back at once, sent to the remote storage when it is set). The app keeps running during
+the copy, unless a SQLite database is among its files: then it is stopped for the few seconds of the copy, since a
+database copied while written may not open again. **Backups of the kept folders**, under the list, backs up, checks
+and restores; a restore stops the app, keeps the current folder in `shared.before-restore`, gives the files back to
+the app's user and starts it again (a person only: API tokens get 403). From a shell: `mas backup kept <app>`
+(`--now`, `--restore NAME`). Removing the app keeps its backups aside (`<app>.removed-<date>`).
 
 ### Scheduled jobs
 
@@ -1282,6 +1290,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Other systems**: OpenRC (Alpine, Gentoo, Artix) besides systemd: services detected, driven and logged, `systemctl` commands of Mas translated to `rc-service` / `rc-update`, Alpine installer with `/etc/init.d/mas`; Node, Next.js and Python apps deployed there under `supervise-daemon`; checked end to end on a real Alpine (install, deployment of two instances, nginx) and on a Fedora with systemd (install, sandboxed deployment, backup and restore); the dashboard update, swap files and the Claude Code install run there without `systemd-run`; log formats in `conf.d/00-mas-maps.conf`, read before the sites on every conf.d layout; no `[::]` listen on a server without IPv6; Podman besides Docker (its Docker-compatible socket and CLI); listening ports read from `/proc/net` when `ss` is missing; HAProxy and Traefik routes (file provider and container labels) give their apps a domain; `mas platform`, `GET /api/platform` and a *This server* card on the Health page say what works on the machine and how to get the rest.
 - [x] **Security review (December 2026)**: an API token can no longer join a server to the cluster or copy an app to one (both send secrets), change the SMTP server or a site's notification targets, upload or restore a CMS backup, change build or start commands (they run with the app's variables) or create an app outside `/api/agent/apps`; build logs hide the app's variables; restored site rules and maintenance states are checked again before reaching nginx; webhooks never reach a private address nor follow a redirect; `X-Real-IP` is believed only from the web server's own connection; the SMTP password is dropped when the server changes; Supabase Studio and previews refuse networks wider than /8; root never follows a symbolic link planted in a container's folder (game plugins, mail filters, runner configuration); read-only accounts and read tokens see the environment of ready-made services as `NAME=***`; a range request that serves the whole shared file uses up a download. The robot only takes plain app and service ids; the compliance audit, uptime checks and the SEO audit never follow a link or redirect to a private address; the SXN Mail import only reads a poste.io container. The browser audit runs Chromium as `nobody`, sandboxed when the kernel allows it, and away from private addresses.
 - [x] **Kept folders**: uploads, SQLite databases and media survive deploys and the cleanup of old releases (per app, linked into each release, served by nginx through its owner check).
+- [x] **Backups of the kept folders**: every night, read back, sent offsite, restored from the dashboard or `mas backup kept` (the app is stopped only for a SQLite database).
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 

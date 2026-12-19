@@ -41,7 +41,7 @@ router_app = typer.Typer(help="Router port forwarding for temporary replacements
                          no_args_is_help=True)
 app.add_typer(router_app, name="router")
 token_app = typer.Typer(help="Personal API tokens for scripts and AI agents (MCP).", no_args_is_help=True)
-backup_app = typer.Typer(help="Backups of Mas itself: its database, secret key and configuration.", no_args_is_help=True)
+backup_app = typer.Typer(help="Backups of Mas itself (its database, secret key and configuration) and of the apps' kept folders.", no_args_is_help=True)
 app.add_typer(token_app, name="token")
 app.add_typer(backup_app, name="backup")
 
@@ -962,6 +962,43 @@ def jobs_cmd(ctx: typer.Context, app_id: Annotated[str, typer.Argument(help="the
         console.print(f"{j['name']}  [dim]{j['schedule']}[/]  {'on' if j['enabled'] else 'off'}  next {nxt}  "
                       f"last {result}", markup=True)
         console.print(f"  $ {j['command']}", markup=False)
+
+
+@backup_app.command("kept")
+def backup_kept(ctx: typer.Context, app_id: Annotated[str, typer.Argument(help="the app")],
+                now: Annotated[bool, typer.Option("--now", help="back up the kept folders now")] = False,
+                restore: Annotated[str, typer.Option("--restore", help="restore this backup (its name)")] = "",
+                yes: Annotated[bool, typer.Option("--yes", help="do not ask before restoring")] = False) -> None:
+    """Backups of an app's kept folders (uploads, SQLite databases): list, back up now, restore."""
+    from mas.kept_backups import KeptBackups
+    from mas.stack_backups import BackupError
+    env: Env = ctx.obj
+    backups = KeptBackups(_deployer(env), keep=env.config.stacks_keep_backups)
+    try:
+        if now:
+            name = backups.backup(app_id)
+            check = backups.verify(app_id, name)
+            env.db.audit(actor(), "kept-backup", True, service_id=app_id, detail=name)
+            console.print(f"[green]✓[/] {backups.dir(app_id) / name} ({check['files']} files read back)")
+            return
+        if restore:
+            if not yes and not typer.confirm(f"Replace the kept folders of {app_id} with {restore}? "
+                                             "The current folder is kept in shared.before-restore."):
+                raise typer.Exit(1)
+            out = backups.restore(app_id, restore)
+            env.db.audit(actor(), "kept-restore", True, service_id=app_id, detail=out[:300])
+            console.print(f"[green]✓[/] {out}", markup=True)
+            return
+        backups._app(app_id)
+    except BackupError as exc:
+        fail(str(exc))
+    rows = backups.list(app_id)
+    if not rows:
+        console.print(f"no backup yet in {backups.dir(app_id)}")
+    for b in rows:
+        check = b["check"]
+        state = "" if check is None else "  read back ok" if check["ok"] else f"  CANNOT BE RESTORED: {check['error']}"
+        console.print(f"{b['name']}  {b['size'] / 1048576:.1f} MB{state}", markup=False)
 
 
 # -- Router port forwarding ---------------------------------------------------------

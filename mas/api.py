@@ -61,6 +61,7 @@ from mas.siterules import SiteRules
 from mas.webupdate import UpdateError, Updater, github_fetch
 from mas.projects import Projects, project_env
 from mas.stack_backups import StackBackups
+from mas.kept_backups import KeptBackups
 from mas.stacks import StackManager
 from mas.supabase import SupabaseManager
 from mas.config import Config, load_config
@@ -381,6 +382,10 @@ def create_app(
                 await asyncio.to_thread(stack_backups.auto_backup)
             except Exception:
                 log.exception("service backups failed")
+            try:
+                await asyncio.to_thread(kept_backups.auto_backup)
+            except Exception:
+                log.exception("kept folder backups failed")
             if time.monotonic() - trimmed[0] >= TRIM_EVERY:  # give the memory freed since back to the system
                 trimmed[0] = time.monotonic()
                 await asyncio.to_thread(release_memory)
@@ -412,6 +417,7 @@ def create_app(
     appdb = AppDatabases(host, config, db, supabase, deployer, github_client)
     stacks = StackManager(host, config, db, deployer, opener=ovh_opener)
     stack_backups = StackBackups(stacks, keep=config.stacks_keep_backups)
+    kept_backups = KeptBackups(deployer, keep=config.stacks_keep_backups)
     cms = CmsManager(db, github_client, deployer, Path(db.path).parent, supabase=supabase)
     geo = Geo(Path(db.path).parent)
     compliance = Compliance(db)
@@ -1446,7 +1452,7 @@ def create_app(
     app.state.deployer = deployer
     api_deploy.register(app, host=host, config=config, db=db, scanner=scanner, current_session=current_session,
                         deployer=deployer, github_client=github_client, reset_github=github_cache.clear,
-                        appdb=appdb, projects=projects, client_ip=client_ip)
+                        appdb=appdb, projects=projects, client_ip=client_ip, kept_backups=kept_backups)
     api_projects.register(app, host=host, config=config, db=db, scanner=scanner, current_session=current_session,
                           deployer=deployer, projects=projects)
     app.state.projects = projects
@@ -1490,6 +1496,8 @@ def create_app(
     app.state.resources = resources
     app.state.stacks = stacks
     app.state.stack_backups = stack_backups
+    kept_backups.offsite = offsite  # the apps' uploads and SQLite databases too
+    app.state.kept_backups = kept_backups
     stack_backups.offsite = offsite  # services (a GitLab of the catalog too) leave the server every night
     api_cms.register(app, db=db, any_session=any_session, current_session=current_session, manager=cms,
                      stats=site_stats, geo=geo, compliance=compliance, notifier=notifier, uptime=uptime,
