@@ -594,7 +594,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     @app.get("/api/cms/sites/{app_id}/legal")
     def legal_get(app_id: str, lang: str = Query("fr", max_length=2), s=Depends(any_session)) -> dict:
         site(s, app_id, "privacy")
-        return legal_payload(app_id, lang)
+        return {**legal_payload(app_id, lang), "folder": db.get_setting(f"legal_dir:{app_id}") or "content/legal"}
 
     @app.put("/api/cms/sites/{app_id}/legal")
     def legal_put(app_id: str, body: dict, lang: str = Query("fr", max_length=2), s=Depends(any_session)) -> dict:
@@ -613,8 +613,15 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         lang = str(body.get("lang", "fr"))
         docs = legal_payload(app_id, lang)["documents"]
         files = {d["filename"]: d["markdown"] for d in docs}
-        result = await asyncio.to_thread(call, manager.write_files, app_id, str(body.get("folder", "content/legal")), files,
-                                         s.username, "legal pages")
+        # An administrator picks the folder (and it is remembered); an editor writes only there: any folder would
+        # let them add Markdown routes (src/pages…) the schema never gave them.
+        saved = db.get_setting(f"legal_dir:{app_id}") or "content/legal"
+        folder = str(body.get("folder") or saved).strip().strip("/")
+        if folder != saved and s.role != "admin":
+            raise HTTPException(403, f"the legal pages go in {saved}: an administrator can choose another folder")
+        result = await asyncio.to_thread(call, manager.write_files, app_id, folder, files, s.username, "legal pages")
+        if folder != saved:
+            db.set_setting(f"legal_dir:{app_id}", folder)
         db.audit(s.username, "cms-legal", True, service_id=app_id, detail=f"published {len(files)} pages")
         return {**result, "files": sorted(files)}
 
@@ -788,7 +795,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         result: dict = {"safety": kept, "rows": None, "commit": None, "files": 0}
         if body.content and files:
             restored = await asyncio.to_thread(call, manager.restore_files, app_id, files, s.username, name)
-            result.update(commit=restored["commit"], files=restored["files"])
+            result.update(commit=restored["commit"], files=restored["files"], skipped=restored.get("skipped", []))
         if body.data:
             result["rows"] = await asyncio.to_thread(call, cms_backup.restore_data, db, app_id, data)
             if rules is not None:  # redirects, robots.txt and sitemap come back with the data

@@ -138,7 +138,8 @@ def restore_data(db: Database, app_id: str, data: dict) -> dict[str, int]:
 
 
 def checked_files(files: dict[str, bytes]) -> dict[str, bytes]:
-    """Only paths the CMS itself could have written."""
+    """Paths inside the repository (no .git, no .github, no ".."). The CMS then keeps only the files its schema
+    gives it (CmsManager.restorable)."""
     out = {}
     for path, blob in files.items():
         out[path if path == SCHEMA_FILE else safe_repo_path(path, "file")] = blob

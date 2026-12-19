@@ -20,7 +20,7 @@ import { msg, useT } from "@/lib/i18n";
 
 type Profile = Record<string, string>;
 interface Doc { id: string; title: string; filename: string; markdown: string; missing: string[] }
-interface Payload { profile: Profile; detected: { services: { name: string; category: string; region: string }[] }; audited: boolean; documents: Doc[] }
+interface Payload { profile: Profile; detected: { services: { name: string; category: string; region: string }[] }; audited: boolean; documents: Doc[]; folder?: string }
 
 const FIELDS: [string, string][] = [
   ["company", msg("Company or publisher name")], ["legal_form", msg("Legal form (SARL, SAS, auto-entrepreneur…)")], ["address", msg("Address")],
@@ -34,7 +34,7 @@ const LABEL: Record<string, string> = Object.fromEntries(FIELDS);
 
 function Legal() {
   const t = useT();
-  const { site } = useCms();
+  const { site, session } = useCms();
   const [lang, setLang] = useState("fr");
   const [data, setData] = useState<Payload | null>(null);
   const [profile, setProfile] = useState<Profile>({});
@@ -43,7 +43,7 @@ function Legal() {
   const [error, setError] = useState("");
   const base = site ? `/cms/sites/${encodeURIComponent(site.id)}/legal` : "";
 
-  const apply = (r: Payload) => { setData(r); setProfile(r.profile); };
+  const apply = (r: Payload) => { setData(r); setProfile(r.profile); if (r.folder) setFolder(r.folder); };
   useEffect(() => { if (site) api<Payload>(`${base}?lang=${lang}`).then(apply).catch((e: ApiError) => setError(e.detail)); }, [site, base, lang]);
 
   if (!site) return <NoSite />;
@@ -101,7 +101,7 @@ function Legal() {
             <Card>
               <CardHeader><CardTitle>{t("Add them to the site")}</CardTitle><CardDescription>{t("Writes the three pages as Markdown files in your repository (one commit). Your site then displays them like any other page.")}</CardDescription></CardHeader>
               <CardContent className="flex flex-wrap items-end gap-3">
-                <FormItem className="space-y-1"><Label className="text-xs">{t("Folder")}</Label><Input value={folder} onChange={(e) => setFolder(e.target.value)} className="w-56" /></FormItem>
+                <FormItem className="space-y-1"><Label className="text-xs">{t("Folder")}</Label><Input value={folder} onChange={(e) => setFolder(e.target.value)} className="w-56" disabled={session.role !== "admin"} title={session.role !== "admin" ? t("Only an administrator can choose another folder.") : undefined} /></FormItem>
                 <Button disabled={busy === "pub"} onClick={() => run("pub", async () => { await api(`${base}/publish`, { method: "POST", body: { lang, folder } }); toast.success(t("Pages written. The site is being rebuilt.")); })}>
                   {busy === "pub" ? <Loader2 className="animate-spin" /> : <Upload />}{t("Write to the repository")}
                 </Button>

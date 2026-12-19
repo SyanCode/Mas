@@ -76,3 +76,21 @@ def test_api_saves_profile_uses_the_audit_and_commits_files(env):
     assert gh.commits[-1][0].startswith("cms(legal)")
     assert client.post("/api/cms/sites/site/legal/publish", headers=h, json={"folder": "../etc"}).status_code == 400
     assert client.get("/api/cms/sites/other/legal").status_code in (200, 404)
+
+
+def test_editors_publish_legal_pages_in_the_folder_an_administrator_chose(env):
+    from mas import auth
+    client, db, gh = env
+    h = {"x-csrf-token": login(client)}
+    client.put("/api/cms/sites/site/legal", headers=h, json={**PROFILE, "company": "Dupont <script>alert(1)</script>"})
+    assert client.post("/api/cms/sites/site/legal/publish", headers=h, json={"folder": "content/pages/legal"}).status_code == 200
+    assert client.get("/api/cms/sites/site/legal", headers=h).json()["folder"] == "content/pages/legal"
+    text = gh.files["content/pages/legal/mentions-legales.md"].decode()
+    assert "<script>" not in text and "&lt;script&gt;" in text
+    uid = db.create_user("ed", auth.hash_password("correct horse battery"), role="editor")
+    db.set_user_apps(uid, ["site"])
+    client.cookies.clear()
+    e = {"x-csrf-token": login(client, "ed", "correct horse battery")}
+    r = client.post("/api/cms/sites/site/legal/publish", headers=e, json={"folder": "src/pages"})
+    assert r.status_code == 403 and "src/pages/mentions-legales.md" not in gh.files
+    assert client.post("/api/cms/sites/site/legal/publish", headers=e, json={}).status_code == 200

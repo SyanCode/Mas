@@ -530,3 +530,13 @@ Found by an internal review and fixed:
   - **X-Real-IP from a connection already closed** was believed (its owner could not be checked): a local user
     could reset the connection right after sending a forged address, and get failed logins counted against an
     administrator's address. Only a connection still owned by the web server is believed now.
+  - **CMS backup restore wrote any file of the repository**: a crafted zip (an administrator talked into uploading
+    "the backup of your site") could commit a `package.json`, a CI file or a Dockerfile, run at the next deploy.
+    A restore now puts back only the schema, its page files, the entries of its collections and real images of its
+    media folders, as the repository's schema decides; everything else is listed as skipped.
+  - **Media library deleted any file of an image folder** (`index.html`, `CNAME`, `_redirects` when images are kept
+    at the root): it deletes images only now.
+  - **Legal pages in any folder**: an editor could write them into `src/pages` of a generator that lets raw HTML
+    through. The folder is chosen by an administrator (and remembered); profile values are escaped in the pages.
+  - **Upload staging**: one account could take the whole 1 GB waiting room (200 × 8 MB); each one is limited to an
+    eighth of it. Page files of a schema can no longer be project files (`package.json`, `tsconfig*.json`…).

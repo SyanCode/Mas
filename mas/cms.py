@@ -76,6 +76,7 @@ MEDIA_MAX_FILES = 1000  # GitHub lists 1000 files of a folder at most
 MEDIA_ADDS_PER_DAY = 300  # (GitLab gives no sizes: there, the count and the day cap bound it)  # images added to a site's library a day
 STAGED_PER_USER = 200  # images uploaded but not yet published, per person
 STAGED_TOTAL = 1024 * 1024 * 1024  # and for everyone together
+STAGED_USER_BYTES = STAGED_TOTAL // 8  # one person alone cannot take everyone's room
 COMPAT_TTL = 600  # compatibility of a repository, cached 10 minutes
 FORBIDDEN_DIRS = (".git", ".github")
 IMAGE_MIME = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
@@ -274,6 +275,9 @@ def parse_schema(raw: bytes | str) -> dict:
         file = safe_repo_path(p.get("file"), f"{pid}.file")
         if not file.endswith(".json"):
             raise CmsError(f"{pid}.file: content files must be .json")
+        base = PurePosixPath(file).name
+        if base in NOT_CONTENT or base.startswith(("tsconfig", ".")):
+            raise CmsError(f"{pid}.file: {base} is a project file, not content")
         pages.append({"id": pid, "label": str(p.get("label") or pid)[:100],
                       "description": str(p.get("description") or "")[:500], "file": file,
                       "fields": _parse_fields(p.get("fields"), pid)})
@@ -911,15 +915,18 @@ class CmsManager:
             if old.stat().st_mtime < now - UPLOAD_TTL:
                 old.unlink(missing_ok=True)
                 old.with_suffix(".bin").unlink(missing_ok=True)
-        mine, total = 0, 0
+        mine, mine_bytes, total = 0, 0, 0
         for meta_path in self.staging.glob("*.json"):  # a loop of uploads never published would fill the disk
             blob = meta_path.with_suffix(".bin")
-            total += blob.stat().st_size if blob.is_file() else 0
+            size = blob.stat().st_size if blob.is_file() else 0
+            total += size
             try:
-                mine += json.loads(meta_path.read_text(encoding="utf-8")).get("user_id") == user_id
+                if json.loads(meta_path.read_text(encoding="utf-8")).get("user_id") == user_id:
+                    mine, mine_bytes = mine + 1, mine_bytes + size
             except (OSError, ValueError):
                 continue
-        if mine >= STAGED_PER_USER or total + len(data) > STAGED_TOTAL:
+        if (mine >= STAGED_PER_USER or mine_bytes + len(data) > STAGED_USER_BYTES
+                or total + len(data) > STAGED_TOTAL):
             raise CmsError("too many images waiting to be published: publish them, or upload again tomorrow")
         stem = re.sub(r"[^a-z0-9]+", "-", PurePosixPath(name or "image").stem.lower()).strip("-")[:40] or "image"
         token = secrets.token_hex(16)
@@ -1367,12 +1374,35 @@ class CmsManager:
             raise CmsError(str(exc)) from None
         return out
 
+    def restorable(self, schema: dict, files: dict[str, bytes]) -> tuple[dict[str, bytes], list[str]]:
+        """The files of a backup this site may get back, and the others: the schema, its pages, the entries of the
+        collections kept in the repository and the images of its media folders. The schema of the repository
+        decides, not the one in the archive: a crafted zip must not commit a package.json or a CI file."""
+        pages = {p["file"] for p in schema["pages"]}
+        entries = {c["dir"] for c in schema["collections"] if c["storage"] == "git" and c["dir"]}
+        media = set(self._media_dirs(schema))
+        kept: dict[str, bytes] = {}
+        skipped: list[str] = []
+        for path, blob in files.items():
+            p = PurePosixPath(path)
+            parent = str(p.parent)
+            ok = (path == SCHEMA_FILE or path in pages
+                  or (parent in entries and p.suffix == ".json" and FILENAME_RE.fullmatch(p.name) is not None)
+                  or (parent in media and FILENAME_RE.fullmatch(p.name) is not None and IMAGE_EXT_RE.search(p.name)
+                      is not None and detect_image(blob) is not None))
+            if ok:
+                kept[path] = blob
+            else:
+                skipped.append(path)
+        return kept, skipped
+
     def restore_files(self, app_id: str, files: dict[str, bytes], username: str, note: str = "") -> dict:
         """One commit that puts back every file that differs from the repository (nothing is deleted)."""
         lock = self._locks.setdefault(app_id, threading.Lock())
         with lock:
             gh, app = self._target(app_id)
-            _, head = self.schema(app_id)
+            schema, head = self.schema(app_id)
+            files, skipped = self.restorable(schema, files)
             changes: dict[str, bytes | None] = {}
             try:
                 for path, blob in files.items():
@@ -1382,9 +1412,9 @@ class CmsManager:
             except GitHubError as exc:
                 raise self._github_error(exc) from None
             if not changes:
-                return {"commit": None, "unchanged": True, "files": 0}
+                return {"commit": None, "unchanged": True, "files": 0, "skipped": skipped[:50]}
             result = self._commit(gh, app, changes, "cms(backup)", note, "restore a backup", username, head, [])
-            return {**result, "files": len(changes)}
+            return {**result, "files": len(changes), "skipped": skipped[:50]}
 
     # -- history: show and undo what the CMS committed -----------------------------------------------
 
@@ -1587,6 +1617,14 @@ class CmsManager:
             if folder is None:
                 raise CmsError("unknown image")
             name = value.rsplit("/", 1)[1]
+            if not IMAGE_EXT_RE.search(name):  # the folder can hold other files (index.html, CNAME…): not the editor's
+                raise CmsError("unknown image")
+            try:
+                current, _ = gh.read_file(app["installation_id"], app["repo"], f"{folder}/{name}", head)
+            except GitHubError as exc:
+                raise self._github_error(exc) from None
+            if current is None or detect_image(current) is None:
+                raise CmsError("unknown image")
             where = self._media_usage(gh, app, schema, head, full=True).get(value)
             if where:
                 raise CmsError(f"this image is used in {', '.join(where)}: replace it there first")

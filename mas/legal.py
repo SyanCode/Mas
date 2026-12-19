@@ -88,6 +88,9 @@ def generate(profile: dict, detected: dict, lang: str, host: str, today: date | 
     """The three documents: [{id, title, filename, markdown, missing}]."""
     lang = lang if lang in LANGS else "en"
     today = today or date.today()
+    # The pages are Markdown, and many site generators let raw HTML through: a "<script>" typed in a field
+    # (by an editor of the site) must stay text on the published page.
+    profile = {k: v.replace("<", "&lt;").replace(">", "&gt;") if isinstance(v, str) else v for k, v in profile.items()}
     services = _services(detected, profile)
     out = []
     for doc_id, fn in (("legal", _legal), ("privacy", _privacy), ("cookies", _cookies)):

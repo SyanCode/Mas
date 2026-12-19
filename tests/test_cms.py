@@ -763,3 +763,15 @@ def test_images_waiting_to_be_published_are_capped(env, monkeypatch):
     monkeypatch.setattr(cms_mod, "STAGED_PER_USER", 100)
     monkeypatch.setattr(cms_mod, "STAGED_TOTAL", 3 * len(PNG))  # everyone together, too
     assert send().status_code == 400
+    monkeypatch.setattr(cms_mod, "STAGED_TOTAL", 10 ** 9)
+    monkeypatch.setattr(cms_mod, "STAGED_USER_BYTES", 3 * len(PNG))  # and one person's bytes
+    assert send().status_code == 400
+
+
+def test_a_page_file_is_content_never_a_project_file():
+    import pytest
+    for name in ("package.json", "config/tsconfig.app.json", "vercel.json", ".eslintrc.json"):
+        raw = json.loads(json.dumps(SCHEMA))
+        raw["pages"][0]["file"] = name
+        with pytest.raises(CmsError, match="project file"):
+            parse_schema(json.dumps(raw))

@@ -114,6 +114,11 @@ def test_media_library(env):
     r = client.post("/api/cms/sites/site/media/delete", json={"value": "/uploads/old-1.png"}, headers=h)
     assert r.status_code == 400 and "Articles" in r.json()["detail"]
     assert client.post("/api/cms/sites/site/media/delete", json={"value": "/elsewhere/a.png"}, headers=h).status_code == 400
+    # the folder of the images can hold other files: the media library deletes images only
+    gh.files["public/uploads/fake.png"] = b"<html>"
+    for other in ("/uploads/notes.txt", "/uploads/fake.png"):
+        assert client.post("/api/cms/sites/site/media/delete", json={"value": other}, headers=h).status_code == 400
+    assert "public/uploads/notes.txt" in gh.files and "public/uploads/fake.png" in gh.files
     assert client.post("/api/cms/sites/site/media/delete", json={"value": value}, headers=h).status_code == 200
     assert f"public{value}" not in gh.files
 

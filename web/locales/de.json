@@ -2422,5 +2422,6 @@
   "Service key limited to this site: user administration (auth.admin) and Storage need the full key.": "Service-Schlüssel auf diese Site beschränkt: Benutzerverwaltung (auth.admin) und Storage brauchen den vollständigen Schlüssel.",
   "Full service key: it reaches every site's tables.": "Vollständiger Service-Schlüssel: Er erreicht die Tabellen aller Sites.",
   "Use the full key": "Vollständigen Schlüssel verwenden",
-  "Limit it to this site": "Auf diese Site beschränken"
+  "Limit it to this site": "Auf diese Site beschränken",
+  "Only an administrator can choose another folder.": "Nur ein Administrator kann einen anderen Ordner wählen."
 }
