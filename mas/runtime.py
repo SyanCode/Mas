@@ -202,7 +202,7 @@ def app_for(svc: Service, apps: list[dict], apps_dir: str) -> dict | None:
     base = apps_dir.rstrip("/")
     for app in apps:
         folder = f"{base}/{app['id']}"
-        if (app.get("service_id") == svc.id or (svc.unit and svc.unit.startswith(f"mas-app-{app['id']}"))
+        if (app.get("service_id") == svc.id or (svc.unit and re.fullmatch(rf"mas-app-{re.escape(app['id'])}(?:\.\d+)?(?:\.service)?", svc.unit))
                 or (app.get("mode") == "managed" and svc.port and app.get("port") == svc.port)
                 or any(PurePosixPath(f).name == f"mas-app-{app['id']}.conf" for f in svc.nginx_files)
                 or (svc.path and (svc.path == folder or svc.path.startswith(folder + "/")))):

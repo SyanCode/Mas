@@ -432,7 +432,9 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
     @mcp.tool(annotations=ACT)
     async def apply_health_fix(ctx: Context, action: str, target: str) -> dict:
         """Apply the fix Mas proposes for a health check problem (action id and target from
-        `health_checks`). Mas only runs its own predefined fixes, with a backup first."""
+        `health_checks`). Mas only runs its own predefined fixes, with a backup first. Fixes marked "danger"
+        (deleting a certificate, restarting nginx, SSH root login, revoking tokens) are refused here: the user
+        applies them from the dashboard."""
         async with mas(ctx) as m:
             return await _call(m.post("/api/health/fix", json={"action": action, "target": target}))
 

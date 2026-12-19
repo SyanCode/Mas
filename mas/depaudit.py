@@ -219,30 +219,37 @@ def app_folder(config: Config, app: dict) -> str | None:
 def read_packages(host: Host, folder: str) -> tuple[list[dict], list[str]]:
     """The packages installed in a folder (and the lock files read)."""
     def read(name: str, size: int = LOCK_BYTES) -> str | None:
-        path = f"{folder.rstrip('/')}/{name}"
-        return host.read_text(path, size) if host.exists(path) else None
+        # the release belongs to the app's user: a link there could point at any file root can read
+        return host.read_text(f"{folder.rstrip('/')}/{name}", size, follow=False)
+
+    def safe(parse, *args) -> list[dict]:
+        try:  # valid JSON or TOML of an unexpected shape ([] at the top) must not stop the audit of every app
+            return parse(*args)
+        except (AttributeError, TypeError, KeyError, ValueError):
+            return []
 
     pkgs: list[dict] = []
     used: list[str] = []
     lock = read("package-lock.json") or read("npm-shrinkwrap.json")
     if lock:
-        pkgs += parse_package_lock(lock, parse_package_json(read("package.json", 1024 * 1024)))
+        direct_npm = safe(lambda t: list(parse_package_json(t)), read("package.json", 1024 * 1024))
+        pkgs += safe(parse_package_lock, lock, set(direct_npm))
         used.append("package-lock.json")
     composer = read("composer.lock")
     if composer:
-        pkgs += parse_composer_lock(composer)
+        pkgs += safe(parse_composer_lock, composer)
         used.append("composer.lock")
-    direct = pyproject_direct(read("pyproject.toml", 1024 * 1024))
+    direct = set(safe(lambda t: list(pyproject_direct(t)), read("pyproject.toml", 1024 * 1024)))
     for name in ("poetry.lock", "uv.lock"):
         text = read(name)
         if text:
-            pkgs += parse_toml_lock(text, direct)
+            pkgs += safe(parse_toml_lock, text, direct)
             used.append(name)
             break
     else:
         req = read("requirements.txt", 1024 * 1024)
         if req:
-            pkgs += parse_requirements(req)
+            pkgs += safe(parse_requirements, req)
             used.append("requirements.txt")
     seen, out = set(), []
     for p in pkgs:
@@ -403,7 +410,11 @@ class DepAudit:
             folder = app_folder(self.config, app)
             if not folder or not self.host.exists(folder):
                 continue
-            pkgs, used = read_packages(self.host, folder)
+            try:
+                pkgs, used = read_packages(self.host, folder)
+            except Exception:  # noqa: BLE001 - one app's files never stop the audit of the others
+                log.warning("dependency audit: cannot read the packages of %s", app["id"], exc_info=True)
+                continue
             live = next((r for r in self.db.list_releases(app["id"], 5) if r["status"] == "live"), None)
             per_app[app["id"]] = (app, pkgs, used, live["id"] if live else None)
         unique: dict[tuple, dict] = {}

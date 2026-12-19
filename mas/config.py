@@ -101,7 +101,7 @@ def load_config(host: Host, path: str = CONFIG_PATH) -> Config:
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
-        log.warning("ignoring invalid %s: %s", path, exc)
+        log.error("ignoring invalid %s (defaults used): %s", path, exc)
         return cfg
     scan = data.get("scan", {})
     if isinstance(scan.get("exclude_units"), list):
@@ -150,23 +150,47 @@ def load_config(host: Host, path: str = CONFIG_PATH) -> Config:
 def _toml_value(value: object) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, int):
+    if isinstance(value, (int, float)):
         return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
     return json.dumps(str(value))  # a JSON string is a valid TOML basic string
 
 
+class ConfigError(ValueError):
+    pass
+
+
 def save_section(host: Host, section: str, values: dict, path: str = CONFIG_PATH) -> None:
-    """Replace one ``[section]`` of config.toml, keeping the rest (backup first)."""
+    """Set keys of one ``[section]`` of config.toml (a ``None`` value removes the key), keeping its other keys and
+    the rest of the file (backup first). A file that does not parse is never written over: Mas would read the
+    result as defaults (an agent turned primary, the paths and the GitHub App forgotten)."""
     text = host.read_text(path) or ""
+    try:
+        current = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{path} is not valid TOML ({exc}): fix it before Mas changes it") from None
+    old = current.get(section) if isinstance(current.get(section), dict) else {}
+    merged = {k: v for k, v in old.items() if not isinstance(v, dict)}
+    for k, v in values.items():
+        if v is None:
+            merged.pop(k, None)
+        else:
+            merged[k] = v
     out, skipping = [], False
     for line in text.splitlines():
-        header = re.match(r"^\s*\[([^\]]+)\]\s*$", line)
+        header = re.match(r"^\s*\[([^\[\]]+)\]\s*(?:#.*)?$", line)
         if header:
             skipping = header.group(1).strip() == section
         if not skipping:
             out.append(line)
     while out and not out[-1].strip():
         out.pop()
-    out += ["", f"[{section}]"] + [f"{k} = {_toml_value(v)}" for k, v in values.items() if v is not None]
+    out += ["", f"[{section}]"] + [f"{k} = {_toml_value(v)}" for k, v in merged.items()]
+    new = "\n".join(out).lstrip("\n") + "\n"
+    try:
+        tomllib.loads(new)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"the new {path} would not be valid TOML ({exc}): nothing written") from None
     host.backup(path)
-    host.write_text(path, "\n".join(out).lstrip("\n") + "\n", mode=0o600)
+    host.write_text(path, new, mode=0o600)

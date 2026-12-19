@@ -90,7 +90,10 @@ class _Handler(socketserver.BaseRequestHandler):
         host = host.strip("[]")
         if not port.isdigit() or not host:
             return self._refuse(client, 400)
-        picked = pick_address(host, int(port), self.server.site_host, self.server.pinned)
+        if host.lower() == self.server.site_host.lower() and host.lower() not in self.server.pinned:
+            picked = self.server.site_address(int(port))
+        else:
+            picked = pick_address(host, int(port), "", self.server.pinned)
         if picked is None:
             self.server.refused.append(host)
             return self._refuse(client, 403)
@@ -130,12 +133,34 @@ class GuardProxy(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, site_host: str, pinned: dict[str, tuple[str, int]] | None = None) -> None:
+    def __init__(self, site_host: str, pinned: dict[str, tuple[str, int]] | None = None,
+                 site_ports: tuple[int, ...] = (80, 443)) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.site_host = site_host
+        self.site_ports = set(site_ports)
+        self._site_lock = threading.Lock()
+        self._site_addr: tuple | None = None  # (family, ip): resolved once for the whole audit
         self.pinned = {k.lower(): v for k, v in (pinned or {}).items()}
         self.refused: list[str] = []
         self._thread = threading.Thread(target=self.serve_forever, daemon=True)
+
+    def site_address(self, port: int) -> tuple | None:
+        """The audited site may live on a private network, but only on its own web ports, and only at the address
+        its name had when the audit began: a page whose name is then pointed at 127.0.0.1 (a TTL of 0) or that
+        asks for another port (:7070, :5432) is checked like any other host."""
+        with self._site_lock:
+            if self._site_addr is None:
+                try:
+                    infos = socket.getaddrinfo(self.site_host, None, type=socket.SOCK_STREAM)
+                except OSError:
+                    return None
+                if not infos:
+                    return None
+                self._site_addr = (infos[0][0], infos[0][4][0])
+            family, ip = self._site_addr
+        if port not in self.site_ports and internal_address(ip.split("%", 1)[0]) is not None:
+            return None
+        return family, ((ip, port, 0, 0) if family == socket.AF_INET6 else (ip, port))
 
     @property
     def url(self) -> str:

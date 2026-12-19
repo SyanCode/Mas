@@ -206,3 +206,19 @@ def test_api_token_cannot_change_the_settings(tmp_path):
     assert client.get("/api/dependencies", headers=h).status_code == 200
     assert client.put("/api/dependencies/settings", headers=h, json={"enabled": False}).status_code == 403
     assert not auth.api_token_allowed("/api/dependencies/settings")
+
+
+def test_a_lock_file_of_an_odd_shape_or_a_link_never_stops_the_audit(tmp_path):
+    host, db, audit, fake = setup(tmp_path)
+    make_app(host, db)
+    make_app(host, db, "odd")
+    odd = host.real("/srv/mas/apps/odd/current")
+    (odd / "package-lock.json").write_text("[]")  # valid JSON, not an object
+    (odd / "composer.lock").write_text('{"packages": 5}')
+    host.write_text("/root/secret.json", '{"packages": {"node_modules/x": {"name": "x", "version": "1.0.0"}}}')
+    linked = host.real("/srv/mas/apps/site/current/npm-shrinkwrap.json")
+    host.real("/srv/mas/apps/site/current/package-lock.json").unlink()
+    linked.symlink_to(host.real("/root/secret.json"))  # a link to a file only root reads
+    results = {r["app"]: r for r in audit.run()}
+    assert results["odd"]["packages"] == 0 and results["odd"]["error"] is None
+    assert results["site"]["packages"] == 0  # the link is not followed

@@ -190,3 +190,34 @@ def test_usage_has_one_shape_for_every_provider(pool):
     assert r.usage == {"input": 40, "cache_write": 0, "cache_read": 10, "output": 2} and r.tokens == 52
     total = add_usage(add_usage(None, r.usage), {"input": 1, "output": 1})
     assert total == {"input": 41, "cache_write": 0, "cache_read": 10, "output": 3, "calls": 2}
+
+
+def test_a_provider_redirect_is_never_followed_with_the_key():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import urllib.request
+    from mas.ai import AiError, _NoRedirect, call_compat
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen.append((self.path, self.headers.get("authorization")))
+            self.send_response(302)
+            self.send_header("Location", "/stolen")
+            self.end_headers()
+
+        do_GET = do_POST
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect).open
+    acct = {"base_url": f"http://127.0.0.1:{srv.server_port}/v1", "model": "m", "provider": "compat"}
+    try:
+        call_compat(opener, acct, "sk-secret", "sys", [{"role": "user", "content": "hi"}], [], 10, 5)
+    except AiError:
+        pass
+    srv.shutdown()
+    assert seen == [("/v1/chat/completions", "Bearer sk-secret")]  # nothing sent to /stolen

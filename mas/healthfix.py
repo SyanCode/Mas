@@ -7,6 +7,7 @@ What it removes is kept first: a certificate goes to an archive, a renewal file 
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from collections.abc import Callable
@@ -364,8 +365,34 @@ class HealthFixer:
         ok, out = self._run(["systemctl", "enable", "--now", "certbot.timer"])
         return {"ok": ok, "output": out or "certbot.timer enabled and started"}
 
+    def _stray_nginx(self) -> list[int]:
+        """The host's own nginx run by root and its workers: never an nginx inside a container (another pid
+        namespace) nor one an app user runs."""
+        proc = self.host.real("/proc")
+        try:
+            own_ns = os.readlink(proc / "1" / "ns" / "pid")
+        except OSError:
+            own_ns = None
+        found: dict[int, tuple[int, int]] = {}  # pid: (ppid, uid)
+        for entry in proc.iterdir() if proc.is_dir() else []:
+            if not entry.name.isdigit():
+                continue
+            try:
+                if (entry / "comm").read_text().strip() != "nginx":
+                    continue
+                if own_ns is not None and os.readlink(entry / "ns" / "pid") != own_ns:
+                    continue
+                fields = dict(line.split(":", 1) for line in (entry / "status").read_text().splitlines() if ":" in line)
+                found[int(entry.name)] = (int(fields["PPid"].strip()), int(fields["Uid"].split()[0]))
+            except (OSError, ValueError, KeyError, IndexError):
+                continue
+        masters = {pid for pid, (_, uid) in found.items() if uid == 0}
+        return sorted(masters | {pid for pid, (ppid, _) in found.items() if ppid in masters})
+
     def _nginx_systemd(self, _target: str) -> dict:
-        self._run(["pkill", "-9", "-x", "nginx"])
+        pids = self._stray_nginx()
+        if pids:
+            self._run(["kill", "-9", *map(str, pids)])
         time.sleep(1)
         ok, out = self._run(["systemctl", "start", "nginx"])
         return {"ok": ok, "output": out or "nginx started by systemd"}

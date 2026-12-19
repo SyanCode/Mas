@@ -112,6 +112,11 @@ def _classify(code: int, body: str, headers) -> AiError:
     return AiError(f"the provider answered {code}: {body[:200]}")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001 - urllib's signature
+        return None  # the 30x answer comes back as an HTTPError: reported, the key stays here
+
+
 def _post(opener, url: str, headers: dict, payload: dict, timeout: float) -> dict:
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"content-type": "application/json",
                                  "user-agent": "mas", **headers}, method="POST")
@@ -312,7 +317,8 @@ def hide_secrets(messages: list[dict]) -> list[dict]:
 class AiPool:
     def __init__(self, host: Host, config: Config, db: Database) -> None:
         self.host, self.config, self.db = host, config, db
-        self.opener = urllib.request.urlopen  # replaced in tests
+        # never follows a redirect: urllib would send the key again, to wherever the answer points (http://, inside)
+        self.opener = urllib.request.build_opener(_NoRedirect).open  # replaced in tests
         self.now = time.time  # replaced in tests
         self._lock = threading.Lock()
 

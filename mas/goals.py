@@ -3,19 +3,19 @@
 A site adds one line (``<script defer src="https://<mas>/t.js"></script>``). The script sends a
 named goal when a visitor clicks something marked ``data-mas-goal="book"`` (or a ``tel:`` /
 ``mailto:`` link), or submits a form marked the same way. The visitor is the same anonymous
-hash the access logs use (day + address + browser, never stored), so a goal joins the day's
+hash the access logs use (day + address + browser, keyed with a secret of the day that is forgotten
+after two days; the address is never stored), so a goal joins the day's
 visitors: conversion rate = visitors who reached a goal / visitors.
 """
 
 from __future__ import annotations
 
-import hashlib
 import re
 from datetime import date
 from urllib.parse import urlsplit
 
 from mas.db import Database
-from mas.sitestats import BOT_RE
+from mas.sitestats import BOT_RE, visitor_hash
 
 GOAL_RE = re.compile(r"^[a-z0-9_.:-]{1,40}$")
 ANY = "_any"  # every goal together: one visitor counts once, whatever they clicked
@@ -79,5 +79,5 @@ def record(db: Database, origin: str, ip: str, agent: str, goal: str, today: dat
     if app is None:
         return False
     day = (today or date.today()).isoformat()
-    who = hashlib.blake2b(f"{day}|{ip}|{agent}".encode(), digest_size=8).digest()
+    who = visitor_hash(day, ip, agent)
     return db.add_goal(app["id"], day, goal, who, MAX_GOALS_PER_DAY)

@@ -120,12 +120,14 @@ def variables_of(text: str | None) -> tuple[list[dict], str, list[str]]:
     variables, _ignored = parse_env_example(text)
     report, lines, missing = [], [], []
     for v in variables:
-        filled = bool(v.value) and not v.secret and not v.optional
+        # parse_env takes quotes off but unescapes nothing: a value holding both quote kinds waits for a human
+        filled = bool(v.value) and not v.secret and not v.optional and not ("'" in v.value and '"' in v.value)
         must = not v.optional and not filled
         report.append({"name": v.key, "description": v.description[:300], "required": must,
                        "optional": v.optional, "secret": v.secret, "has_default": filled})
         if filled:
-            lines.append(f"{v.key}={json.dumps(v.value)}" if re.search(r"[\s#'\"]", v.value) else f"{v.key}={v.value}")
+            quote = '"' if "'" in v.value else "'"
+            lines.append(f"{v.key}={quote}{v.value}{quote}" if re.search(r"[\s#'\"]", v.value) else f"{v.key}={v.value}")
         if must:
             missing.append(v.key)
     return report, "\n".join(lines), missing

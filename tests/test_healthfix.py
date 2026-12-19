@@ -225,6 +225,10 @@ def test_idle_api_tokens_are_reported_and_revoked(env):
     r = TestClient(client.app).post("/api/health/fix", json={"action": "tokens-revoke-idle", "target": "idle"},
                                     headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 403
+    for action in ("ssh-root-keys-only", "nginx-systemd", "cert-delete"):  # every risky fix: a person confirms it
+        r = TestClient(client.app).post("/api/health/fix", json={"action": action, "target": "x"},
+                                        headers={"Authorization": f"Bearer {tok}"})
+        assert r.status_code == 403, action
 
     r = fix(client, h, "tokens-revoke-idle", "idle")
     assert r.status_code == 200 and r.json()["ok"], r.text
@@ -413,3 +417,24 @@ def test_a_disk_almost_full_is_reported_and_cleaned(env, monkeypatch):
     assert "inodes" in c.detail and c.action is None
     usage["/"] = (100 * 2 ** 30, 50 * 2 ** 30, 1000, 900)
     assert fix(client, h, "disk-cleanup", "root").status_code != 200  # not reported anymore
+
+
+def test_restarting_nginx_stops_only_the_hosts_own_nginx(tmp_path):
+    import os
+    from mas.healthfix import HealthFixer
+    from mas.host import Host
+
+    def proc(pid, comm, ppid, uid, ns="pid:[4026531836]"):
+        d = tmp_path / "proc" / str(pid)
+        (d / "ns").mkdir(parents=True)
+        (d / "comm").write_text(comm + "\n")
+        (d / "status").write_text(f"Name:\t{comm}\nPPid:\t{ppid}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
+        os.symlink(ns, d / "ns" / "pid")
+
+    proc(1, "systemd", 0, 0)
+    proc(100, "nginx", 1, 0)  # the stray master
+    proc(101, "nginx", 100, 33)  # its worker (www-data)
+    proc(200, "nginx", 150, 0, ns="pid:[4026532999]")  # inside a container: another pid namespace
+    proc(300, "nginx", 1, 1001)  # an app user's own nginx
+    fixer = HealthFixer(Host(str(tmp_path)), Config(), tmp_path / "backups", lambda: "", None)
+    assert fixer._stray_nginx() == [100, 101]

@@ -257,3 +257,21 @@ def test_a_recount_keeps_no_more_visitors_than_the_daily_cap(tmp_path, monkeypat
     with db.tx() as c:
         kept = c.execute("SELECT count(*) FROM site_visitors WHERE app_id = 'web'").fetchone()[0]
     assert kept == 50
+
+
+def test_the_visitor_hash_is_keyed_with_a_secret_of_the_day_kept_outside_the_database(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    from mas import sitestats
+    monkeypatch.setattr(sitestats, "VISITOR_KEYS", str(tmp_path / "run/visitor-keys.json"))
+    monkeypatch.setattr(sitestats, "_keys", {})
+    a = sitestats.visitor_hash("2026-12-10", "203.0.113.9", "Firefox")
+    assert a == sitestats.visitor_hash("2026-12-10", "203.0.113.9", "Firefox")  # one visitor, one hash in a day
+    assert a != hashlib.blake2b(b"2026-12-10|203.0.113.9|Firefox", digest_size=8).digest()  # not guessable
+    sitestats._keys.clear()  # another process (or a restart) finds the same secret
+    assert a == sitestats.visitor_hash("2026-12-10", "203.0.113.9", "Firefox")
+    for d in range(11, 16):
+        sitestats.visitor_hash(f"2026-12-{d}", "203.0.113.9", "Firefox")
+    kept = json.loads((tmp_path / "run/visitor-keys.json").read_text())
+    assert sorted(kept) == ["2026-12-13", "2026-12-14", "2026-12-15"]  # older secrets forgotten
+    assert (tmp_path / "run/visitor-keys.json").stat().st_mode & 0o777 == 0o600

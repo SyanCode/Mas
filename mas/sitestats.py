@@ -12,7 +12,10 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import re
+import secrets
+import threading
 import time
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
@@ -120,6 +123,59 @@ def classify_device(agent: str) -> tuple[str, str]:
     return device, "Other"
 
 
+# The visitor hash is keyed with a secret of the day: without it, whoever reads the database (a backup, an off-site
+# copy) could try every IPv4 address with the usual browsers and find who visited. The secrets live in /run (memory,
+# never in a backup), are made at random for each day and forgotten after two days, so a day's hashes can no
+# longer be tied to anything once its secret is gone. A reboot starts new secrets: visitors of that day count twice.
+VISITOR_KEYS = "/run/mas/visitor-keys.json"
+_keys: dict[str, bytes] = {}
+_keys_lock = threading.Lock()
+
+
+def _day_key(day: str) -> bytes:
+    with _keys_lock:
+        if day in _keys:
+            return _keys[day]
+        stored: dict[str, str] = {}
+        try:
+            with open(VISITOR_KEYS, encoding="ascii") as fh:
+                stored = {k: v for k, v in json.load(fh).items() if isinstance(v, str)}
+        except (OSError, ValueError, AttributeError):
+            pass
+        if not _hex(stored.get(day, "")):
+            stored[day] = secrets.token_hex(32)
+        newest = max(stored)
+        cutoff = (date.fromisoformat(newest) - timedelta(days=2)).isoformat() if re.fullmatch(r"\d{4}-\d{2}-\d{2}", newest) else ""
+        stored = {k: v for k, v in stored.items() if k >= cutoff}
+        try:
+            os.makedirs(os.path.dirname(VISITOR_KEYS), mode=0o700, exist_ok=True)
+            tmp = f"{VISITOR_KEYS}.{os.getpid()}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                json.dump(stored, fh)
+            os.replace(tmp, VISITOR_KEYS)
+        except OSError:
+            pass  # kept in memory only: a restart makes new ones
+        key = _hex(stored.get(day, "")) or _keys.get(day) or secrets.token_bytes(32)
+        _keys.clear()
+        _keys.update({k: b for k, v in stored.items() if (b := _hex(v))})
+        _keys[day] = key  # an older day being read now keeps one secret while this process runs
+        return key
+
+
+def _hex(value: str) -> bytes | None:
+    try:
+        raw = bytes.fromhex(value)
+    except ValueError:
+        return None
+    return raw if len(raw) == 32 else None
+
+
+def visitor_hash(day: str, ip: str, agent: str) -> bytes:
+    """The anonymous visitor of a day: the same in the access logs and in the goals, never the address."""
+    return hashlib.blake2b(f"{day}|{ip}|{agent}".encode(), digest_size=8, key=_day_key(day)).digest()
+
+
 def matches_goal_path(path: str, goal_paths: list[str]) -> str | None:
     """The configured goal path a visited path counts for ("/merci" exact, "/blog/*" prefix)."""
     for g in goal_paths:
@@ -150,7 +206,7 @@ def tally(lines, geo=None, own_hosts: set[str] | None = None, goal_paths: list[s
                 or FILE_RE.search(path) or PROBE_RE.search(path)):
             continue
         d["pageviews"] += 1
-        who = hashlib.blake2b(f"{day}|{ip}|{agent}".encode(), digest_size=8).digest()
+        who = visitor_hash(day, ip, agent)
         if who not in d["visitors"]:  # the first page of a visitor tells where they came from
             device, browser = classify_device(agent or "")
             d["traits"][who] = {"source": classify_source(referrer or "", urlsplit(target).query, own),

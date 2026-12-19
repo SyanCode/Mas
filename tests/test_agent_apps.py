@@ -287,3 +287,12 @@ def test_through_mcp(env):
         no_value_in(text)
         res, text = tool(live, "domain_status", {"app_id": "indiepolis"})
         assert not res.get("isError") and "indiepolis.com" in text
+
+
+def test_filled_values_read_back_as_written():
+    from mas.agent_apps import variables_of
+    from mas.envcrypt import parse_env
+    _, text, missing = variables_of("GREETING=it's ok\nTITLE=\"a b\"\nPLAIN=yes\nBOTH=it's \"x\"\n")
+    env = parse_env(text)
+    assert env["GREETING"] == "it's ok" and env["TITLE"] == "a b" and env["PLAIN"] == "yes"
+    assert "BOTH" not in env

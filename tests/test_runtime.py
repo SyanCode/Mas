@@ -67,3 +67,13 @@ def test_the_site_of_a_mas_app_is_linked_to_it(tmp_path):
     other = site.model_copy(update={"path": "/var/www/bb", "nginx_files": ["/etc/nginx/sites-enabled/bb.conf"]})
     assert app_for(other, apps, "/srv/mas/apps") is None
     assert app_for(other.model_copy(update={"path": "/srv/mas/apps/bbb/current"}), apps, "/srv/mas/apps") is None
+
+
+def test_an_app_whose_name_starts_like_another_is_not_mistaken_for_it():
+    from mas.models import Service
+    from mas.runtime import app_for
+    apps = [{"id": "shop", "name": "Shop"}, {"id": "shop-api", "name": "Shop API"}]
+    for unit, want in (("mas-app-shop-api.service", "shop-api"), ("mas-app-shop.service", "shop"),
+                       ("mas-app-shop.2.service", "shop"), ("mas-app-shop-api.3.service", "shop-api")):
+        svc = Service(id=unit, name=unit, unit=unit)
+        assert app_for(svc, apps, "/srv/mas/apps")["id"] == want, unit

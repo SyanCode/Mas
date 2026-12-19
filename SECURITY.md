@@ -687,3 +687,18 @@ Found by an internal review and fixed:
     read-only account no longer starts a full-disk `du`; `mas replace` refuses a remote that would be read as an
     ssh option; the country database stops at 300 MiB once unpacked; the Claude Code sign-in runs in a private home
     deleted when it ends.
+  - **Browser audit proxy**: the audited site is exempt from the private-address check only on its own web ports
+    (80, 443 and the port of its address), and only at the address its name had when the audit began: a page that
+    points its name at 127.0.0.1 (a TTL of 0) or asks for another port (:7070, :5432) is refused like any host.
+  - **Risky health fixes need a person**: deleting a certificate, restarting nginx, refusing root's SSH password
+    and revoking tokens are refused to API tokens (and so to the MCP agent and scripts); the dashboard applies them.
+    Restarting nginx stops only the host's own nginx run by root and its workers, never one inside a container
+    or one an app user runs.
+  - **Dependency audit**: lock files are read without following links, and a lock file of an unexpected shape
+    skips that file instead of stopping the audit of every app.
+  - **Visitor hashes** of the statistics and goals are keyed with a random secret of the day kept in `/run/mas`
+    (memory, never in a backup) and forgotten after two days: the database alone no longer lets anyone try every
+    address to find who visited.
+  - **Smaller fixes**: AI providers' redirects are never followed (the key is never sent again elsewhere);
+    `config.toml` keeps a section's other keys when Mas sets one and is never written over when it does not parse;
+    an app named like the start of another (`shop`, `shop-api`) is no longer mistaken for it.

@@ -233,7 +233,9 @@ class BrowserAudit:
         host = urlsplit(base_url).hostname or ""
         out: list[dict] = []
         from mas.guardproxy import GuardProxy
-        with GuardProxy(host, self.pinned) as proxy, sync_playwright() as pw:
+        parts = urlsplit(base_url)
+        ports = (80, 443, parts.port) if parts.port else (80, 443)
+        with GuardProxy(host, self.pinned, ports) as proxy, sync_playwright() as pw:
             browser = self._launch(pw, proxy.url)
             try:
                 first, ctx = self._visit(browser, base_url)
