@@ -401,3 +401,14 @@ def test_code_parses_on_the_oldest_supported_python():
               "print('\\n'.join(bad)); sys.exit(1 if bad else 0)\n")
     r = subprocess.run([py, "-I", "-c", script, str(root)], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_platform_card_says_when_https_refuses_unknown_names_and_serves_http3(tmp_path):
+    host = _alpine(tmp_path)
+    assert "https" not in {f["key"] for f in detect(host).as_dict()["features"]}
+    host.makedirs("/etc/nginx/conf.d")
+    host.write_text("/etc/nginx/conf.d/mas-default-tls.conf",
+                    "server {\n    listen 443 ssl default_server;\n    listen 443 quic reuseport default_server;\n"
+                    "    ssl_reject_handshake on;\n}\n")
+    feat = next(f for f in detect(host).as_dict()["features"] if f["key"] == "https")
+    assert feat["ok"] and feat["detail"].startswith("HTTP/3")

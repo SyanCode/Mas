@@ -2446,5 +2446,7 @@
   "Get the certificate": "Obtenir le certificat",
   "Each app is deployed again from its branch, one after the other, as with Deploy: it gets the settings of this version of Mas.": "Chaque app est redéployée depuis sa branche, l'une après l'autre, comme avec Déployer : elle reçoit les réglages de cette version de Mas.",
   "Open UDP port 443": "Ouvrir le port UDP 443",
-  "Mas lets HTTP/3 through the firewall (firewalld: port 443/udp of the default zone, kept after a reboot; ufw: allow 443/udp). Nothing else is opened.": "Mas laisse passer HTTP/3 dans le pare-feu (firewalld : le port 443/udp de la zone par défaut, gardé après un redémarrage ; ufw : allow 443/udp). Rien d'autre n'est ouvert."
+  "Mas lets HTTP/3 through the firewall (firewalld: port 443/udp of the default zone, kept after a reboot; ufw: allow 443/udp). Nothing else is opened.": "Mas laisse passer HTTP/3 dans le pare-feu (firewalld : le port 443/udp de la zone par défaut, gardé après un redémarrage ; ufw : allow 443/udp). Rien d'autre n'est ouvert.",
+  "HTTP/3 (QUIC) next to HTTP/2. HTTPS for an unknown name is refused without showing a certificate.": "HTTP/3 (QUIC) en plus de HTTP/2. HTTPS pour un nom inconnu est refusé sans montrer de certificat.",
+  "HTTPS for an unknown name is refused without showing a certificate.": "HTTPS pour un nom inconnu est refusé sans montrer de certificat."
 }

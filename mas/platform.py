@@ -310,6 +310,11 @@ def features(info: PlatformInfo, host) -> list[Feature]:
                 "Caddy gets its own certificates." if "caddy" in info.web_servers else "certbot is not installed.",
                 None if _binary(host, "certbot") or "caddy" in info.web_servers else f"{install} certbot"),
     ]
+    default_tls = host.read_text("/etc/nginx/conf.d/mas-default-tls.conf") or ""
+    if "ssl_reject_handshake" in default_tls:
+        quic = "quic reuseport" in default_tls
+        out.append(Feature("https", True, ("HTTP/3 (QUIC) next to HTTP/2; " if quic else "")
+                           + "HTTPS for an unknown name is refused without showing a certificate."))
     if info.mac == "selinux":
         out.append(Feature("selinux", True, "SELinux enforcing: the installer allows nginx to reach the apps "
                                             "(httpd_can_network_connect) and labels /srv/mas."))

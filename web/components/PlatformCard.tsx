@@ -24,7 +24,7 @@ export function PlatformCard() {
   const label: Record<string, string> = {
     discovery: t("Discovery"), init: t("Services"), deploy: t("Deployments"), nginx: t("Web server"),
     containers: t("Containers"), resources: t("Resources"), certificates: t("Certificates"),
-    selinux: "SELinux", firewall: t("Firewall"), proxies: t("Other proxies"),
+    selinux: "SELinux", firewall: t("Firewall"), proxies: t("Other proxies"), https: "HTTPS",
   };
   const text = (f: Feature): string => {
     switch (f.key) {
@@ -39,6 +39,9 @@ export function PlatformCard() {
         : t("No Docker or Podman: ready-made services and Supabase are off.");
       case "resources": return f.ok ? t("Memory and CPU of every service (cgroup v2).") : t("cgroup v1: only Mas apps are measured.");
       case "certificates": return f.ok ? t("HTTPS certificates are obtained and renewed.") : t("certbot is not installed.");
+      case "https": return f.detail.startsWith("HTTP/3")
+        ? t("HTTP/3 (QUIC) next to HTTP/2. HTTPS for an unknown name is refused without showing a certificate.")
+        : t("HTTPS for an unknown name is refused without showing a certificate.");
       case "selinux": return t("SELinux enforcing: nginx may reach the apps and read /srv/mas.");
       case "firewall": return t("Firewall: {name}. Open the ports of ready-made services there too.", { name: info.firewall ?? "" });
       case "proxies": return t("HAProxy and Traefik routes are read: the apps behind them get their domains.");
