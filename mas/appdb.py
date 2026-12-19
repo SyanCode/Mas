@@ -95,9 +95,19 @@ def role_name(app_id: str) -> str:
     return "mas_" + app_id.replace("-", "_")
 
 
-def role_sql(role: str, password: str) -> str:
+KEY_ROLE_RE = re.compile(r"^mas_[a-z0-9_]{1,40}_k[0-9a-f]{8}$")
+
+
+def role_sql(role: str, password: str, legacy_key: bool = False) -> str:
+    """The site's login role. ``legacy_key``: a site whose service key, made by an older Mas, names this role
+    itself; PostgREST keeps switching to it while the role exists already. A role created now never gets that
+    grant: a site's service key names a key role of its own (key_role_sql), which can be revoked."""
     assert re.fullmatch(r"mas_[a-z0-9_]{1,40}", role) and re.fullmatch(r"[0-9a-f]{32,64}", password)
     attrs = "login noinherit nosuperuser nobypassrls nocreaterole nocreatedb noreplication"
+    authenticator = (f"if exists (select from pg_roles where rolname = 'authenticator') then "
+                     f"grant {role} to authenticator; end if;" if legacy_key else
+                     f"if exists (select from pg_roles where rolname = 'authenticator') then "
+                     f"revoke {role} from authenticator; end if;")
     # The image logs DDL (log_statement = ddl): the password must not reach the server log.
     return f"""set log_statement = 'none';
 do $$ begin
@@ -105,6 +115,7 @@ do $$ begin
     create role {role} {attrs} password '{password}';
   else
     alter role {role} {attrs} password '{password}';
+    {authenticator}
   end if;
 end $$;
 grant {role} to postgres;
@@ -116,8 +127,6 @@ do $$ declare s text; begin
     end if;
   end loop;
   if to_regclass('auth.users') is not null then grant references, trigger on auth.users to {role}; end if;
-  -- PostgREST switches to the role a JWT names: the site's own service key names this role
-  if exists (select from pg_roles where rolname = 'authenticator') then grant {role} to authenticator; end if;
 end $$;
 {MIGRATIONS_TABLE}
 grant usage on schema supabase_migrations to {role};
@@ -125,6 +134,28 @@ grant select, insert on supabase_migrations.schema_migrations to {role};
 alter default privileges for role {role} in schema public grant all on tables to anon, authenticated, service_role;
 alter default privileges for role {role} in schema public grant all on sequences to anon, authenticated, service_role;
 alter default privileges for role {role} in schema public grant all on functions to anon, authenticated, service_role;
+"""
+
+
+def key_role_sql(role: str, key: str, old: str | None) -> str:
+    """The role a site's service key names: no login, a member of the site's role (its tables, past their RLS
+    as their owner), the only one PostgREST may switch to for this site. ``old``, the previous key's role, is
+    dropped: every key naming it stops working."""
+    assert re.fullmatch(r"mas_[a-z0-9_]{1,40}", role) and KEY_ROLE_RE.fullmatch(key)
+    assert old is None or KEY_ROLE_RE.fullmatch(old)
+    drop = (f"if exists (select from pg_roles where rolname = '{old}') then drop owned by {old}; drop role {old}; "
+            "end if;" if old else "")
+    return f"""do $$ begin
+  if not exists (select from pg_roles where rolname = '{key}') then
+    create role {key} nologin inherit nosuperuser nobypassrls nocreaterole nocreatedb noreplication;
+  end if;
+  grant {role} to {key};
+  if exists (select from pg_roles where rolname = 'authenticator') then
+    grant {key} to authenticator;
+    revoke {role} from authenticator;
+  end if;
+  {drop}
+end $$;
 """
 
 
@@ -246,7 +277,7 @@ class AppDatabases:
             role, password = self.ensure_role(app_id)
             url = with_user(url, role, password)
             if self.service_scope(app_id) == "site":
-                service = self.site_key(role)
+                service = self.site_key(self.key_role(app_id, role))
         return {"url": c["api_url"], "anon_key": c["anon_key"], "service_role_key": service, "database_url": url}
 
     def service_scope(self, app_id: str) -> str:
@@ -263,6 +294,34 @@ class AppDatabases:
         now = int(time.time())
         return jwt_hs256({"iss": "supabase", "iat": now, "exp": now + JWT_TTL, "role": role},
                          self.supabase.secrets(inst)["JWT_SECRET"])
+
+    def key_role(self, app_id: str, role: str, rotate: bool = False) -> str:
+        """The role this site's service key names, made once (and again on ``rotate``, which drops the old one)."""
+        old = self.db.get_setting(f"supabase_key_role:{app_id}")
+        old = old if old and KEY_ROLE_RE.fullmatch(old) and old.startswith(role + "_k") else None
+        if old and not rotate:
+            return old
+        key = f"{role}_k{secrets.token_hex(4)}"
+        self.supabase.run_sql_file(key_role_sql(role, key, old), role=ADMIN_ROLE)
+        self.db.set_setting(f"supabase_key_role:{app_id}", key)
+        return key
+
+    def rotate_service_key(self, app_id: str, actor: str) -> dict:
+        """A new service key for the site; every earlier one (a leaked .env, a former collaborator's copy) stops
+        working at once. The site gets the new one with its variables and a redeploy."""
+        app = self._app(app_id)
+        if self.service_scope(app_id) != "site":
+            raise AppDbError("this site uses Supabase's service_role key: limit it to the site first (a key of "
+                             "the whole Supabase is changed by changing the JWT secret)")
+        if self._running() is None:
+            raise SupabaseError("Supabase is not running on this server")
+        role = self.ensure_role(app_id)[0]
+        self.key_role(app_id, role, rotate=True)
+        self.db.audit(actor, "supabase-service-key-rotate", True, service_id=app_id)
+        connected = None
+        if app["mode"] == "managed" and self.connection(app) == "local":
+            connected = self.connect(app_id, actor)  # the variables follow, then a redeploy
+        return {"rotated": True, "connected": connected}
 
     def set_service_scope(self, app_id: str, scope: str, actor: str) -> dict:
         app = self._app(app_id)
@@ -293,15 +352,18 @@ class AppDatabases:
         if not re.fullmatch(r"[0-9a-f]{32,64}", password):
             password = secrets.token_hex(24)
         # through a file, not psql's command line, which every local user can read with ps
-        self.supabase.run_sql_file(role_sql(role, password), role=ADMIN_ROLE)
+        legacy = not self.db.get_setting(f"supabase_key_role:{app_id}")
+        self.supabase.run_sql_file(role_sql(role, password, legacy_key=legacy), role=ADMIN_ROLE)
         self.db.set_setting(f"supabase_role:{app_id}", fernet.encrypt(password.encode()).decode())
         return role, password
 
     def forget(self, app_id: str) -> str | None:
         """A deleted site: its role can no longer log in (its tables and data stay, now owned by postgres)."""
         had = self.db.get_setting(f"supabase_role:{app_id}")
+        key_role = self.db.get_setting(f"supabase_key_role:{app_id}")
+        key_role = key_role if key_role and KEY_ROLE_RE.fullmatch(key_role) else None
         for key in (f"supabase_role:{app_id}", f"supabase_db_mode:{app_id}", f"supabase_seed:{app_id}",
-                    f"supabase_service_scope:{app_id}"):
+                    f"supabase_service_scope:{app_id}", f"supabase_key_role:{app_id}"):
             self.db.set_setting(key, None)
         owners = self._owners()
         if any(v == app_id for v in owners.values()):  # never handed to a later app given the same id
@@ -310,6 +372,9 @@ class AppDatabases:
         if not had or self._running() is None:
             return None
         role = role_name(app_id)
+        if key_role:  # the site's service key stops working, even if a later app gets the same id
+            self.supabase.run_sql(f"do $$ begin if exists (select from pg_roles where rolname = '{key_role}') then "
+                                  f"drop owned by {key_role}; drop role {key_role}; end if; end $$;", role=ADMIN_ROLE)
         self.supabase.run_sql(f"do $$ begin if exists (select from pg_roles where rolname = '{role}') then "
                               f"reassign owned by {role} to postgres; drop owned by {role}; drop role {role}; "
                               "end if; end $$;", role=ADMIN_ROLE)

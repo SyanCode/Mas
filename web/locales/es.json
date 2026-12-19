@@ -2494,5 +2494,7 @@
   "A branch rewritten or deleted on GitHub keeps its GitLab version under mas-kept/; tags are never moved nor deleted.": "Una rama reescrita o borrada en GitHub conserva su versión de GitLab en mas-kept/; las etiquetas nunca se mueven ni se borran.",
   "Mirror into this existing project?": "¿Hacer el espejo en este proyecto existente?",
   "Mirror into it": "Hacer el espejo aquí",
-  "{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.": "{project} ya contiene código. A partir de ahora sus ramas siguen las de GitHub; una rama sustituida así conserva su versión de GitLab en mas-kept/, y sus etiquetas quedan como están."
+  "{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.": "{project} ya contiene código. A partir de ahora sus ramas siguen las de GitHub; una rama sustituida así conserva su versión de GitLab en mas-kept/, y sus etiquetas quedan como están.",
+  "Every copy of the current service key stops working now; the site gets the new one with a redeploy. Continue?": "Todas las copias de la clave de servicio actual dejan de funcionar ahora; el sitio recibe la nueva con un redespliegue. ¿Continuar?",
+  "New key": "Nueva clave"
 }

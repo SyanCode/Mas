@@ -234,6 +234,12 @@ def register(app: FastAPI, *, host: Host, db: Database, current_session: Callabl
         known(app_id)
         return {"ok": True, **await asyncio.to_thread(call, appdb.set_service_scope, app_id, body.scope, s.username)}
 
+    @app.post("/api/apps/{app_id}/database/service-key/rotate")
+    async def rotate_service_key(app_id: str, s=Depends(current_session)) -> dict:
+        """A new service key limited to the site: the earlier ones stop working at once."""
+        known(app_id)
+        return {"ok": True, **await asyncio.to_thread(call, appdb.rotate_service_key, app_id, s.username)}
+
     @app.post("/api/apps/{app_id}/database/import")
     async def import_dev(app_id: str, body: ImportBody, s=Depends(current_session)) -> dict:
         known(app_id)

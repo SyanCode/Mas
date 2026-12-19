@@ -1005,3 +1005,8 @@ Found by an internal review and fixed:
   - **Supabase Studio** no longer answers 10.0.0.0/8 and 172.16.0.0/12 by default: a cloud load balancer, or a
     proxy running in Docker, reaches the server from them and would make every visitor look local. Add such
     a network on the Databases page when it is really yours.
+  - **Supabase service key of a site**: it names a key role of the site (`mas_<id>_k<random>`, no login, a member
+    of the site's role) instead of the site's role itself. *New key* on the app's Database card makes another and
+    drops the old role: every copy of the old key (a leaked `.env`, a former collaborator) stops at once.
+    Deleting the site drops its key role, so an app later given the same id never brings an old key back.
+    Sites connected by an older Mas keep their key until their next connection or *New key*.

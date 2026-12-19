@@ -419,6 +419,22 @@ function DatabaseCard({ app, onLinked }: { app: App; onLinked: (releaseId: numbe
     }
   }
 
+  async function rotateKey() {
+    if (!confirm(t("Every copy of the current service key stops working now; the site gets the new one with a redeploy. Continue?"))) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ connected: { release_id: number | null } | null }>(
+        `/apps/${encodeURIComponent(app.id)}/database/service-key/rotate`, { method: "POST" });
+      if (r.connected?.release_id) onLinked(r.connected.release_id);
+      load();
+    } catch (e) {
+      setError((e as ApiError).detail);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!info) return error ? <Card title={t("Database")}><ErrorText>{error}</ErrorText></Card> : null;
   const pending = info.migrations.filter((m) => m.applied === false).length;
   const uses = info.found.uses_supabase;
@@ -472,9 +488,14 @@ function DatabaseCard({ app, onLinked }: { app: App; onLinked: (releaseId: numbe
                   <span className="text-xs text-zinc-500">{info.service_scope === "site"
                     ? t("Service key limited to this site: user administration (auth.admin) and Storage need the full key.")
                     : t("Full service key: it reaches every site's tables.")}</span>
-                  <Button onClick={() => setScope(info.service_scope === "site" ? "all" : "site")} disabled={busy}>
-                    {info.service_scope === "site" ? t("Use the full key") : t("Limit it to this site")}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    {info.service_scope === "site" && (
+                      <Button onClick={rotateKey} disabled={busy}>{t("New key")}</Button>
+                    )}
+                    <Button onClick={() => setScope(info.service_scope === "site" ? "all" : "site")} disabled={busy}>
+                      {info.service_scope === "site" ? t("Use the full key") : t("Limit it to this site")}
+                    </Button>
+                  </div>
                 </div>
               )}
               <ErrorText>{error}</ErrorText>

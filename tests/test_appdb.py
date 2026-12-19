@@ -121,11 +121,14 @@ def test_connect_reads_the_repository(env):
     assert queued == ["web"]
     app_env = decrypt_env(load_fernet(host, config.secret_key_path), db.get_app("web")["env"])
     assert app_env["VITE_SUPABASE_URL"] == "https://db.example.com" and app_env["VITE_SUPABASE_ANON_KEY"] == "anon"
-    # the service key of a site with its own role names that role: its tables only, never service_role
+    # the service key of a site with its own role names a key role of that site: its tables only, never
+    # service_role, and revocable
     claims = json.loads(base64.urlsafe_b64decode(app_env["SUPABASE_SECRET_KEY"].split(".")[1] + "=="))
-    assert claims["role"] == "mas_web" and claims["iss"] == "supabase" and "VITE_SUPABASE_SERVICE_ROLE_KEY" not in app_env
+    key = db.get_setting("supabase_key_role:web")
+    assert claims["role"] == key and key.startswith("mas_web_k") and claims["iss"] == "supabase"
+    assert "VITE_SUPABASE_SERVICE_ROLE_KEY" not in app_env
     assert app_env["SUPABASE_SECRET_KEY"] == jwt_hs256(
-        {"iss": "supabase", "iat": claims["iat"], "exp": claims["exp"], "role": "mas_web"}, "j" * 64)
+        {"iss": "supabase", "iat": claims["iat"], "exp": claims["exp"], "role": key}, "j" * 64)
     host._commands["docker exec supabase-db psql * -qAt -c *schema_migrations*"] = {"output": "20240101000000\n"}
     info = client.get("/api/apps/web/database").json()
     assert info["connected"] == "local" and info["seed_pending"]
@@ -410,8 +413,43 @@ def test_the_full_service_key_is_a_choice(env):
     client.put("/api/apps/web/database/mode", json={"mode": "owner"}, headers=h)
     assert decrypt_env(fernet, db.get_app("web")["env"])["SUPABASE_SECRET_KEY"] == "service"
     assert client.put("/api/apps/web/database/service-key", json={"scope": "site"}, headers=h).status_code == 400
-    setup = role_sql("mas_web", "a" * 48)
-    assert "grant mas_web to authenticator" in setup
+    # a role created now is never one PostgREST switches to; one of an older Mas keeps its key working
+    assert "grant mas_web to authenticator" not in role_sql("mas_web", "a" * 48)
+    assert "revoke mas_web from authenticator" in role_sql("mas_web", "a" * 48)
+    assert "grant mas_web to authenticator" in role_sql("mas_web", "a" * 48, legacy_key=True).split("else")[1]
+
+
+def test_a_site_service_key_can_be_revoked(env):
+    from mas.appdb import key_role_sql
+    client, db, host, config, appdb, queued, h = env
+    run_supabase(db, host, config)
+    files: list[str] = []
+    real_file = appdb.supabase.run_sql_file
+    appdb.supabase.run_sql_file = lambda sql, single_transaction=True, role=None: (
+        files.append(sql) or real_file(sql, role=role))
+    client.post("/api/apps/web/supabase", headers=h)
+    fernet = load_fernet(host, config.secret_key_path)
+    first = decrypt_env(fernet, db.get_app("web")["env"])["SUPABASE_SECRET_KEY"]
+    old = db.get_setting("supabase_key_role:web")
+    assert any(f"grant {old} to authenticator" in sql and "revoke mas_web from authenticator" in sql for sql in files)
+    queued.clear()
+    r = client.post("/api/apps/web/database/service-key/rotate", headers=h)
+    assert r.status_code == 200, r.text
+    new = db.get_setting("supabase_key_role:web")
+    assert new != old and new.startswith("mas_web_k")
+    assert any(f"drop role {old};" in sql and f"grant {new} to authenticator" in sql for sql in files)
+    assert decrypt_env(fernet, db.get_app("web")["env"])["SUPABASE_SECRET_KEY"] != first and queued == ["web"]
+    # the key of the whole Supabase is not rotated this way
+    client.put("/api/apps/web/database/service-key", json={"scope": "all"}, headers=h)
+    assert client.post("/api/apps/web/database/service-key/rotate", headers=h).status_code == 400
+    # a deleted site's key role goes with it: a later app of the same id never brings the old key back
+    host._commands["docker exec supabase-db psql -h 127.0.0.1 -U supabase_admin *"] = {"returncode": 0}
+    client.put("/api/apps/web/database/service-key", json={"scope": "site"}, headers=h)
+    appdb.forget("web")
+    assert any(f"drop role {new};" in " ".join(a) for a in host.executed)
+    assert db.get_setting("supabase_key_role:web") is None
+    with pytest.raises(AssertionError):
+        key_role_sql("mas_web", "mas_web_k1234567z", None)
 
 
 def test_repository_sql_cannot_run_psql_commands_nor_be_a_link(env, tmp_path):

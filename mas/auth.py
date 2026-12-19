@@ -189,7 +189,7 @@ API_TOKEN_FORBIDDEN_RE = re.compile(
     r"|^/api/apps/[^/]+/jobs/"  # running a scheduled job: a command with the app's variables, chosen by a person
     # connecting an app writes the Supabase service key and superuser password into its variables (an app whose
     # code the token's holder controls would print them); an import runs a dump as superuser from any address
-    r"|^/api/apps/[^/]+/(supabase|database/import|database/mode|database/service-key)$"
+    r"|^/api/apps/[^/]+/(supabase|database/import|database/mode|database/service-key|database/service-key/rotate)$"
     r"|^/api/cms/sites/[^/]+/(notify|backups/upload|backups/[^/]+/restore)"  # webhook / mail targets, restores
 )
 

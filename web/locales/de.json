@@ -2494,5 +2494,7 @@
   "A branch rewritten or deleted on GitHub keeps its GitLab version under mas-kept/; tags are never moved nor deleted.": "Ein auf GitHub umgeschriebener oder gelöschter Branch behält seine GitLab-Version unter mas-kept/; Tags werden nie verschoben oder gelöscht.",
   "Mirror into this existing project?": "In dieses bestehende Projekt spiegeln?",
   "Mirror into it": "Hierhin spiegeln",
-  "{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.": "{project} enthält bereits Code. Ab jetzt folgen seine Branches denen von GitHub; ein so ersetzter Branch behält seine GitLab-Version unter mas-kept/, und seine Tags bleiben, wie sie sind."
+  "{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.": "{project} enthält bereits Code. Ab jetzt folgen seine Branches denen von GitHub; ein so ersetzter Branch behält seine GitLab-Version unter mas-kept/, und seine Tags bleiben, wie sie sind.",
+  "Every copy of the current service key stops working now; the site gets the new one with a redeploy. Continue?": "Alle Kopien des aktuellen Service-Schlüssels funktionieren ab sofort nicht mehr; die Website erhält den neuen mit einem erneuten Deployment. Fortfahren?",
+  "New key": "Neuer Schlüssel"
 }

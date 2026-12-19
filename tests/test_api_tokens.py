@@ -167,6 +167,9 @@ def test_write_token_cannot_purge_supabase_nor_open_its_studio(env):
     assert not auth.api_token_allowed("/api/supabase/studio-access")
     assert client.put("/api/supabase/studio-access", headers=h, json={"networks": ["10.0.0.0/8"]}).status_code == 403
     assert client.delete("/api/supabase?purge=true", headers=h).status_code == 403
+    # a new service key goes into the site's variables: a person's decision
+    assert not auth.api_token_allowed("/api/apps/web/database/service-key/rotate")
+    assert client.post("/api/apps/web/database/service-key/rotate", headers=h).status_code == 403
 
 
 def test_write_token_cannot_move_dns_grant_editors_or_copy_variables_to_previews(env):
