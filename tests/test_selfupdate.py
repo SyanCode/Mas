@@ -165,6 +165,13 @@ def test_a_restored_configuration_keeps_this_servers_paths():
         assert out.get("deploy", {}).get("apps_dir") == "/srv/mas/apps"
     assert tomllib.loads(keep_paths('[deploy]\napps_dir = "/etc"\nkeep_releases = 3\n', ""))["deploy"] == {"keep_releases": 3}
     assert keep_paths("not = [toml", "[server]\nport = 7070\n") == "[server]\nport = 7070\n"  # unreadable: kept
+    # nothing protected differs: the archive's file as it was written, its comments kept
+    plain = "# Restart after changes\n[server]\nport = 7070  # the API\n\n[deploy]\nkeep_releases = 5\n"
+    assert keep_paths(plain, '[deploy]\nkeep_releases = 9\n') == plain
+    # something put back: written again, with plain keys where they can be
+    out = keep_paths('[deploy]\napps_dir = "/etc"\nkeep_releases = 3\n', '[deploy]\napps_dir = "/srv/mas/apps"\n')
+    assert out == '[deploy]\nkeep_releases = 3\napps_dir = "/srv/mas/apps"\n'
+
 
 
 def test_the_built_dashboard_is_copied_without_following_links(tmp_path):

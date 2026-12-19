@@ -205,10 +205,13 @@ def _dump_toml(data: dict) -> str:
             return "{ " + ", ".join(f"{json.dumps(k)} = {value(x)}" for k, x in v.items()) + " }"
         return _toml_value(v)
 
-    lines = [f"{json.dumps(k)} = {value(v)}" for k, v in data.items() if not isinstance(v, dict)]
+    def key(k: str) -> str:
+        return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k)
+
+    lines = [f"{key(k)} = {value(v)}" for k, v in data.items() if not isinstance(v, dict)]
     for name, table in data.items():
         if isinstance(table, dict):
-            lines += ["", f"[{json.dumps(name)}]"] + [f"{json.dumps(k)} = {value(v)}" for k, v in table.items()]
+            lines += ["", f"[{key(name)}]"] + [f"{key(k)} = {value(v)}" for k, v in table.items()]
     return "\n".join(lines).lstrip("\n") + "\n"
 
 
@@ -240,6 +243,8 @@ def keep_paths(restored: str, current: str) -> str:
         for key in keys:
             if key in own:
                 new.setdefault(table, {})[key] = own[key]
+    if new == tomllib.loads(restored):  # nothing of this server's own to put back: as written, comments kept
+        return restored
     return _dump_toml(new)
 
 

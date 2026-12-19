@@ -163,7 +163,7 @@ $ sudo mas token revoke <id>
 
 $ sudo mas backup create [-o DIR] [--keep 7]  # database, secret key, config, GitHub App key
 $ sudo mas backup list
-$ sudo mas backup restore <file>  # checked first; Mas stopped, files kept as *.before-restore, Mas started again
+$ sudo mas backup restore <file>  # checked first; Mas stopped, files kept as *.before-restore, Mas started again (systemd or OpenRC)
 $ sudo mas backup key             # recovery key of the encrypted S3 copies: write it down off the server
 $ sudo mas backup key --rotate    # a new key for the next copies (earlier copies keep theirs)
 $ sudo mas backup restore <file>.enc [--key masbk1-…]  # restore a copy downloaded from the storage
