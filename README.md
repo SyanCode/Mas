@@ -843,6 +843,9 @@ feature of Mas with ✓ or ✗ and the command that brings what is missing.
   `rc-service`. Every kind of app deploys: Node, Next.js and Python apps get an `/etc/init.d/mas-app-<id>` script
   run by `supervise-daemon` (restarted when they stop, output in `/var/log/mas/mas-app-<id>.log`, memory limit through
   `rc_cgroup_settings`), as their own user but without systemd's sandbox.
+- **Logs on OpenRC**: `/var/log/mas.log` and the apps' `/var/log/mas/*.log` rotate weekly (`/etc/logrotate.d/mas`,
+  4 weeks kept). On every system, Mas's own shared logs keep one older copy past 10 MB, and the build logs of the
+  newest 100 deploys of each app stay in History.
 - **Podman**: its Docker-compatible socket (`systemctl enable --now podman.socket`) is used like Docker's, and the
   `docker` commands of Mas run as `podman` when Docker is not installed (`podman compose` for ready-made services).
 - **No `ss`** (BusyBox, minimal images): listening ports and unix sockets are read from `/proc/net`.

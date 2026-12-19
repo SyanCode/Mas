@@ -407,8 +407,15 @@ SECRET_NAME = re.compile(r"PASS|SECRET|TOKEN|KEY|PRIVATE|CREDENTIAL|AUTH|SALT|DS
 class ReleaseLog:
     SECRET_RE = re.compile(r"(x-access-token:|AUTHORIZATION: basic )\S+", re.I)
 
+    MAX_BYTES = 10 * 1024 * 1024  # shared logs (nginx.log, restart-all.log...) are reopened for every write
+
     def __init__(self, path: Path, echo: Callable[[str], None] | None = None) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if path.stat().st_size > self.MAX_BYTES:
+                path.replace(path.with_name(path.name + ".1"))  # one older copy kept, so a log never fills the disk
+        except OSError:
+            pass
         self.path = path
         self._fh = open(path, "a", encoding="utf-8", buffering=1)
         self._echo = echo
@@ -1452,6 +1459,23 @@ class Deployer:
         for name in self.host.listdir(paths.releases):
             if name.startswith(".tmp-"):
                 self.host.remove(f"{paths.releases}/{name}")
+        self._prune_logs(app["id"])
+
+    KEEP_LOGS = 100
+
+    def _prune_logs(self, app_id: str) -> None:
+        """The build logs of the newest KEEP_LOGS deploys of an app stay (History); older ones go, as their releases
+        did: a repository deployed at every push, or its previews, would otherwise pile them up for ever."""
+        folder = self.data_dir / "logs" / app_id
+        try:
+            ids = sorted((int(n[:-4]) for n in os.listdir(folder) if re.fullmatch(r"\d{1,18}\.log", n)), reverse=True)
+        except OSError:
+            return
+        for rid in ids[self.KEEP_LOGS:]:
+            try:
+                (folder / f"{rid}.log").unlink()
+            except OSError:
+                pass
 
     # -- managed apps ------------------------------------------------------------
 

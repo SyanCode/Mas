@@ -129,3 +129,25 @@ def test_http3_where_nginx_has_the_module(tmp_path):
         assert ("http2 on;" in https) == h2 and ("ssl http2;" in https) != h2
     plain = templates.vhost("a", "a.test", "", False, quic=True)
     assert "quic" not in plain and "Alt-Svc" not in plain  # HTTP only (behind a front, no certificate yet)
+
+
+def test_logs_of_mas_do_not_grow_for_ever(tmp_path):
+    from mas.deploy import Deployer, ReleaseLog
+    shared = tmp_path / "logs" / "nginx.log"
+    shared.parent.mkdir()
+    shared.write_bytes(b"x" * (ReleaseLog.MAX_BYTES + 1))
+    log = ReleaseLog(shared)
+    log.line("fresh")
+    log.close()
+    assert shared.read_text().endswith("fresh\n") and (tmp_path / "logs" / "nginx.log.1").stat().st_size > ReleaseLog.MAX_BYTES
+
+    d = Deployer.__new__(Deployer)
+    d.data_dir = tmp_path
+    folder = tmp_path / "logs" / "shop"
+    folder.mkdir()
+    for rid in range(1, 131):
+        (folder / f"{rid}.log").write_text("build")
+    (folder / "notes.txt").write_text("kept")
+    d._prune_logs("shop")
+    left = sorted(int(n.name[:-4]) for n in folder.glob("*.log"))
+    assert left == list(range(31, 131)) and (folder / "notes.txt").exists()
