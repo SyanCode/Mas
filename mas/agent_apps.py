@@ -22,7 +22,7 @@ from mas.auth import RateLimiter
 from mas.config import Config
 from mas.db import Database
 from mas.deploy import (
-    APP_ID_RE, BRANCH_RE, DOMAIN_RE, REPO_RE, DeployError, Deployer, domain_conflict, suggest_start_command,
+    APP_ID_RE, BRANCH_RE, RESERVED_APP_IDS, DOMAIN_RE, REPO_RE, DeployError, Deployer, domain_conflict, suggest_start_command,
     validate_commands,
 )
 from mas.dns import server_ips, zone_index
@@ -208,7 +208,7 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
         out: dict = {"repo": repo, "branch": branch, "app_id": app_id, "conflicts": [], "warnings": []}
         if not APP_ID_RE.fullmatch(app_id):
             out["conflicts"].append(f"invalid app id {app_id!r}: 1-24 lowercase letters, digits and dashes")
-        elif db.get_app(app_id):
+        elif db.get_app(app_id) or app_id in RESERVED_APP_IDS:
             out["conflicts"].append(f"app id {app_id} is already taken")
         gh = github_client()
         if gh is None:

@@ -303,6 +303,10 @@ class AppDatabases:
         for key in (f"supabase_role:{app_id}", f"supabase_db_mode:{app_id}", f"supabase_seed:{app_id}",
                     f"supabase_service_scope:{app_id}"):
             self.db.set_setting(key, None)
+        owners = self._owners()
+        if any(v == app_id for v in owners.values()):  # never handed to a later app given the same id
+            self.db.set_setting(TABLE_OWNERS, json.dumps({t: v for t, v in owners.items() if v != app_id},
+                                                         sort_keys=True))
         if not had or self._running() is None:
             return None
         role = role_name(app_id)
@@ -587,8 +591,9 @@ class AppDatabases:
             here = set(self.supabase.run_sql(f"{tables_sql};", rows=True).split())
             clash = [t for t in source_tables if t in here]
             owners = self._owners()
-            shared = sorted(a["id"] for a in self.db.list_apps() if a["id"] != app_id and a["mode"] == "managed"
-                            and self.connection(a) == "local")
+            # An adopted app keeps its variables in its own files: Mas cannot tell which database it uses.
+            shared = sorted(a["id"] for a in self.db.list_apps() if a["id"] != app_id
+                            and (a["mode"] != "managed" or self.connection(a) == "local"))
             # The Supabase is shared: never drop another site's table, nor one nobody is known to own while
             # other sites use this database (their migrations create tables Mas does not record).
             theirs = sorted(f"{t} ({owners.get(t, 'unknown owner')})" for t in clash
@@ -599,6 +604,7 @@ class AppDatabases:
             if clash and not replace:
                 raise AppDbError(f"these tables already exist here: {', '.join(clash)}. Tick “replace them” to "
                                  "drop them first")
+            drops: list[tuple[str, str]] = []
             if replace:  # what the dump creates besides tables: functions and views are replaced in place
                 objects = [(kind, name) for kind, _, name in (line.rpartition(" ") for line in
                                                              self._psql_source(url, OTHER_OBJECTS_SQL).splitlines())
@@ -611,13 +617,17 @@ class AppDatabases:
                         raise AppDbError(f"the Supabase here is shared with {', '.join(shared)} and already "
                                          f"has {', '.join(taken)}: rename them in the dev database, or import "
                                          "without “replace them”")
-                drops = [f'drop {kind} if exists public."{name}" cascade;' for kind, name in objects
-                         if kind in ("view", "materialized view", "sequence", "type")]
-            if clash:
-                self.supabase.run_sql(" ".join(f'drop table if exists public."{t}" cascade;' for t in clash),
-                                      role=role)
-            if replace and drops:
-                self.supabase.run_sql(" ".join(drops), role=role)
+                drops = objects
+            if clash or (replace and drops):
+                # No CASCADE: what another site built on these objects makes the import stop, never disappear.
+                # A fresh backup first, as the drops cannot be undone otherwise.
+                self.supabase.backup()
+                order = ("materialized view", "view", "table", "sequence", "type")
+                named = {kind: [n for k, n in (drops if replace else []) if k == kind] for kind in order}
+                named["table"] = clash
+                statements = [f"drop {kind} if exists " + ", ".join(f'public."{n}"' for n in named[kind]) + ";"
+                              for kind in order if named[kind]]
+                self.supabase.run_sql(" ".join(statements), role=role)
             major = int(self._psql_source(url, "show server_version_num").strip() or "0") // 10000
             # INSERTs, not COPY: the whole dump goes to the server as one EXECUTE (below), where COPY FROM stdin
             # cannot run.

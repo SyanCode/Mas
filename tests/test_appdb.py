@@ -233,6 +233,8 @@ def test_import_a_dev_database(env):
     host._commands["docker exec -e SRC supabase-db sh -c *pg_views*"] = {"output": "type mood\nview recent\n"}
     host._commands["docker exec supabase-db psql * -qAt -c select tablename*"] = {"output": "posts\n"}
     host._commands["docker exec supabase-db psql * -c drop *"] = {"returncode": 0}
+    for pattern in ("docker exec supabase-db pg_dump *", "docker cp *", "docker exec supabase-db rm *"):
+        host._commands[pattern] = {"returncode": 0}  # the backup taken before anything is dropped
     host._commands["docker exec supabase-db psql * -c notify*"] = {"returncode": 0}
     host._commands["bash -o pipefail -c *"] = {"returncode": 0}
     host._commands["docker exec supabase-db psql * -qAt -c select c.relname*"] = {"output": "profiles\n"}
@@ -251,9 +253,12 @@ def test_import_a_dev_database(env):
     assert "postgres:17-alpine" in script and "--schema-only" in script and "--schema=public" in script
     assert all(url not in " ".join(argv) for argv, _ in seen)  # only in the environment
     assert all(env.get("SRC") == url for _, env in seen)
-    assert any('drop table if exists public."posts" cascade' in " ".join(a) for a in host.executed)
-    assert any('drop type if exists public."mood" cascade; drop view if exists public."recent" cascade;'
-               in " ".join(a) for a in host.executed)
+    dumped = [i for i, a in enumerate(host.executed) if "pg_dump" in a]
+    drop = next(i for i, a in enumerate(host.executed) if " ".join(a).count("drop "))
+    assert dumped and dumped[0] < drop  # a fresh backup first
+    assert ('drop view if exists public."recent"; drop table if exists public."posts"; '
+            'drop type if exists public."mood";') in " ".join(host.executed[drop])
+    assert all("cascade" not in " ".join(a) for a in host.executed)  # another site's view stops the import
     assert "CREATE OR REPLACE" in script  # functions of the dev database replace the ones already here
     # the dump is written by the source server: psql gets it as one dollar-quoted EXECUTE, never as commands
     tag = script.split("EXECUTE $", 1)[1].split("$", 1)[0]
@@ -361,6 +366,19 @@ def test_each_site_has_its_own_database_role(env):
     assert appdb.forget("web") == "removed the database role mas_web (its tables are kept)"
     assert "reassign owned by mas_web to postgres" in host.executed[-1][-1]
     assert db.get_setting("supabase_role:web") is None
+
+
+def test_a_deleted_site_tables_are_not_handed_to_a_new_app_of_the_same_id(env):
+    client, db, host, config, appdb, queued, h = env
+    db.set_setting("supabase:tables", json.dumps({"posts": "web", "notes": "other"}))
+    appdb.forget("web")
+    assert json.loads(db.get_setting("supabase:tables")) == {"notes": "other"}
+
+
+def test_the_supabase_vhost_name_is_never_an_app_id(env):
+    from mas.deploy import DeployError, validate_app
+    with pytest.raises(DeployError, match="reserved"):
+        validate_app("supabase", "acme/web", "main", None, "static")
 
 
 def test_the_full_service_key_is_a_choice(env):

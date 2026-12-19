@@ -200,6 +200,8 @@ def register(app: FastAPI, *, host: Host, db: Database, current_session: Callabl
 
     @app.delete("/api/supabase")
     async def remove(purge: bool = False, s=Depends(current_session)) -> dict:
+        if purge and s.token_id is not None:  # every site's database goes with the volumes
+            raise HTTPException(403, "deleting the Supabase data needs a person signed in, not an API token")
         done = await asyncio.to_thread(call, manager.remove, purge)
         db.audit(s.username, "supabase-remove", True, detail="; ".join(done))
         return {"ok": True, "done": done}

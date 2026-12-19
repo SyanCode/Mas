@@ -114,13 +114,25 @@ def test_schema_validation():
 
 def test_values_are_checked_and_undeclared_keys_kept():
     page = parse_schema(json.dumps(SCHEMA))["pages"][0]
-    existing = {"title": "Old", "secret_flag": True, "hero": "/img/legacy.jpg"}
+    existing = {"title": "Old", "secret_flag": True, "hero": "/img/legacy.jpg",
+                "services": [{"name": "Old", "price": 1, "extra": 1}]}
     merged, files, _ = apply_values(page, {"title": "New", "cta": "/contact", "theme": "dark",
                                            "hero": "/img/legacy.jpg",
-                                           "services": [{"name": "Cut", "price": 20, "extra": 1}]},
+                                           "services": [{"name": "Cut", "price": 20, "extra": 2,
+                                                         "html": "<img src=x onerror=alert(1)>"},
+                                                        {"name": "New", "price": 5, "href": "javascript:x"}]},
                                     existing, no_upload)
     assert merged["secret_flag"] is True and merged["title"] == "New"
-    assert merged["services"] == [{"extra": 1, "name": "Cut", "price": 20}] and not files
+    # undeclared keys of a list item come from the stored item, never from the request
+    assert merged["services"] == [{"extra": 1, "name": "Cut", "price": 20}, {"name": "New", "price": 5}]
+    assert not files
+    # an image field accepts what it held, not a text the editor typed in another field
+    tracked = dict(existing, title="https://tracker.example/p.gif")
+    with pytest.raises(CmsError):
+        apply_values(page, {"hero": "https://tracker.example/p.gif"}, tracked, no_upload)
+    with pytest.raises(CmsError, match="wrong type"):
+        parse_schema(json.dumps({"pages": [{"id": "p", "file": "a.json", "fields": [
+            {"key": "t", "type": "text", "max": "x"}]}]}))
     for values in ({"title": ""}, {"title": "x" * 21}, {"title": "a\nb"}, {"cta": "javascript:alert(1)"},
                    {"theme": "neon"}, {"hero": "/etc/passwd"}, {"services": [{"name": "a"}] * 4},
                    {"services": [{"price": 1}]}, {"services": [{"name": "a", "price": "1"}]}):

@@ -614,3 +614,14 @@ Found by an internal review and fixed:
   - **Visitor statistics keep their daily cap when they are recounted** from the logs.
   - **A preview of a bot's pull request (Dependabot and the like) never receives the app's variables**, even when
     previews are set to copy them.
+  - **Importing a dev database into the shared Supabase** takes a fresh backup before dropping anything, never drops
+    with `CASCADE` (another site's view or foreign key stops the import instead of disappearing), and counts adopted
+    apps as possible users of the database. A deleted site's tables are no longer handed to a later app of the
+    same id.
+  - **Deleting Supabase with its data** takes a last backup first and needs a person signed in: an API token can
+    neither purge it nor widen who reaches Supabase Studio. The app id `supabase` is reserved (its nginx site
+    has the same name).
+  - **CMS**: keys a list item's schema does not declare are kept from the stored item, never taken from the request;
+    an image field only accepts an upload or what it already held, not a text typed in another field; links
+    such as `/contact` in generated schemas are checked as links; undoing an image upload is refused while the
+    image is used; a `mas.cms.json` with a value of the wrong type gives a clear error instead of a 500.

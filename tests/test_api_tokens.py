@@ -148,6 +148,14 @@ def test_write_token_cannot_change_commands_or_create_apps_with_variables(env):
     assert r.status_code == 403 and "/api/agent/apps" in r.json()["detail"]
 
 
+def test_write_token_cannot_purge_supabase_nor_open_its_studio(env):
+    client, db, uid = env
+    h = make(db, uid, "write")
+    assert not auth.api_token_allowed("/api/supabase/studio-access")
+    assert client.put("/api/supabase/studio-access", headers=h, json={"networks": ["10.0.0.0/8"]}).status_code == 403
+    assert client.delete("/api/supabase?purge=true", headers=h).status_code == 403
+
+
 def test_write_token_cannot_move_dns_grant_editors_or_copy_variables_to_previews(env):
     client, db, uid = env
     h = make(db, uid, "write")
@@ -267,7 +275,6 @@ TOKEN_WRITABLE = {
     "PUT /api/folders/items",
     "PUT /api/services/{service_id}/mail-filters/{address}",
     "PUT /api/supabase/components",
-    "PUT /api/supabase/studio-access",
     "PUT /api/wake/{app_id}",
     "PUT /api/{path:path}",
 }

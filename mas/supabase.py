@@ -770,6 +770,8 @@ class SupabaseManager:
         if not inst:
             raise SupabaseError("no Supabase instance")
         done = []
+        if purge and inst["status"] == "running":  # the volumes hold every site's data: a last dump first
+            done.append(f"last backup {self.backup().name}")
         if self.host.exists(f"{self.dir}/docker-compose.yml"):
             res = self.host.run(self._compose("down", *(["-v"] if purge else [])), timeout=600)
             done.append("stack stopped" + (" and volumes deleted" if purge else ""))

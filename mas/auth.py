@@ -180,6 +180,7 @@ API_TOKEN_FORBIDDEN = (
     "/api/cluster/servers", "/api/cluster/self",
     "/api/notify",  # SMTP server and its password
     "/api/dns/settings",  # the server's public addresses: every new DNS record would point there
+    "/api/supabase/studio-access",  # who reaches Supabase Studio, the admin console of every site's data
 )
 API_TOKEN_FORBIDDEN_RE = re.compile(
     r"^/api/apps/[^/]+/(env|cluster|cms/editors)$"  # variables; servers an app is copied to; who edits a site

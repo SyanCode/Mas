@@ -66,6 +66,7 @@ from mas.models import Service, ServiceType
 log = logging.getLogger(__name__)
 
 APP_ID_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$")
+RESERVED_APP_IDS = frozenset({"supabase"})  # its nginx site is mas-app-supabase.conf, as an app's would be
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+){1,10}")  # owner/name, or a GitLab group/subgroup/name
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$")
@@ -245,6 +246,8 @@ def validate_backends(backends: list[str]) -> list[str]:
 def validate_app(app_id: str, repo: str, branch: str, domain: str | None, app_type: str) -> None:
     if not APP_ID_RE.fullmatch(app_id):
         raise DeployError("app id: 1-24 chars, lowercase letters, digits and dashes")
+    if app_id in RESERVED_APP_IDS:
+        raise DeployError(f"the app id {app_id} is reserved by Mas")
     if not REPO_RE.fullmatch(repo):
         raise DeployError("repository must look like owner/name")
     if ".." in repo:

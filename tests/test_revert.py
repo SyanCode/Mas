@@ -131,3 +131,15 @@ def test_only_an_admin_undoes_a_backup_restore(env):
     client.cookies.clear()
     ha = {"x-csrf-token": login(client, "admin", "correct horse battery")}
     assert client.post(f"/api/cms/sites/site/changes/{restore['id']}/revert", headers=ha).status_code == 200
+
+
+def test_undoing_an_image_upload_never_removes_an_image_in_use(env):
+    client, db, gh, h = setup(env)
+    r = client.post("/api/cms/sites/site/media?folder=public/uploads&name=Logo.png", content=PNG, headers=h)
+    assert r.status_code == 200, r.text
+    value = r.json()["value"]
+    added = client.get("/api/cms/sites/site/changes").json()[0]
+    client.post(BASE, json={"values": {"title": "With logo", "date": "2026-01-01", "cover": value}}, headers=h)
+    refused = client.post(f"/api/cms/sites/site/changes/{added['id']}/revert", headers=h)
+    assert refused.status_code == 400 and "still used" in refused.json()["detail"]
+    assert f"public{value}" in gh.files

@@ -254,6 +254,15 @@ def _parse_collection(c: dict, cid: str) -> dict:
 def parse_schema(raw: bytes | str) -> dict:
     """Validate ``mas.cms.json``; returns a normalized copy or raises CmsError."""
     try:
+        return _parse_schema(raw)
+    except (TypeError, ValueError, AttributeError, OverflowError) as exc:  # "max": "x", "fields": 3, …
+        if isinstance(exc, CmsError):
+            raise
+        raise CmsError(f"{SCHEMA_FILE} has a value of the wrong type: {exc}") from None
+
+
+def _parse_schema(raw: bytes | str) -> dict:
+    try:
         data = json.loads(raw)
     except ValueError as exc:
         raise CmsError(f"{SCHEMA_FILE} is not valid JSON: {exc}") from None
@@ -374,7 +383,7 @@ def _empty(field: dict) -> Any:
 
 class _Validator:
     def __init__(self, existing: dict, resolve_upload: Callable[[str], tuple[bytes, str, str]]) -> None:
-        self.known = _strings(existing)  # image paths already in the file stay accepted
+        self.known: set[str] = set()  # the paths this image field already holds stay accepted (set per field)
         self.resolve_upload = resolve_upload
         self.files: dict[str, bytes] = {}
         self.uploads: list[str] = []
@@ -435,7 +444,8 @@ class _Validator:
             self.uploads.append(token)
             return f"{field['url'].rstrip('/')}/{name}"
         prefix = field["url"].rstrip("/") + "/"
-        if value in self.known or (value.startswith(prefix) and FILENAME_RE.fullmatch(value[len(prefix):])):
+        if (value in self.known and not value.lower().startswith(("javascript:", "data:", "vbscript:"))) \
+                or (value.startswith(prefix) and FILENAME_RE.fullmatch(value[len(prefix):])):
             return value
         raise CmsError(f"{label}: upload an image instead of typing a path")
 
@@ -447,6 +457,8 @@ class _Validator:
                 continue
             value = incoming[key]
             if field["type"] != "list":
+                # only what this very field held: never a text the editor typed in another field
+                self.known = {existing[key]} if isinstance(existing.get(key), str) else set()
                 merged[key] = self.check(field, value, label)
                 continue
             if value is None:
@@ -456,14 +468,20 @@ class _Validator:
             if not field["min_items"] <= len(value) <= field["max_items"]:
                 raise CmsError(f"{label}: between {field['min_items']} and {field['max_items']} items")
             declared = {f["key"] for f in field["fields"]}
+            before = [x for x in existing.get(key) or [] if isinstance(x, dict)] \
+                if isinstance(existing.get(key), list) else []
             items = []
             for i, item in enumerate(value, 1):
                 if not isinstance(item, dict):
                     raise CmsError(f"{label} #{i} is invalid")
-                clean = {k: v for k, v in item.items() if k not in declared}
+                # Keys the schema does not declare come from the stored item, never from the request: they are
+                # checked by nothing, and the site may print them as HTML or put them in a link.
+                old = before[i - 1] if i <= len(before) else {}
+                clean = {k: v for k, v in old.items() if k not in declared}
                 for sub in field["fields"]:
                     if sub["key"] not in item and not sub["required"]:
                         continue  # absent stays absent: the site may test for the key
+                    self.known = {x[sub["key"]] for x in before if isinstance(x.get(sub["key"]), str)}
                     clean[sub["key"]] = self.check(sub, item.get(sub["key"]), f"{label} #{i} › {sub['label']}")
                 items.append(clean)
             merged[key] = items
@@ -601,7 +619,7 @@ def _infer_scalar(key: str, value: Any, image_dirs: Callable[[str], str]) -> dic
         return {**base, "type": "date"}
     if EMAIL_RE.fullmatch(value):
         return {**base, "type": "email"}
-    if re.match(r"^(https?://|mailto:|tel:)", value) and LINK_RE.fullmatch(value):
+    if re.match(r"^(https?://|mailto:|tel:|/|#)", value) and LINK_RE.fullmatch(value):
         return {**base, "type": "url"}
     if MARKDOWN_RE.search(value):
         return {**base, "type": "markdown", "max": _cap(len(value), 2000, 20000)}
@@ -1465,6 +1483,18 @@ class CmsManager:
                 raise self._github_error(exc) from None
             if not files:
                 raise CmsError("nothing to undo")
+            if row["scope"].startswith("cms(media"):  # undoing an image added alone deletes it: as delete_media
+                urls = self._media_dirs(schema)
+                gone = [f"{urls[str(PurePosixPath(p).parent)]}/{PurePosixPath(p).name}" for p, c in files.items()
+                        if c is None and str(PurePosixPath(p).parent) in urls]
+                if gone:
+                    try:
+                        usage = self._media_usage(gh, app, schema, head, full=True)
+                    except GitHubError as exc:
+                        raise self._github_error(exc) from None
+                    used = [f"{v} ({', '.join(usage[v])})" for v in gone if usage.get(v)]
+                    if used:
+                        raise CmsError(f"still used: {'; '.join(used)}: replace it there first")
             result = self._commit(gh, app, files, "cms(revert)", f"undo {row['summary']}"[:100], "undo",
                                   username, head, [])
             self.db.mark_reverted(change_id, result["commit"])
