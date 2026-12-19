@@ -2427,5 +2427,7 @@
   "Make a new recovery key? The next copies use it; the copies already sent still open only with the current key, so keep that one too.": "Einen neuen Wiederherstellungsschlüssel erstellen? Die nächsten Kopien verwenden ihn; die bereits gesendeten öffnen sich nur mit dem aktuellen Schlüssel, bewahren Sie diesen ebenfalls auf.",
   "New recovery key made: write it down.": "Neuer Wiederherstellungsschlüssel erstellt: notieren Sie ihn.",
   "Replace the key": "Schlüssel ersetzen",
-  "Password changed. Other sessions and the API tokens of your account were signed out.": "Passwort geändert. Andere Sitzungen und die API-Tokens deines Kontos wurden abgemeldet."
+  "Password changed. Other sessions and the API tokens of your account were signed out.": "Passwort geändert. Andere Sitzungen und die API-Tokens deines Kontos wurden abgemeldet.",
+  "Remove these old copies": "Diese alten Kopien löschen",
+  "The copies listed (data an earlier restore replaced, over 30 days old) are deleted for good. The latest copy of each service and every backup stay.": "Die aufgeführten Kopien (Daten, die eine Wiederherstellung ersetzt hat, älter als 30 Tage) werden endgültig gelöscht. Die neueste Kopie jedes Dienstes und alle Sicherungen bleiben erhalten."
 }

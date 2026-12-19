@@ -444,6 +444,37 @@ def check_tokens(db, now: float | None = None) -> list[Check]:
         fix="Settings → Claude → Revoke, or: sudo mas token revoke <id>", action="tokens-revoke-idle", target="idle")]
 
 
+RESTORE_COPY_DAYS = 30
+RESTORE_COPY_RE = re.compile(r"\.before-restore-\d{8}-\d{6}(?:-\d+)?$")
+
+
+def old_restore_copies(host: Host, config: Config, now: float | None = None) -> list[str]:
+    """Copies an earlier restore kept under their date (never the latest ``.before-restore``), older than a month."""
+    now = now or time.time()
+    patterns = ["/srv/mas/stacks/*/data.before-restore-*", "/etc/mas/*.before-restore-*",
+                f"{os.path.dirname(config.db_path)}/*.before-restore-*"]
+    out = []
+    for path in sorted({p for pattern in patterns for p in host.glob(pattern)}):
+        try:
+            age = now - host.real(path).lstat().st_mtime
+        except OSError:
+            continue
+        if RESTORE_COPY_RE.search(path) and age > RESTORE_COPY_DAYS * 86400:
+            out.append(path)
+    return out
+
+
+def check_restore_copies(host: Host, config: Config) -> list[Check]:
+    old = old_restore_copies(host, config)
+    if not old:
+        return []
+    return [Check(
+        "info", "backup", f"Copies kept by earlier restores, over {RESTORE_COPY_DAYS} days old",
+        f"{', '.join(old[:6])}{' …' if len(old) > 6 else ''}. A restore never deletes the data it replaces; once "
+        "the restored service works, these older copies only take disk space. The latest copy of each service is "
+        "never listed.", fix="Remove them by hand, or with the button", action="restore-copies-clean", target="old")]
+
+
 def check_accounts(db) -> list[Check]:
     """Administrators without two-factor: a guessed or reused password is enough to take the whole server."""
     bare = [u["username"] for u in db.list_users() if u["role"] == "admin" and not u["totp_secret"]]
@@ -798,7 +829,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             "dodged. Writing them again takes a few seconds and changes nothing else.",
             fix=f"sudo mas front {front['server']}"))
     checks += check_platform(host) + check_firewall(host) + check_updates(host) + check_clock(host)
-    checks += check_ssh(host, sockets) + check_disk(host)
+    checks += check_ssh(host, sockets) + check_disk(host) + check_restore_copies(host, ctx.config)
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)

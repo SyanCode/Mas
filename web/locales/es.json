@@ -2427,5 +2427,7 @@
   "Make a new recovery key? The next copies use it; the copies already sent still open only with the current key, so keep that one too.": "¿Crear una nueva clave de recuperación? Las próximas copias la usarán; las ya enviadas solo se abren con la clave actual, guárdala también.",
   "New recovery key made: write it down.": "Nueva clave de recuperación creada: anótala.",
   "Replace the key": "Reemplazar la clave",
-  "Password changed. Other sessions and the API tokens of your account were signed out.": "Contraseña cambiada. Las demás sesiones y los tokens de API de tu cuenta se han cerrado."
+  "Password changed. Other sessions and the API tokens of your account were signed out.": "Contraseña cambiada. Las demás sesiones y los tokens de API de tu cuenta se han cerrado.",
+  "Remove these old copies": "Eliminar estas copias antiguas",
+  "The copies listed (data an earlier restore replaced, over 30 days old) are deleted for good. The latest copy of each service and every backup stay.": "Las copias listadas (datos que una restauración reemplazó, de más de 30 días) se eliminan definitivamente. La última copia de cada servicio y todas las copias de seguridad se conservan."
 }

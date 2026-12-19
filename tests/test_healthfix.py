@@ -424,11 +424,12 @@ def test_restarting_nginx_stops_only_the_hosts_own_nginx(tmp_path):
     from mas.healthfix import HealthFixer
     from mas.host import Host
 
-    def proc(pid, comm, ppid, uid, ns="pid:[4026531836]"):
+    def proc(pid, comm, ppid, uid, ns="pid:[4026531836]", nested=False):
         d = tmp_path / "proc" / str(pid)
         (d / "ns").mkdir(parents=True)
         (d / "comm").write_text(comm + "\n")
-        (d / "status").write_text(f"Name:\t{comm}\nPPid:\t{ppid}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
+        nspid = f"{pid}\t1" if nested else str(pid)
+        (d / "status").write_text(f"Name:\t{comm}\nPPid:\t{ppid}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nNSpid:\t{nspid}\n")
         os.symlink(ns, d / "ns" / "pid")
 
     proc(1, "systemd", 0, 0)
@@ -436,5 +437,30 @@ def test_restarting_nginx_stops_only_the_hosts_own_nginx(tmp_path):
     proc(101, "nginx", 100, 33)  # its worker (www-data)
     proc(200, "nginx", 150, 0, ns="pid:[4026532999]")  # inside a container: another pid namespace
     proc(300, "nginx", 1, 1001)  # an app user's own nginx
+    proc(400, "nginx", 390, 0, nested=True)  # a container whose namespace link looks the same (seen on gVisor)
+    (tmp_path / "proc" / "self").symlink_to("1")
     fixer = HealthFixer(Host(str(tmp_path)), Config(), tmp_path / "backups", lambda: "", None)
     assert fixer._stray_nginx() == [100, 101]
+
+
+def test_old_copies_kept_by_restores_are_reported_and_removed_on_request(env):
+    import os
+    import time
+    client, host, db, h = env
+    old_t = time.time() - 40 * 86400
+    host.write_text("/srv/mas/stacks/mc/data.before-restore-20261101-030000/world/level.dat", "old")
+    host.write_text("/srv/mas/stacks/mc/data.before-restore/world/level.dat", "latest")  # never listed
+    host.write_text("/srv/mas/stacks/mc/data.before-restore-20261215-030000/world/level.dat", "recent")
+    host.write_text("/etc/mas/secret.key.before-restore-20261001-120000", "k")
+    for p in ("/srv/mas/stacks/mc/data.before-restore-20261101-030000", "/srv/mas/stacks/mc/data.before-restore",
+              "/etc/mas/secret.key.before-restore-20261001-120000"):
+        os.utime(host.real(p), (old_t, old_t))
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    found = next(c for c in checks if c["action"] and c["action"]["id"] == "restore-copies-clean")
+    assert "20261101" in found["detail"] and "20261001" in found["detail"] and "20261215" not in found["detail"]
+    r = fix(client, h, "restore-copies-clean", "old")
+    assert r.status_code == 200, r.text
+    assert not host.exists("/srv/mas/stacks/mc/data.before-restore-20261101-030000")
+    assert not host.exists("/etc/mas/secret.key.before-restore-20261001-120000")
+    assert host.exists("/srv/mas/stacks/mc/data.before-restore") and host.exists(
+        "/srv/mas/stacks/mc/data.before-restore-20261215-030000")

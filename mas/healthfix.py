@@ -44,6 +44,9 @@ ACTIONS: dict[str, dict] = {
     "tokens-revoke-idle": {"label": "Revoke these tokens", "danger": True,
                            "confirm": "The API tokens listed are revoked now: whatever still uses one of them loses "
                                       "access. The others are kept."},
+    "restore-copies-clean": {"label": "Remove these old copies", "danger": True,
+                             "confirm": "The copies listed (data an earlier restore replaced, over 30 days old) are "
+                                        "deleted for good. The latest copy of each service and every backup stay."},
     "firewall-open-web": {"label": "Open ports 80 and 443", "danger": False,
                           "confirm": "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https "
                                      "services of the default zone, kept after a reboot; ufw: allow 80/tcp and "
@@ -260,6 +263,16 @@ class HealthFixer:
             self.db.delete_api_token(t["id"])
         return {"ok": True, "output": "Revoked: " + ", ".join(f"{t['name']} (#{t['id']})" for t in idle)}
 
+    def _restore_copies_clean(self, _target: str) -> dict:
+        from mas.health import old_restore_copies
+        removed = []
+        for path in old_restore_copies(self.host, self.config):  # listed again now: only what is still old
+            self.host.remove(path)
+            removed.append(path)
+        if not removed:
+            raise FixError("this problem is not reported anymore: check again")
+        return {"ok": True, "output": "Removed: " + ", ".join(removed)}
+
     def _apps_redeploy(self, target: str) -> dict:
         from mas.health import openrc_old_env
         apps = openrc_old_env(self.host)
@@ -373,6 +386,11 @@ class HealthFixer:
             own_ns = os.readlink(proc / "1" / "ns" / "pid")
         except OSError:
             own_ns = None
+        try:  # how deep this namespace is: a process in a container has one more pid in NSpid
+            own_depth = len(next(line for line in (proc / "self" / "status").read_text().splitlines()
+                                 if line.startswith("NSpid:")).split()) - 1
+        except (OSError, StopIteration):
+            own_depth = 1
         found: dict[int, tuple[int, int]] = {}  # pid: (ppid, uid)
         for entry in proc.iterdir() if proc.is_dir() else []:
             if not entry.name.isdigit():
@@ -383,6 +401,8 @@ class HealthFixer:
                 if own_ns is not None and os.readlink(entry / "ns" / "pid") != own_ns:
                     continue
                 fields = dict(line.split(":", 1) for line in (entry / "status").read_text().splitlines() if ":" in line)
+                if len(fields.get("NSpid", entry.name).split()) > own_depth:
+                    continue  # a nested pid namespace: a container's nginx, not the host's
                 found[int(entry.name)] = (int(fields["PPid"].strip()), int(fields["Uid"].split()[0]))
             except (OSError, ValueError, KeyError, IndexError):
                 continue
