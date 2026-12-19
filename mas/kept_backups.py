@@ -181,6 +181,11 @@ class KeptBackups(StackBackups):
         self.host.run(["chmod", "755", str(real)])
         for d in self.deployer.persistent_dirs(app["id"]):
             kept = Path(real) / d
+            for parent in list(kept.relative_to(real).parents)[:-1]:  # public/ of public/uploads: root's, as a deploy makes it
+                folder = Path(real) / parent
+                if folder.is_dir() and not folder.is_symlink():
+                    self.host.run(["chown", "-h", "root:root", str(folder)])
+                    self.host.run(["chmod", "755", str(folder)])
             if kept.is_dir() and not kept.is_symlink():
                 self.host.run(["chown", "-R", "-h", f"{user}:{group}", str(kept)], timeout=3600)
                 self.host.run(["chmod", "750", str(kept)])

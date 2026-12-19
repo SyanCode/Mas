@@ -104,6 +104,7 @@ def test_restore_keeps_the_current_folder_aside(tmp_path):
     assert not host.exists("/srv/mas/apps/web/shared/public/uploads/new.png")
     assert host.read_text("/srv/mas/apps/web/shared.before-restore/public/uploads/new.png") == "new"
     assert any(a[:3] == ["chown", "-R", "-h"] and a[-1].endswith("shared/public/uploads") for a in ran)
+    assert any(a[:2] == ["chmod", "755"] and a[-1].endswith("shared/public") for a in ran)  # root's folder above
     backups.restore("web", name)  # a second restore never deletes the first copy put aside
     asides = sorted(p.name for p in host.real("/srv/mas/apps/web").iterdir() if p.name.startswith("shared.before"))
     assert len(asides) == 2
