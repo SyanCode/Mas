@@ -885,5 +885,5 @@ Found by an internal review and fixed:
     25 seconds overall, even when the site sends one byte at a time, and a site has one SEO audit at a time.
   - **The Supabase service key never follows a redirect**: urllib sends every header again to where a redirect
     points, so a Supabase address that answered with a redirect would have handed the service key to another
-    host. Mas now stops at the redirect. Its answers, and those of cluster peers, are read with a size cap, so a
+    host. Mas now stops at the redirect. Its answers, those of cluster peers, of a self-hosted GitLab and of an AI service are read with a size cap, so a
     peer that has been taken over cannot fill the main server's memory.

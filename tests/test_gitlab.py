@@ -517,3 +517,25 @@ def test_github_copy_token_is_limited_to_the_repository():
     assert token == "ghs_one" and seen[0][2] == {"repositories": ["web"], "permissions": {"contents": "read"}}
     revoke()
     assert seen[-1][:2] == ("DELETE", "https://api.github.com/installation/token")
+
+
+def test_a_huge_gitlab_answer_is_refused(monkeypatch):
+    from mas import gitlab
+
+    class Resp:
+        status = 200
+
+        def read(self, n=-1):
+            assert n != -1
+            return b"x" * n
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(gitlab._OPENER, "open", lambda req, timeout: Resp())
+    import pytest
+    with pytest.raises(gitlab.GitLabError):
+        gitlab._urllib_opener("GET", "https://gitlab.example.com/api/v4/user", {}, None)

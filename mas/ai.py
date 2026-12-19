@@ -112,6 +112,9 @@ def _classify(code: int, body: str, headers) -> AiError:
     return AiError(f"the provider answered {code}: {body[:200]}")
 
 
+MAX_ANSWER = 16 * 1024 * 1024
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001 - urllib's signature
         return None  # the 30x answer comes back as an HTTPError: reported, the key stays here
@@ -122,10 +125,13 @@ def _post(opener, url: str, headers: dict, payload: dict, timeout: float) -> dic
                                  "user-agent": "mas", **headers}, method="POST")
     try:
         with opener(req, timeout=timeout) as resp:  # noqa: S310 - https, set by an administrator
-            return json.loads(resp.read())
+            raw = resp.read(MAX_ANSWER + 1)
+            if len(raw) > MAX_ANSWER:  # a compatible endpoint is any address: an answer is text, never this big
+                raise AiError("the AI service sent a larger answer than Mas accepts")
+            return json.loads(raw)
     except urllib.error.HTTPError as exc:
         try:
-            body = exc.read().decode("utf-8", "replace")
+            body = exc.read(1_000_000).decode("utf-8", "replace")
         except Exception:  # noqa: BLE001
             body = ""
         raise _classify(exc.code, body, exc.headers) from None

@@ -60,17 +60,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
+MAX_ANSWER = 32 * 1024 * 1024
 
 
 def _urllib_opener(method: str, url: str, headers: dict, body: bytes | None) -> tuple[int, Any]:
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
         with _OPENER.open(req, timeout=20) as resp:
-            raw, status = resp.read(), resp.status
+            raw, status = resp.read(MAX_ANSWER + 1), resp.status
     except urllib.error.HTTPError as exc:
-        raw, status = exc.read(), exc.code
+        raw, status = exc.read(1_000_000), exc.code
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise GitLabError(f"cannot reach GitLab: {exc}") from exc
+    if len(raw) > MAX_ANSWER:  # a GitLab is an address someone typed: its answers are bounded like any other's
+        raise GitLabError("GitLab sent a larger answer than Mas accepts")
     try:
         return status, json.loads(raw) if raw else None
     except ValueError:
