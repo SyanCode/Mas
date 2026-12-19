@@ -385,3 +385,12 @@ def test_the_welcome_site_inside_nginx_conf_is_commented_out(env):  # noqa: F811
     # a server of someone's own in nginx.conf: left alone (and still blocks the switch)
     host.write_text(NGINX_CONF, ROCKY_NGINX.replace("server_name  _;", "server_name  shop.example.com;"))
     assert not stock_main(host)
+
+
+def test_front_sites_send_hsts_unless_the_app_does():
+    from mas.front import apache_site, caddy_site
+    assert 'header ?Strict-Transport-Security "max-age=31536000"' in caddy_site(["a.test"], 8080)
+    https = apache_site(["a.test"], 8080, "/etc/letsencrypt/live/a.test")
+    # not "always": that table does not see the app's own header, which would then be sent twice
+    assert 'Header setifempty Strict-Transport-Security "max-age=31536000"' in https.split("*:443")[1]
+    assert "Strict-Transport" not in apache_site(["a.test"], 8080, None)  # HTTP only until a certificate exists

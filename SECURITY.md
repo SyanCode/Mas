@@ -815,3 +815,7 @@ Found by an internal review and fixed:
     sessions through a shared cache (`ssl_session_cache shared:MasApps:10m`, `ssl_session_tickets off`), as the
     dashboard already did (Mozilla "intermediate"). Checked: resumed sessions, no ticket. Apps get it at their next
     deploy.
+  - **HSTS behind Caddy or Apache too.** nginx sends `Strict-Transport-Security` for the apps it serves itself, but
+    the Caddy and Apache sites Mas writes in front of nginx did not. They do now, only when the app sends none of
+    its own (Caddy `header ?…`, Apache `Header setifempty` without `always`, whose table does not see the app's
+    header and sent it twice). Checked with Caddy 2.11 and Apache 2.4. Written again at each app's next deploy.

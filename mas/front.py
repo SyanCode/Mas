@@ -66,6 +66,8 @@ def caddy_site(names: list[str], port: int, tls: str | None = None) -> str:
             + (f"    import {tls}\n" if tls else "")
             + f"    @not_cloudflare not remote_ip {' '.join(_cloudflare())}\n"
             "    request_header @not_cloudflare -CF-Connecting-IP\n"
+            # as nginx sends it for the apps it serves itself; an app's own value wins ("?")
+            '    header ?Strict-Transport-Security "max-age=31536000"\n'
             f"    reverse_proxy 127.0.0.1:{port} {{\n"
             "        header_up X-Real-IP {remote_host}\n"
             "    }\n"
@@ -90,7 +92,9 @@ def apache_site(names: list[str], port: int, cert: str | None) -> str:
             f"    Redirect permanent / https://{names[0]}/\n</VirtualHost>\n"
             f"<VirtualHost *:443>\n    ServerName {names[0]}\n{alias}"
             f"    SSLEngine on\n    SSLCertificateFile {cert}/fullchain.pem\n    SSLCertificateKeyFile {cert}/privkey.pem\n"
-            f"    RequestHeader set X-Forwarded-Proto \"https\"\n{proxy}</VirtualHost>\n")
+            f"    RequestHeader set X-Forwarded-Proto \"https\"\n"
+            # as nginx sends it for the apps it serves itself; an app's own value wins
+            f"    Header setifempty Strict-Transport-Security \"max-age=31536000\"\n{proxy}</VirtualHost>\n")
 
 
 class Front:
