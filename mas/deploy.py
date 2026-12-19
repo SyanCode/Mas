@@ -1247,15 +1247,33 @@ class Deployer:
             rlog.line(f"certificate: not asked again for an hour, Let's Encrypt refused it: {held[1]}")
             return False
         self._wait_dns(domain, rlog)
+        heard: list[str] = []
+
+        class _Tee:  # the certbot output, to tell a refusal a retry cannot change
+            def line(self, text: str) -> None:
+                heard.append(text)
+                rlog.line(text)
+
+        def refused_for_good() -> bool:
+            final = next((m.group(0) for t in heard if (m := CERT_FINAL_RE.search(t))), None)
+            if not final:
+                return False
+            # each failed try counts against Let's Encrypt's limit (5 an hour per name): a refusal by policy or a
+            # limit already reached is not tried again in this deploy, nor in the next ones for an hour
+            self._cert_hold[domain] = (time.monotonic(), final)
+            rlog.line(f"warning: no certificate for {domain}: Let's Encrypt refuses it ({final}); the site is "
+                      "served over HTTP, Mas asks again in an hour")
+            return True
+
         if self.behind():  # Caddy gets its own; Apache through certbot's apache plugin
             if self.front.get()["server"] == "caddy":
                 return False
             rlog.step(f"Requesting a certificate for {', '.join(names)} (Apache)")
             got = self.front.certificate(names, self.config.letsencrypt_email, lambda argv: self._cmd(
-                rlog, ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit",
-                       f"mas-certbot-{int(time.time())}", *argv]
+                _Tee(), ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit",  # type: ignore[arg-type]
+                         f"mas-certbot-{int(time.time())}", *argv]
                 if self.host.run(["systemctl", "is-system-running"]) is not None else argv, timeout=300, check=False))
-            if not got:
+            if not got and not refused_for_good():
                 rlog.line(f"warning: no certificate for {domain} yet; the next deploy will retry")
             return got
         rlog.step(f"Requesting a certificate for {', '.join(names)}")
@@ -1269,20 +1287,8 @@ class Deployer:
         if self.host.run(["systemctl", "is-system-running"]) is not None:
             certbot = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit",
                        f"mas-certbot-{int(time.time())}", *certbot]
-        heard: list[str] = []
-
-        class _Tee:  # the certbot output, to tell a refusal a retry cannot change
-            def line(self, text: str) -> None:
-                heard.append(text)
-                rlog.line(text)
         rc = self._cmd(_Tee(), certbot, timeout=300, check=False)  # type: ignore[arg-type]
-        final = next((m.group(0) for t in heard if (m := CERT_FINAL_RE.search(t))), None)
-        if rc != 0 and final:
-            # each failed try counts against Let's Encrypt's limit (5 an hour per name): a refusal by policy or a
-            # limit already reached is not tried again in this deploy, nor in the next ones for an hour
-            self._cert_hold[domain] = (time.monotonic(), final)
-            rlog.line(f"warning: no certificate for {domain}: Let's Encrypt refuses it ({final}); the site is "
-                      "served over HTTP, Mas asks again in an hour")
+        if rc != 0 and refused_for_good():
             return False
         if rc != 0 and self.config.dns_wait_seconds > 0:
             # A just-created record is often not visible yet from every Let's Encrypt

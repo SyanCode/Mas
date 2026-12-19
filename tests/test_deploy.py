@@ -713,6 +713,27 @@ def test_a_certificate_refused_for_good_is_not_asked_again_for_an_hour(env):
     assert "not asked again for an hour" in deployer.log_path("web", rid).read_text(encoding="utf-8")
 
 
+def test_behind_apache_a_refused_certificate_is_held_too(env):
+    from mas.front import Front
+    host, deployer, calls = env["host"], env["deployer"], env["calls"]
+    host._commands = {"*certbot certonly --apache*": {"returncode": 1, "stderr": "Error: too many failed "
+                      "authorizations recently: see https://letsencrypt.org/docs/rate-limits/"}, **host._commands}
+
+    class Apache:
+        get = staticmethod(lambda: {"server": "apache"})
+        certificate = Front.certificate
+
+    deployer.front, deployer.behind = Apache(), lambda: 8080
+    log = []
+    rlog = type("L", (), {"line": lambda self, t: log.append(t), "step": lambda self, t: log.append(t)})()
+    app = {"id": "web", "domain": "web.example.com", "aliases": None}
+    assert deployer._ensure_certificate(app, rlog) is False
+    assert any("Let's Encrypt refuses it (too many failed authorizations recently" in line for line in log)
+    calls.clear()
+    assert deployer._ensure_certificate(app, rlog) is False
+    assert not [a for a, _ in calls if "certonly" in a]
+
+
 def test_a_failed_replacement_gives_the_site_back(env):
     host, db, deployer = env["host"], env["db"], env["deployer"]
     old = host.read_text("/etc/nginx/conf.d/docs.conf")

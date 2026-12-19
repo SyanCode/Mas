@@ -705,6 +705,6 @@ Found by an internal review and fixed:
   - **OpenRC apps get `no_new_privs`** where OpenRC passes it to supervise-daemon (checked on Alpine with OpenRC
     0.64: the app runs with `NoNewPrivs: 1`): no setuid program (su, sudo, ping) gives an app more rights. An older
     OpenRC, which would refuse the option and never start the app, does not get it.
-  - **Let's Encrypt's limits are respected**: when it refuses a certificate for a reason a retry cannot change (a
+  - **Let's Encrypt's limits are respected** (nginx and the Apache front): when it refuses a certificate for a reason a retry cannot change (a
     name its policy forbids, a rate limit reached), Mas does not ask again at the end of that deploy nor for an hour,
     so failed attempts never use up the 5 failed validations an hour a name is allowed.
