@@ -834,3 +834,11 @@ Found by an internal review and fixed:
     now, and in auto mode a `.json` at the root of the repository waits for a person.
   - **Dependency updates.** The lock file npm writes (as `nobody`) is read back by root without following links and
     only when it is a regular file.
+  - **Tokens sent to copy servers.** A server building a copy of an app received the token Mas holds: the GitLab
+    personal token, or a GitHub token for every repository of the installation. It now receives a token for that
+    repository only, read only, revoked once the copies are built (a GitLab project access token, which GitLab.com
+    offers on paid plans and self-managed GitLab on every plan; without one, the copies are skipped and the deploy
+    log says why).
+  - **GitLab webhook renewal.** A delivery signed with the old shared secret made Mas re-create the hook at the
+    address of the request's `Host` header. Mas now only renews the secret of the project's existing Mas hooks,
+    at the address they already have. The GitLab token is no longer sent where a redirect points.

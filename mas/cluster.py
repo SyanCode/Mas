@@ -671,8 +671,11 @@ class Cluster:
         try:  # the copies must never stop the deploy of this server
             gh = self.deployer.client_for(app)
             installation = app["installation_id"] or gh.installation_for(app["repo"])
-            token, commit = gh.token(installation), gh.commit(installation, app["repo"], sha)
+            commit = gh.commit(installation, app["repo"], sha)
             env = decrypt_env(self._fernet(), app["env"])
+            # the other servers get a token for this repository only, read only, revoked once they have built:
+            # never the token Mas holds (a GitLab personal token, a GitHub token of every repository)
+            token, revoke = gh.clone_token(installation, app["repo"])
         except Exception as exc:  # noqa: BLE001 - GitHub, the secret key: reported, the copies are skipped
             rlog.line(f"warning: no copy on the other servers this time ({exc})")
             return lambda: []
@@ -707,6 +710,7 @@ class Cluster:
         def wait() -> list[str]:
             for t in threads:
                 t.join()
+            revoke()
             backends = []
             for s in servers:
                 ok, error, ports = results.get(s["id"], (False, "no answer", []))

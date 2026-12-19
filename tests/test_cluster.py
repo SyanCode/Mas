@@ -27,8 +27,14 @@ class FakeGitHub:
     def installation_for(self, repo):
         return 7
 
-    def token(self, installation_id):
-        return "ghs_clone_token_for_b"
+    revoked = 0
+
+    def clone_token(self, installation_id, repo):
+        assert repo == "acme/web"
+
+        def revoke():
+            FakeGitHub.revoked += 1
+        return "ghs_clone_token_for_b", revoke
 
     def commit(self, installation_id, repo, ref):
         return {"sha": ref, "message": "new version", "author": "Alice"}
@@ -137,7 +143,7 @@ def test_join_overview_and_a_copy(pair):
     rid = pair["b_db"].list_releases("web", 1)[0]["id"]
     assert pair["b_app"].state.deployer.sources[rid].token(0) == "ghs_clone_token_for_b"
     pair["b_db"].update_release(rid, status="live")  # B built it
-    assert wait() == [f"10.0.0.2:{copy['port']}"]
+    assert wait() == [f"10.0.0.2:{copy['port']}"] and FakeGitHub.revoked == 1  # revoked once built
 
     # B refuses to overwrite one of its own apps, and to delete it
     pair["b_db"].create_app("own", name="own", repo="acme/own", branch="main", type="node", port=7200)

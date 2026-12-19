@@ -97,6 +97,10 @@ def test_the_client_answers_like_the_github_one():
     api.routes[("PUT", "/projects/acme%2Fweb/hooks/12")] = {}
     assert gl.ensure_hook("acme/web", "https://mas.example.com/api/gitlab/webhook", "n3w") is False
     assert api.seen[-1][:2] == ("PUT", "/projects/acme%2Fweb/hooks/12") and api.seen[-1][3]["token"] == "n3w"
+    api.routes[("GET", "/projects/acme%2Fweb/hooks")] = [{"id": 12, "url": "https://mas.example.com/api/gitlab/webhook"},
+                                                         {"id": 13, "url": "https://ci.example.com/hook"}]
+    assert gl.renew_hooks("acme/web", "s2") == 1
+    assert api.seen[-1][:2] == ("PUT", "/projects/acme%2Fweb/hooks/12") and api.seen[-1][3]["url"].startswith("https://mas.")
     api.routes[("POST", "/projects/acme%2Fweb/statuses/" + "d" * 40)] = {}
     gl.create_check_run(None, "acme/web", "d" * 40, "Mas deploy", "failure", "Deployment failed", "x")
     assert api.seen[-1][3] == {"state": "failed", "name": "Mas deploy", "description": "Deployment failed"}
@@ -207,6 +211,7 @@ def test_connect_webhook_deploy_and_merge_request_preview(api, monkeypatch):
     # an app from GitLab: its webhook is added on the project
     hooks = []
     monkeypatch.setattr(gitlab.GitLab, "ensure_hook", lambda self, repo, url, key: hooks.append((repo, url, key)) or True)
+    monkeypatch.setattr(gitlab.GitLab, "renew_hooks", lambda self, repo, key: hooks.append((repo, None, key)) or 1)
     enqueued = []
     app.state.deployer.enqueue = lambda app_id, trigger, actor, sha=None, **kw: enqueued.append((app_id, trigger, actor, sha)) or 1
     r = client.post("/api/apps", headers=csrf, json={"id": "web", "repo": "acme/front/web", "branch": "main", "source": "gitlab",
@@ -228,13 +233,15 @@ def test_connect_webhook_deploy_and_merge_request_preview(api, monkeypatch):
     assert client.post("/api/gitlab/webhook", json=push, headers={**head, "X-Gitlab-Token": other}).status_code == 401
     # the secret shared by every project (a hook of an older Mas): refused, and the hook is given its own
     hooks.clear()
-    r = client.post("/api/gitlab/webhook", json=push, headers={**head, "X-Gitlab-Token": shared, "X-Gitlab-Event-UUID": "old"})
+    r = client.post("/api/gitlab/webhook", json=push, headers={**head, "X-Gitlab-Token": shared, "X-Gitlab-Event-UUID": "old",
+                                                               "Host": "evil.example"})
     assert r.status_code == 401 and "renewed" in r.json()["detail"]
     for _ in range(50):
         if hooks:
             break
         time.sleep(0.05)
-    assert hooks and hooks[0][0] == "acme/front/web" and hooks[0][2] == secret
+    # renewed where it already points: the headers of that delivery never choose the address
+    assert hooks == [("acme/front/web", None, secret)]
     out = client.post("/api/gitlab/webhook", json=push, headers=head).json()
     assert out["deployed"] == ["web"] and enqueued[-1] == ("web", "push", "gitlab:ann", "a" * 40)
     assert client.post("/api/gitlab/webhook", json=push, headers=head).status_code == 409
@@ -480,3 +487,33 @@ def test_move_an_app_from_github_to_gitlab_without_a_rebuild(api, monkeypatch):
     assert app.state.mirror.get("site") is None
     assert client.post("/api/apps/site/move-to-gitlab", headers=csrf, json={"project": "acme/site"}).status_code == 409
     assert any(h["action"] == "app-move-gitlab" for h in db.history(limit=10))
+
+
+def test_copies_get_a_read_only_token_of_one_project():
+    """A copy server never receives the token Mas holds: a project token, read only, revoked once built."""
+    api = Api({("POST", "/projects/acme%2Fweb/access_tokens"): {"id": 41, "token": "glpat-copy"},
+               ("DELETE", "/projects/acme%2Fweb/access_tokens/41"): (204, None)})
+    gl = gitlab.GitLab("https://gitlab.example.com", "glpat-admin", opener=api)
+    token, revoke = gl.clone_token(None, "acme/web")
+    body = api.seen[-1][3]
+    assert token == "glpat-copy" and body["scopes"] == ["read_repository"] and body["access_level"] == 20
+    revoke()
+    assert api.seen[-1][:2] == ("DELETE", "/projects/acme%2Fweb/access_tokens/41")
+
+
+def test_github_copy_token_is_limited_to_the_repository():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from mas import github
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    seen = []
+
+    def opener(method, url, headers, body):
+        seen.append((method, url, json.loads(body) if body else None))
+        return (201, {"token": "ghs_one"}) if method == "POST" else (204, None)
+    token, revoke = github.GitHubApp(1, pem, opener=opener).clone_token(7, "acme/web")
+    assert token == "ghs_one" and seen[0][2] == {"repositories": ["web"], "permissions": {"contents": "read"}}
+    revoke()
+    assert seen[-1][:2] == ("DELETE", "https://api.github.com/installation/token")

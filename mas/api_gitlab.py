@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -18,6 +19,8 @@ from mas.envcrypt import load_fernet
 from mas.host import Host
 
 MAX_WEBHOOK_BYTES = 5 * 1024 * 1024
+
+log = logging.getLogger(__name__)
 
 
 class ConnectBody(BaseModel):
@@ -189,7 +192,7 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
                     a["repo"] == repo and a.get("source") == "gitlab" for a in db.list_apps()):
                 # A hook of an older Mas, with the secret shared by every project: given its own secret now. This
                 # delivery is refused (anyone holding the shared one could have written it); the next ones pass.
-                asyncio.get_running_loop().run_in_executor(None, ensure_hook, repo, base(request))
+                asyncio.get_running_loop().run_in_executor(None, renew_hooks, repo)
                 raise HTTPException(401, "this webhook's secret was renewed: the next delivery is accepted")
             raise HTTPException(401, "invalid token")
         # A captured delivery must not be replayable, with its id or without it (the id is a header like any other).
@@ -224,6 +227,15 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
             return {"ok": True, "added": added}
         except gl_mod.GitLabError as exc:  # no Maintainer right: the person adds it by hand
             return {"ok": False, "error": str(exc)[:300]}
+
+    def renew_hooks(repo: str) -> None:
+        client, key = gitlab(), secret()
+        if client is None or not key:
+            return
+        try:
+            client.renew_hooks(repo, gl_mod.hook_token(key, repo))
+        except gl_mod.GitLabError:
+            log.warning("webhook secret of %s not renewed", repo)
 
     app.state.gitlab_hook = ensure_hook
 

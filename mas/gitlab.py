@@ -22,11 +22,13 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote, urlsplit
@@ -42,6 +44,8 @@ REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+){1,10}$")  # group/subg
 
 Opener = Callable[[str, str, dict, bytes | None], tuple[int, Any]]
 
+log = logging.getLogger(__name__)
+
 
 from mas.github import GitHubError  # noqa: E402
 
@@ -50,10 +54,18 @@ class GitLabError(GitHubError):  # caught everywhere the code-host errors are (d
     pass
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001 - urllib's signature
+        return None  # the token is never sent where a redirect points: the answer stays a 3xx error
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _urllib_opener(method: str, url: str, headers: dict, body: bytes | None) -> tuple[int, Any]:
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with _OPENER.open(req, timeout=20) as resp:
             raw, status = resp.read(), resp.status
     except urllib.error.HTTPError as exc:
         raw, status = exc.read(), exc.code
@@ -138,6 +150,21 @@ class GitLab:
 
     def token(self, installation_id: int | None = None) -> str:
         return self._token
+
+    def clone_token(self, installation_id: int | None, repo: str) -> tuple[str, Callable[[], None]]:
+        """A token for another server to clone ``repo``: a project access token of this project only, read only,
+        expiring tomorrow at the latest and revoked once the copies are built. Never the token Mas holds."""
+        expires = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+        made = self._req("POST", f"{self._p(repo)}/access_tokens",
+                         {"name": "mas-copy", "scopes": ["read_repository"], "access_level": 20, "expires_at": expires})
+        token, token_id = made["token"], int(made["id"])
+
+        def revoke() -> None:
+            try:
+                self._req("DELETE", f"{self._p(repo)}/access_tokens/{token_id}")
+            except GitLabError:
+                log.warning("copy token of %s not revoked (it expires on %s)", repo, expires)
+        return token, revoke
 
     def installation_for(self, repo: str) -> int:
         return 0
@@ -292,6 +319,19 @@ class GitLab:
                 return False
         self._req("POST", f"{self._p(repo)}/hooks", settings)
         return True
+
+    def renew_hooks(self, repo: str, secret: str) -> int:
+        """Give the project's existing Mas webhooks a new secret, at the address they already have; none is added.
+        Called on a delivery the server cannot fully trust: its headers never choose where GitLab sends events."""
+        renewed = 0
+        for h in self._req("GET", f"{self._p(repo)}/hooks") or []:
+            url = str(h.get("url") or "")
+            if urlsplit(url).path.rstrip("/").endswith("/api/gitlab/webhook"):
+                self._req("PUT", f"{self._p(repo)}/hooks/{int(h['id'])}",
+                          {"url": url, "token": secret, "push_events": True, "merge_requests_events": True,
+                           "enable_ssl_verification": True})
+                renewed += 1
+        return renewed
 
     def ensure_project(self, path: str, description: str = "") -> dict:
         """The project at ``path`` (group/name), created private when it does not exist yet."""

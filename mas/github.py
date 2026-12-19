@@ -130,6 +130,19 @@ class GitHubApp:
         self._tokens[installation_id] = (data["token"], time.time() + 3000)
         return data["token"]
 
+    def clone_token(self, installation_id: int, repo: str) -> tuple[str, Callable[[], None]]:
+        """A token for another server to clone ``repo``: this repository only, read only, never cached here."""
+        data = self._as_app("POST", f"/app/installations/{installation_id}/access_tokens",
+                            {"repositories": [repo.split("/", 1)[-1]], "permissions": {"contents": "read"}})
+        token = data["token"]
+
+        def revoke() -> None:
+            try:
+                _request(self.opener, "DELETE", "/installation/token", f"token {token}")
+            except Exception:  # noqa: BLE001 - it expires within the hour anyway
+                pass
+        return token, revoke
+
     def _as_installation(self, installation_id: int, path: str, method: str = "GET", body: dict | None = None) -> Any:
         return _request(self.opener, method, path, f"token {self.token(installation_id)}", body)
 
