@@ -167,6 +167,10 @@ def test_webhooks_never_reach_private_addresses():
         assert internal_address(name, lambda _n, a=addrs: a), name
     assert internal_address("169.254.169.254") == "169.254.169.254"
     assert internal_address("hooks.example.com", lambda _n: ["93.184.216.34"]) is None
+    # a local NAT64 gateway and 6to4 embed an IPv4 address (Python 3.11 calls both ranges global)
+    assert internal_address("64:ff9b:1::a9fe:a9fe")
+    assert internal_address("2002:7f00:1::") == "127.0.0.1"
+    assert internal_address("2002:5db8:d822::") is None  # 93.184.216.34: public
 
 
 def test_smtp_password_is_dropped_when_the_server_changes(tmp_path):

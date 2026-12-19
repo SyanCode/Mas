@@ -90,6 +90,9 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, maintenan
 
     @app.put("/api/apps/{app_id}/maintenance")
     async def enable(app_id: str, body: MaintenanceBody, s=Depends(current_session)) -> dict:
+        if s.token_id is not None and (maintenance.pages().get(body.page) or {}).get("kind") == "imported":
+            # an imported page holds an admin's HTML and scripts, made for one site: a person decides where it shows
+            raise HTTPException(403, "an imported page is put on a site from the dashboard (not with an API token)")
         state = await asyncio.to_thread(call, maintenance.enable, app_id, body.page, body.allow, body.until, s.username)
         db.audit(s.username, "maintenance-on", True, service_id=app_id,
                  detail=f"page {body.page}; allowed: {', '.join(state['allow']) or 'nobody'}"

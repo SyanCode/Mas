@@ -67,12 +67,17 @@ def internal_address(hostname: str, resolver=_resolve) -> str | None:
         elif ip.version == 6 and (ip in NAT64 or int(ip) >> 32 == 0):
             # NAT64 (64:ff9b::/96) and IPv4-compatible (::a.b.c.d) addresses reach the IPv4 address they embed
             ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip.version == 6 and ip in LOCAL_NAT64:
+            return str(ip)  # a local NAT64 gateway (RFC 8215) reaches any IPv4 address, internal ones included
+        elif ip.version == 6 and ip.sixtofour is not None:
+            ip = ip.sixtofour  # 6to4 (2002::/16) embeds an IPv4 address; Python 3.11 calls the whole range global
         if not ip.is_global or ip.is_multicast:
             return str(ip)
     return None
 
 
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
+LOCAL_NAT64 = ipaddress.ip_network("64:ff9b:1::/48")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

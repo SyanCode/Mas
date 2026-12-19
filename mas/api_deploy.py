@@ -275,7 +275,9 @@ def register(
     @app.post("/api/health/fix")
     async def health_fix(body: HealthFix, s=Depends(current_session)) -> dict:
         """Apply the fix of a reported problem (never a command sent by the browser)."""
-        if s.token_id is not None and (ACTIONS.get(body.action) or {}).get("danger"):
+        # disk-cleanup also deletes old system logs: an app filling the disk on purpose must not let its token
+        # erase the history of what it did
+        if s.token_id is not None and ((ACTIONS.get(body.action) or {}).get("danger") or body.action == "disk-cleanup"):
             # deleting a certificate, restarting every site, locking root out of SSH or revoking tokens: a person
             # confirms these in the dashboard (an agent can be steered by text it reads in logs or pages)
             raise HTTPException(403, "this fix is applied from the dashboard, never with an API token")

@@ -955,3 +955,10 @@ Found by an internal review and fixed:
     swaps it in (the current folder kept aside, never deleted) and gives the kept folders back to the app's user
     (`chown -R -h`, so a link inside is not followed). A restore is a person's decision (403 to API tokens); backing
     up and checking are open to write tokens. The remote copies are encrypted like the other backups.
+  - **Hardening of December 2026 (audit of the health fixes, nginx templates, front mode, maintenance pages,
+    notifications and dependency upgrades)**: webhooks also refuse a local NAT64 gateway (`64:ff9b:1::/48`) and
+    6to4 addresses (`2002::/16`) that embed an internal IPv4 address, which Python 3.11 counts as public. An API token
+    cannot put an imported maintenance page (an admin's HTML and scripts) on a site, nor run *Free disk space* (it
+    deletes old system logs). Known limit: when Mas reaches the internet through an HTTPS proxy (`HTTPS_PROXY`), the
+    proxy resolves the webhook's name, so the address actually reached is not checked again after the one checked
+    when the URL was saved; keep internal networks out of the proxy's reach.

@@ -356,6 +356,12 @@ def test_routes_refused_in_their_handler_really_refuse_tokens(env):
     assert client.put("/api/apps/shop/jobs", headers=h, json=job).status_code == 403
     assert client.post("/api/apps/shop/jobs/abcd1234/run", headers=h).status_code == 403
     assert db.get_setting("jobs:shop") is None
+    # an admin's imported page (its HTML and scripts) is not moved to another site by a token
+    from mas.maintenance import PAGES_SETTING
+    db.set_setting(PAGES_SETTING, '{"promo": {"name": "Promo", "kind": "imported", "files": 1}}')
+    assert client.put("/api/apps/shop/maintenance", headers=h, json={"page": "promo"}).status_code == 403
+    # freeing disk space deletes old system logs: not with a token
+    assert client.post("/api/health/fix", headers=h, json={"action": "disk-cleanup", "target": "/"}).status_code == 403
     # restoring a kept folder replaces a live app's uploads and databases
     assert client.post("/api/apps/shop/persistent/backups/shop-20260101-030000.tar.gz/restore",
                        headers=h).status_code == 403
