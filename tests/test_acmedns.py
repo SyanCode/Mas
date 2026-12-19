@@ -48,6 +48,17 @@ def setup(tmp_path, monkeypatch):
     return host, Config(acme_dns_wait=0), provider
 
 
+class FakeDb:
+    def __init__(self, settings=None):
+        self.settings = dict(settings or {})
+
+    def get_setting(self, key):
+        return self.settings.get(key)
+
+    def set_setting(self, key, value):
+        self.settings[key] = value
+
+
 def env(domain, token):
     return {"CERTBOT_DOMAIN": domain, "CERTBOT_VALIDATION": token}
 
@@ -55,10 +66,11 @@ def env(domain, token):
 def test_the_two_challenges_of_one_name_each_get_a_record_and_none_is_deleted(setup):
     host, config, provider = setup
     waited = []
+    db = FakeDb({"acme-dns:written:_acme-challenge.example.com": '["old-value"]'})  # written by Mas before
     # *.example.com and example.com: both ask for _acme-challenge.example.com, in the same run
-    assert acmedns.auth(host, config, None, env("example.com", TOKEN_A), sleep=waited.append) == \
+    assert acmedns.auth(host, config, db, env("example.com", TOKEN_A), sleep=waited.append) == \
         "_acme-challenge.example.com"
-    acmedns.auth(host, config, None, env("example.com", TOKEN_B), sleep=waited.append)
+    acmedns.auth(host, config, db, env("example.com", TOKEN_B), sleep=waited.append)
     targets = sorted(r["target"] for r in provider.zone_records["_acme-challenge"])
     assert targets == [TOKEN_A, TOKEN_B]  # the old record reused, a second one made for the other value
     assert ("update", "example.com", "_acme-challenge", TOKEN_A) in provider.calls
@@ -70,8 +82,8 @@ def test_the_two_challenges_of_one_name_each_get_a_record_and_none_is_deleted(se
     assert len(provider.zone_records["_acme-challenge"]) == 2  # kept at the provider for the next renewal
     # the next renewal reuses both records, it makes no third one
     provider.calls.clear()
-    acmedns.auth(host, config, None, env("example.com", "c" * 43), sleep=waited.append)
-    acmedns.auth(host, config, None, env("example.com", "d" * 43), sleep=waited.append)
+    acmedns.auth(host, config, db, env("example.com", "c" * 43), sleep=waited.append)
+    acmedns.auth(host, config, db, env("example.com", "d" * 43), sleep=waited.append)
     assert [c[0] for c in provider.calls if c[0] != "commit"] == ["update", "update"]
     assert len(provider.zone_records["_acme-challenge"]) == 2
 
@@ -142,3 +154,12 @@ def test_apps_use_the_wildcard_certificate_that_covers_all_their_names(tmp_path)
     assert "server_name pr12.example.com;" in site
     assert "/live/pr12.example.com/" in templates.vhost("pr12", "pr12.example.com", "", True)
 
+
+
+def test_a_record_another_tool_wrote_is_left_alone(setup):
+    """A TXT at _acme-challenge that Mas never wrote (another ACME client mid-validation) is not overwritten."""
+    host, config, provider = setup
+    acmedns.auth(host, config, FakeDb(), env("example.com", TOKEN_A), sleep=lambda s: None)
+    targets = sorted(r["target"] for r in provider.zone_records["_acme-challenge"])
+    assert targets == sorted(["old-value", TOKEN_A])
+    assert not any(c[0] == "update" for c in provider.calls)

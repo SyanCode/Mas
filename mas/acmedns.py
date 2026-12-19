@@ -102,10 +102,17 @@ def auth(host: Host, config: Config, db, env: dict | None = None, opener=None, s
     provider, sub = index[zone], name[: -len(zone) - 1]
     state = _state(host)
     mine = state.get(name, {}).get("values", [])
+    # Values Mas wrote at this name before (kept across reboots): only those records are reused. A TXT written by
+    # another tool (another ACME client, a check by hand) is left as it is, or its validation would fail.
+    written_key = f"acme-dns:written:{name}"
+    try:
+        written = [v for v in json.loads(db.get_setting(written_key) or "[]") if isinstance(v, str)] if db else []
+    except ValueError:
+        written = []
     try:
         records = provider.records(zone, sub, ("TXT",))
         if not any(r["target"] == validation for r in records):
-            free = next((r for r in records if r["target"] not in mine), None)
+            free = next((r for r in records if r["target"] in written and r["target"] not in mine), None)
             if free is not None:
                 provider.update(zone, sub, free, validation)
             else:
@@ -113,6 +120,8 @@ def auth(host: Host, config: Config, db, env: dict | None = None, opener=None, s
             provider.commit(zone)
     except DnsError as exc:
         raise AcmeDnsError(f"{provider.label}: {exc}") from None
+    if db is not None:
+        db.set_setting(written_key, json.dumps([*[v for v in written if v != validation], validation][-20:]))
     state[name] = {"values": [*mine, validation], "at": time.time()}
     _save(host, state)
     sleep(max(0, int(config.acme_dns_wait)))

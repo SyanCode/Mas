@@ -898,3 +898,6 @@ Found by an internal review and fixed:
   - **No trailing newline through a validator**: in Python, `^…$` with `match()` also accepts a value ending in
     `\n`. The validators of GitLab project paths, variable names written to OpenRC's environment file, share ids,
     backup and skill names now use `fullmatch()`, so a newline can never reach a file or a command line.
+  - **Wildcard certificates leave other tools' DNS challenges alone**: the certbot hook of Mas reuses a TXT record at
+    `_acme-challenge` only when Mas wrote its value before (remembered across reboots); a record another ACME
+    client or a person put there is never overwritten, so their validation does not fail.
