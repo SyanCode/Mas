@@ -754,3 +754,7 @@ Found by an internal review and fixed:
     address or on a public one (loopback and private networks are fine), on any system. It says when the port is
     published by Docker, which ufw and firewalld do not filter, and how to bind it to 127.0.0.1. Those with no
     password by default (Redis, MongoDB, the Docker API…) are errors.
+  - **A wildcard certificate is never offered for deletion.** The Health page counted a certificate as used only when
+    nginx served one of its exact names: a `*.example.com` certificate not yet served by nginx, or used by a mail
+    server only, showed "not used" with a Delete button. Sites under a wildcard now count as uses, and the wildcard
+    certificates of Mas (`mas-wildcard-*`) are always kept, so the fix cannot be applied to them.

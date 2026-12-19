@@ -91,6 +91,13 @@ def load_lineages(host: Host) -> list[Lineage]:
     return out
 
 
+def _covers(cert_name: str, name: str) -> bool:
+    """A name of a certificate (``*.example.com`` covers one label under example.com) answers for ``name``."""
+    if cert_name.startswith("*."):
+        return name.count(".") == cert_name.count(".") and name.endswith(cert_name[1:])
+    return cert_name == name
+
+
 def check_certificates(host: Host, sites: list[NginxSite], lineages: list[Lineage],
                        now: datetime | None = None) -> list[Check]:
     now = now or datetime.now(timezone.utc)
@@ -109,7 +116,9 @@ def check_certificates(host: Host, sites: list[NginxSite], lineages: list[Lineag
                                 "certbot fails on it at every run.", retire, "cert-retire", lin.name))
             continue
         used = (lin.params.get("fullchain") or f"{live}/fullchain.pem") in used_paths or any(
-            d in served for d in lin.domains)
+            _covers(d, n) for d in lin.domains for n in served)
+        if lin.name.startswith("mas-wildcard-"):  # asked for on purpose (mas cert wildcard), also mounted by services
+            used = True
         if not host.is_symlink(cert_path):
             checks.append(Check("error", "certificates", f"{lin.name}: broken certbot lineage",
                                 f"{cert_path} should be a symlink to ../../archive; certbot skips this "
