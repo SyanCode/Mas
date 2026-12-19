@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import time
 from collections.abc import Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -40,7 +39,6 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
              backup: gl_mod.OmnibusBackup | None = None) -> Callable:
     """Returns the ``gitlab()`` factory (None while no GitLab is connected)."""
     cache: dict = {}
-    seen: dict[str, float] = {}
 
     def gitlab() -> gl_mod.GitLab | None:
         try:
@@ -199,13 +197,9 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
         keys = [f"body:{hashlib.sha256(bytes(body)).hexdigest()}"]
         if delivery:
             keys.append(f"{delivery}:{request.headers.get('x-gitlab-event', '')}")
-        if any(k in seen for k in keys):
+        # Kept in the database for a week: a delivery replayed after a restart would deploy an older commit again.
+        if db.seen_before([f"gitlab-hook:{k}" for k in keys], 7 * 86400):
             raise HTTPException(409, "delivery already processed")
-        for k in keys:
-            seen[k] = time.time()
-        if len(seen) > 4000:
-            for k in sorted(seen, key=seen.get)[:2000]:
-                seen.pop(k, None)
         event = request.headers.get("x-gitlab-event", "")
         if event == "Push Hook":
             push = gl_mod.push_event(payload)

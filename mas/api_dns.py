@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import time
 from collections.abc import Callable
@@ -179,6 +180,23 @@ def register(
             "used_by": used_by_app or conflict,
         }
 
+    async def token_new_name_only(s, zone: str, subdomain: str) -> None:
+        """An API token only writes names that have no record yet. Adding an AAAA beside an A served elsewhere (or
+        a TXT proof beside a site's records) takes the name over as surely as replacing it: IPv6 visitors, and a
+        certificate authority checking over IPv6, would reach whoever the token holder points it to."""
+        if s.token_id is None:
+            return
+        zone, provider = await asyncio.to_thread(provider_for, zone)
+        try:
+            sub = validate_record_name(subdomain)
+        except DnsError as exc:
+            raise HTTPException(400, str(exc)) from None
+        found = await asyncio.to_thread(dns_call, provider.records, zone, sub, WRITABLE_TYPES)
+        if found:
+            kinds = ", ".join(sorted({r["type"] for r in found}))
+            raise HTTPException(403, f"{fqdn(zone, sub)} already has {kinds} records: an API token only writes names "
+                                     "that have none yet (change this one from the dashboard)")
+
     async def create_records(zone: str, subdomain: str, overwrite: bool) -> dict:
         zone, provider = await asyncio.to_thread(provider_for, zone)
         ipv4, ipv6 = ips()
@@ -190,6 +208,9 @@ def register(
 
     @app.post("/api/dns/records")
     async def records(body: RecordBody, s=Depends(current_session)) -> dict:
+        if s.token_id is not None and body.overwrite:
+            raise HTTPException(403, "an API token adds records, it never replaces them: overwrite from the dashboard")
+        await token_new_name_only(s, body.zone, body.subdomain)
         result = await create_records(body.zone, body.subdomain, body.overwrite)
         db.audit(s.username, "dns-record", True,
                  detail=f"{result['domain']} ({result['provider']}): {'; '.join(result['changes'])}")
@@ -230,6 +251,10 @@ def register(
                                          "dashboard")
             if body.subdomain.strip().lower().split(".")[0] == "_acme-challenge":
                 raise HTTPException(403, "an API token cannot write certificate challenges")
+            if rtype in ("A", "AAAA") and ipaddress.ip_address(target) not in {
+                    ipaddress.ip_address(ip) for ip in ips() if ip}:
+                raise HTTPException(403, "an API token points names at this server only")
+            await token_new_name_only(s, body.zone, body.subdomain)
         result = await asyncio.to_thread(dns_call, set_record, provider, zone, body.subdomain, rtype, target,
                                          body.overwrite)
         db.audit(s.username, "dns-record", True,
@@ -261,6 +286,7 @@ def register(
             raise HTTPException(403, "an API token cannot replace the records of a name: overwrite from the dashboard")
         changes: list[str] = []
         if body.zone:
+            await token_new_name_only(s, body.zone, body.subdomain)
             changes = (await create_records(body.zone, body.subdomain, body.overwrite))["changes"]
         aliases = aliases_for(db, app_id, name, json.loads(target.get("aliases") or "[]"), old_domain=target["domain"])
         db.update_app(app_id, domain=name, aliases=json.dumps(aliases) if aliases else None)

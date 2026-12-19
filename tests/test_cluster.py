@@ -430,3 +430,19 @@ def test_old_servers_get_a_bearer_until_they_answer_sealed(tmp_path):
     calls.clear()
     assert a.get("/api/cluster").json()["servers"][0]["error"]
     assert calls == ["MasSeal"]
+
+
+def test_nonces_outlive_a_restart(tmp_path):
+    db = Database(tmp_path / "mas.db")
+    now = time.time()
+    assert clusterseal._Nonces(store=db.seen_before).fresh("n" * 24, now)
+    # a new process (empty memory) still refuses a nonce already used: no replay just after a restart
+    assert not clusterseal._Nonces(store=db.seen_before).fresh("n" * 24, now)
+    assert clusterseal._Nonces(store=db.seen_before).fresh("m" * 24, now)
+
+
+def test_seen_before_keeps_each_duration(tmp_path):
+    db = Database(tmp_path / "mas.db")
+    assert not db.seen_before(["long"], 7 * 86400)
+    assert not db.seen_before(["short"], -1)  # already expired: forgotten at the next call
+    assert not db.seen_before(["short"], 60) and db.seen_before(["long"], 1)

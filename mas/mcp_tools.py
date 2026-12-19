@@ -53,8 +53,9 @@ Tools to operate a self-hosted Debian + nginx server through Mas (https://github
   with `domain_status`.
 - DNS without an app (a mail server name, a DKIM or SPF record, a verification TXT): `dns_zones` lists the
   zones of the connected registrars and this server's IPs, `dns_records` reads one name, `set_dns_record`
-  writes A, AAAA, CNAME or TXT (never deletes). Read the name first and show the user the change; replacing
-  a record (`overwrite`) needs their yes.
+  writes A, AAAA, CNAME or TXT on a name that has no record yet (A/AAAA to this server only, never deletes).
+  A name that already has records, or a record to replace, is changed by the user in the dashboard: give them
+  the record to set.
 """
 
 
@@ -420,9 +421,8 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
                              subdomain: str = "", target: str | None = None, overwrite: bool = False) -> dict:
         """Create or change one DNS record on a connected zone, with no app needed. `target`: the IP for A/AAAA
         (empty = this server's IP), a host name for CNAME, the text for TXT. Nothing is ever deleted.
-        A, AAAA and CNAME hold one value per name: a different one is only replaced with `overwrite`.
-        TXT values are added beside the others, except one SPF / DMARC / DKIM (`v=…`) record per name,
-        replaced only with `overwrite`. Ask the user before using `overwrite`."""
+        From here (an API token) only a name with no record yet is written, and A/AAAA only to this server's
+        IPs; `overwrite` is refused. Anything else the user sets in the dashboard."""
         body = {"zone": zone, "subdomain": subdomain, "type": type, "overwrite": overwrite}
         if target:
             body["target"] = target

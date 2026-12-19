@@ -302,8 +302,8 @@ The agent then deploys with `deploy_app`.
 - **DNS**: through a connected registrar, records are added, never deleted; for an app, a name that
   points elsewhere, a CNAME, a domain used by another app or served by another nginx site is refused.
   `set_dns_record` writes one A, AAAA, CNAME or TXT record with no app (a mail server name, SPF, DKIM,
-  DMARC, a verification): TXT values are added beside the others, and a record is replaced only with
-  `overwrite` (one SPF / DMARC / DKIM per name).
+  DMARC, a verification) on a name that has no record yet, A/AAAA to this server's IPs only; a name that
+  already has records, and any replacement (`overwrite`), is changed in the dashboard.
   Without a connected registrar, `create_app` returns the records to create (like Vercel) and
   `domain_status` checks them; the certificate comes with the first deploy once the name resolves.
 - Never through MCP: secrets, deleting an app, a domain or a DNS record, adopting or replacing an

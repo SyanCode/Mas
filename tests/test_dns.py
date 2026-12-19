@@ -485,3 +485,37 @@ def test_tokens_add_records_but_never_replace_them(api):
     assert r.status_code == 200, r.text  # a new record is fine
     r = client.post("/api/apps/web/domain", json={"zone": "sxn.fr", "subdomain": "shop", "overwrite": True}, headers=th)
     assert r.status_code == 403 and db.get_app("web")["domain"] in (None, "")
+
+
+def test_tokens_never_take_over_a_name_that_has_records(api):
+    client, db, fake, queued, h = api
+    connect(client, h)
+    db.set_setting(IPV4_KEY, IP)
+    fake.add("sxn.fr", "mail", "A", "8.8.4.4")  # the mail server, hosted elsewhere
+    fake.add("sxn.fr", "", "A", "8.8.4.4")
+    token = auth.new_api_token()
+    db.create_api_token("ci", auth.hash_token(token), db.get_user("admin")["id"], "write", None)
+    th = {"Authorization": f"Bearer {token}"}
+    client.cookies.clear()
+    before = {k: dict(v) for k, v in fake.records.items()}
+    # replacing it through the records route of an app domain
+    r = client.post("/api/dns/records", json={"zone": "sxn.fr", "subdomain": "mail", "overwrite": True}, headers=th)
+    assert r.status_code == 403
+    r = client.post("/api/dns/records", json={"zone": "sxn.fr", "subdomain": "mail"}, headers=th)
+    assert r.status_code == 403 and "already has A" in r.json()["detail"]
+    # an AAAA beside the A (IPv6 visitors and a certificate check over IPv6 would go there), a TXT proof
+    for body in ({"type": "AAAA", "target": "2a00:1450:4007::66"}, {"type": "TXT", "target": "google-site-verification=x"}):
+        r = client.post("/api/dns/record", json={"zone": "sxn.fr", "subdomain": "mail", **body}, headers=th)
+        assert r.status_code == 403, (body, r.text)
+    r = client.post("/api/dns/record", json={"zone": "sxn.fr", "subdomain": "", "type": "TXT", "target": "v=spf1 -all"},
+                    headers=th)
+    assert r.status_code == 403
+    # a new name, but pointed at someone else's server
+    r = client.post("/api/dns/record", json={"zone": "sxn.fr", "subdomain": "new", "type": "A", "target": "8.8.8.8"},
+                    headers=th)
+    assert r.status_code == 403 and "this server" in r.json()["detail"]
+    assert fake.records == before
+    # a new name pointed here, or a DKIM key on its own name: fine
+    assert client.post("/api/dns/record", json={"zone": "sxn.fr", "subdomain": "new", "type": "A"}, headers=th).status_code == 200
+    dkim = {"zone": "sxn.fr", "subdomain": "mail._domainkey", "type": "TXT", "target": "v=DKIM1; k=rsa; p=MIIB"}
+    assert client.post("/api/dns/record", json=dkim, headers=th).status_code == 200

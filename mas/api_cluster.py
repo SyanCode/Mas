@@ -62,7 +62,7 @@ class CopyBody(BaseModel):
 def register(app: FastAPI, *, db: Database, current_session: Callable | None, cluster: Cluster,
              deployer: Deployer) -> None:
     # Calls from the primary are signed and encrypted (mas.clusterseal): the token never crosses the network.
-    app.add_middleware(SealMiddleware, lookup=db.cluster_token_hash)
+    app.add_middleware(SealMiddleware, lookup=db.cluster_token_hash, store=db.seen_before)
 
     def call(fn, *args):
         try:

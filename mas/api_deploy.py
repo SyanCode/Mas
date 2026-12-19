@@ -384,7 +384,6 @@ def register(
                 break
         return found
 
-    seen_deliveries: dict[str, float] = {}
 
     @app.post("/api/github/webhook")
     async def github_webhook(request: Request) -> dict:
@@ -401,14 +400,9 @@ def register(
         # the body only), so a replay could drop or change it: the body itself is remembered too.
         delivery = request.headers.get("x-github-delivery", "")
         digest = "body:" + hashlib.sha256(body).hexdigest()
-        if digest in seen_deliveries or (delivery and delivery in seen_deliveries):
+        # Kept in the database for a week, so a restart does not open a window for replays.
+        if db.seen_before([f"github-hook:{k}" for k in (digest, delivery) if k], 7 * 86400):
             raise HTTPException(409, "delivery already processed")
-        for key in (digest, delivery):
-            if key:
-                seen_deliveries[key] = time.time()
-        if len(seen_deliveries) > 4000:
-            for key in sorted(seen_deliveries, key=seen_deliveries.get)[:2000]:
-                seen_deliveries.pop(key, None)
         event = request.headers.get("x-github-event", "")
         try:
             payload = json.loads(body)

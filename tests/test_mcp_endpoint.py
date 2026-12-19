@@ -275,9 +275,11 @@ def test_mcp_dns_tools_need_no_app(tmp_path):
         assert done["domain"] == "srv.sxn.fr" and "created" in done["changes"][0]
         listed = data(call(anon, read, "dns_records", {"zone": "sxn.fr", "subdomain": "srv"}))
         assert listed["records"] == [{"type": "A", "target": "93.184.216.34"}]
-        args = {"zone": "sxn.fr", "subdomain": "srv", "type": "A", "target": "1.2.3.4"}
-        clash = call(anon, write, "set_dns_record", args)
-        assert clash["isError"] and "points-elsewhere" in clash["content"][0]["text"]
+        args = {"zone": "sxn.fr", "subdomain": "srv", "type": "TXT", "target": "google-site-verification=x"}
+        clash = call(anon, write, "set_dns_record", args)  # a name that has records is changed in the dashboard
+        assert clash["isError"] and "already has A" in clash["content"][0]["text"]
+        elsewhere = call(anon, write, "set_dns_record", {"zone": "sxn.fr", "subdomain": "x", "type": "A", "target": "1.2.3.4"})
+        assert elsewhere["isError"] and "this server only" in elsewhere["content"][0]["text"]
 
 
 def test_mcp_token_limited_to_an_app(env):

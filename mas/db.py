@@ -317,6 +317,10 @@ CREATE TABLE IF NOT EXISTS shares (          -- hosted files with a download lin
     created_at REAL NOT NULL,
     created_by TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS seen_once (       -- signed calls and webhook deliveries already used (anti-replay)
+    key TEXT PRIMARY KEY,
+    until REAL NOT NULL                       -- forgotten after this time (each kind keeps its own duration)
+);
 CREATE TABLE IF NOT EXISTS projects (        -- several apps (repositories) deployed together (mas.projects)
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -1234,6 +1238,17 @@ class Database:
         with self.tx() as c:
             row = c.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
         return row["value"] if row else None
+
+    def seen_before(self, keys: list[str], ttl: float) -> bool:
+        """True if one of ``keys`` was recorded in the last ``ttl`` seconds; else they all are, now. Kept in the
+        database so that a captured call cannot be replayed just after a restart."""
+        now = time.time()
+        with self.tx() as c:
+            c.execute("DELETE FROM seen_once WHERE until < ?", (now,))
+            if any(c.execute("SELECT 1 FROM seen_once WHERE key = ?", (k,)).fetchone() for k in keys):
+                return True
+            c.executemany("INSERT OR REPLACE INTO seen_once (key, until) VALUES (?, ?)", [(k, now + ttl) for k in keys])
+        return False
 
     def set_setting(self, key: str, value: str | None) -> None:
         with self.tx() as c:

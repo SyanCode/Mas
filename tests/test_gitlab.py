@@ -238,6 +238,7 @@ def test_connect_webhook_deploy_and_merge_request_preview(api, monkeypatch):
     out = client.post("/api/gitlab/webhook", json=push, headers=head).json()
     assert out["deployed"] == ["web"] and enqueued[-1] == ("web", "push", "gitlab:ann", "a" * 40)
     assert client.post("/api/gitlab/webhook", json=push, headers=head).status_code == 409
+    assert db.seen_before(["gitlab-hook:u1:Push Hook"], 1)  # remembered in the database: refused after a restart too
     assert client.post("/api/gitlab/webhook", json=push, headers={**head, "X-Gitlab-Event-UUID": "other"}).status_code == 409
     no_id = {k: v for k, v in head.items() if k != "X-Gitlab-Event-UUID"}
     assert client.post("/api/gitlab/webhook", json=push, headers=no_id).status_code == 409  # same body: same delivery

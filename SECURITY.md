@@ -573,3 +573,10 @@ Found by an internal review and fixed:
     aliases.
   - Known limit: a cluster join token is stored as its SHA-256, which also keys the signed calls; reading a
     server's `mas.db` lets one drive that server, as reading its `secret.key` already does. Protect backups.
+  - **Replays just after a restart**: the GitHub and GitLab webhook deliveries and the nonces of signed cluster
+    calls were remembered in memory only, so a captured one could be sent again right after Mas restarted. They
+    are now kept in the database (a week for webhooks, ten minutes for cluster calls).
+  - **A write API token could take a domain name over through DNS**: `POST /api/dns/records` let it replace any
+    A/AAAA record, and `POST /api/dns/record` let it add an AAAA beside an A served elsewhere (IPv6 visitors and a
+    certificate authority checking over IPv6 then reach the token holder) or a verification TXT on a used name.
+    A token now writes only names that have no record yet, A/AAAA only to this server's IPs, never with overwrite.

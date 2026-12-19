@@ -65,16 +65,19 @@ def open_payload(token_hash: str, payload):
 class _Nonces:
     """Nonces seen in the last SKEW*2 seconds (bounded)."""
 
-    def __init__(self, size: int = 50_000) -> None:
+    def __init__(self, size: int = 50_000, store: Callable[[list[str], float], bool] | None = None) -> None:
         self.seen: OrderedDict[str, float] = OrderedDict()
         self.size = size
         self.lock = threading.Lock()
+        self.store = store  # Database.seen_before: the nonces outlive a restart (else replayable just after one)
 
     def fresh(self, nonce: str, now: float) -> bool:
         with self.lock:
             while self.seen and (len(self.seen) >= self.size or next(iter(self.seen.values())) < now - 2 * SKEW):
                 self.seen.popitem(last=False)
             if nonce in self.seen:
+                return False
+            if self.store is not None and self.store([f"cluster-nonce:{nonce}"], 2 * SKEW + 60):
                 return False
             self.seen[nonce] = now
             return True
@@ -85,8 +88,9 @@ class SealMiddleware:
     request with the token's hash (``x-mas-peer``), and seals the answer. Anything else passes untouched, minus
     a forged ``x-mas-peer``."""
 
-    def __init__(self, app, lookup: Callable[[str], str | None]) -> None:
-        self.app, self.lookup, self.nonces = app, lookup, _Nonces()
+    def __init__(self, app, lookup: Callable[[str], str | None],
+                 store: Callable[[list[str], float], bool] | None = None) -> None:
+        self.app, self.lookup, self.nonces = app, lookup, _Nonces(store=store)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
