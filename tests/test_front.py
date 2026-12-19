@@ -7,7 +7,7 @@ from test_deploy import SHA1, deploy_once, env  # noqa: F401 - the deploy fixtur
 
 from mas import templates
 from mas.front import (CADDY_IMPORT, CADDYFILE, REALIP_PATH, Front, FrontError, apache_site, behind,
-                       blocking_sites, caddy_site, outdated_files, switch)
+                       blocking_sites, caddy_site, outdated_files, stock_default, switch)
 
 DASHBOARD = "server {\n    listen 443 ssl;\n    server_name mas.example.com;\n}\n"
 
@@ -183,3 +183,73 @@ def test_health_watches_the_front_server(tmp_path):
                       "stderr": "AH00526: Syntax error on line 3"}}
     titles = [c.title for c in check_front(host, front, front.get(), [ListeningSocket(80, "0.0.0.0", "apache2", [5])])]
     assert titles == ["Apache configuration test fails"]
+
+
+DEBIAN_DEFAULT = """##
+# You should look at the following URL's in order to grasp a solid understanding
+##
+server {
+\tlisten 80 default_server;
+\tlisten [::]:80 default_server;
+\t# SSL configuration
+\t# listen 443 ssl default_server;
+\troot /var/www/html;
+\t# Add index.php to the list if you are using PHP
+\tindex index.html index.htm index.nginx-debian.html;
+\tserver_name _;
+\tlocation / {
+\t\t# First attempt to serve request as file
+\t\ttry_files $uri $uri/ =404;
+\t}
+}
+"""
+
+
+def test_the_distribution_welcome_site_is_recognised():
+    assert stock_default(DEBIAN_DEFAULT)
+    assert stock_default("server {\n    listen 80 default_server;\n    listen [::]:80 default_server;\n"
+                         "    location / {\n        return 404;\n    }\n}\n".replace("location / {\n        return 404;\n    }",
+                                                                                      "return 404;"))  # Alpine
+    for edited in (DEBIAN_DEFAULT.replace("server_name _;", "server_name shop.example.com;"),
+                   DEBIAN_DEFAULT.replace("try_files $uri $uri/ =404;", "proxy_pass http://127.0.0.1:3000;"),
+                   DEBIAN_DEFAULT.replace("root /var/www/html;", "root /srv/shop;"), ""):
+        assert not stock_default(edited)
+
+
+def test_switching_takes_the_welcome_site_out_and_keeps_its_file(env):  # noqa: F811
+    host = env["host"]
+    real = host.real("/etc/nginx/sites-available/default")
+    import os
+    os.makedirs(os.path.dirname(real), exist_ok=True)
+    with open(real, "w") as f:
+        f.write(DEBIAN_DEFAULT)
+    link = host.real("/etc/nginx/sites-enabled/default")
+    os.makedirs(os.path.dirname(link), exist_ok=True)
+    if os.path.lexists(link):
+        os.remove(link)
+    os.symlink(real, link)
+    from mas.front import disable_stock, stock_sites
+    assert "/etc/nginx/sites-enabled/default" in stock_sites(host)
+    assert not any("sites-enabled/default" in b for b in blocking_sites(host))
+    assert "sites-available" in disable_stock(host, "/etc/nginx/sites-enabled/default")
+    assert not os.path.lexists(link) and os.path.exists(real)
+
+
+def test_apache_modules_are_enabled_and_a_refused_sample_changes_nothing(env):  # noqa: F811
+    host = env["host"]
+    host.makedirs("/etc/apache2/sites-enabled")
+    calls = []
+    real_run = host.run
+
+    def run(argv, **kw):
+        calls.append(argv)
+        if argv[0] in ("apachectl", "apache2ctl"):
+            from mas.host import CommandResult
+            return CommandResult(1, "", "Invalid command 'RequestHeader'")
+        return real_run(argv, **kw)
+    host.run = run
+    front = Front(host, env["db"])
+    with pytest.raises(FrontError, match="refuses the sites Mas would write"):
+        front.prepare("apache", 8088)
+    assert ["a2enmod", "headers"] in calls and ["a2enmod", "proxy_http"] in calls
+    assert not host.exists("/etc/apache2/sites-enabled/mas-preflight.conf")  # the sample is gone

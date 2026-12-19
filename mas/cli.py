@@ -1490,6 +1490,7 @@ def front(
     port: Annotated[int, typer.Option(help="Local port of nginx behind the front server.")] = 8088,
 ) -> None:
     """Put nginx behind Caddy or Apache (they keep ports 80/443 and HTTPS), or give it the web ports back."""
+    from mas.deploy import DeployError
     from mas.front import Front, FrontError, switch
     env: Env = ctx.obj
     current = Front(env.host, env.db).get()
@@ -1507,7 +1508,7 @@ def front(
     try:
         done = switch(deployer.front, deployer, application.state.supabase_manager, None if server == "off" else server,
                       port, env.config.port, log=console.print)
-    except FrontError as exc:
+    except (FrontError, DeployError) as exc:
         fail(str(exc))
     for line in done:
         console.print(f"  [green]✓[/] {line}")

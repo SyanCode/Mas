@@ -127,6 +127,34 @@ class Front:
             server=server, header="" if cdn else "real_ip_header X-Forwarded-For;\n"))
         return cfg
 
+    APACHE_MODULES = ("proxy", "proxy_http", "proxy_wstunnel", "headers", "ssl")
+
+    def prepare(self, server: str, port: int) -> None:
+        """Before anything moves: the modules Apache needs are on (Debian, Ubuntu and openSUSE ship them off), and a
+        sample site of Mas passes the front server's own check. A refusal here leaves every site where it was."""
+        if server == "apache" and self.host.is_dir("/etc/apache2"):  # Fedora / RHEL / Arch load them by default
+            for module in self.APACHE_MODULES:  # one by one: openSUSE's a2enmod takes a single name
+                res = self.host.run(["a2enmod", module], timeout=60)
+                if res is not None and not res.ok and module != "ssl":  # ssl: only once a certificate exists
+                    raise FrontError(f"Apache's module {module} could not be enabled (a2enmod {module}): "
+                                     + ((res.stderr or res.stdout) or "")[-400:])
+        folder = CADDY_DIR if server == "caddy" else self._apache_dir()
+        if not folder:
+            raise FrontError(f"{server} is not installed here")
+        sample = f"{folder}/{'mas-preflight.caddy' if server == 'caddy' else 'mas-preflight.conf'}"
+        content = caddy_site(["mas-preflight.invalid"], port) if server == "caddy" \
+            else apache_site(["mas-preflight.invalid"], port, None)
+        if server == "caddy":
+            self._ensure_import()
+        self.host.makedirs(folder)
+        self.host.write_text(sample, content, mode=0o644)
+        try:
+            ok, detail = self._test(server)
+        finally:
+            self.host.remove(sample)
+        if not ok:
+            raise FrontError(f"{server} refuses the sites Mas would write, nothing was changed:\n{detail}")
+
     # -- the front server's files ----------------------------------------------------------------------
 
     def _apache_dir(self) -> str | None:
@@ -250,14 +278,54 @@ def _ours(path: str) -> bool:
     return name.startswith("mas-") or path in DASHBOARD_FILES or name == "mas.conf"
 
 
+# The welcome page a distribution's nginx package enables (Debian / Ubuntu sites-enabled/default, Alpine's
+# http.d/default.conf): a site of nobody, which would otherwise stop nginx from going behind the front server.
+_STOCK_STATEMENTS = re.compile(
+    r"listen (?:\[::\]:)?80(?: default_server)?(?: ipv6only=on)?;|root (?:/var/www/html|/usr/share/nginx/html|/var/www/localhost/htdocs);"
+    r"|index [\w. -]+;|server_name (?:_|localhost);|location / \{ try_files \$uri \$uri/ =404; \}|location / \{ \}"
+    r"|location = /404\.html \{ (?:internal; )?\}|return 404;|error_page 404 /404\.html;")
+
+
+def stock_default(text: str) -> bool:
+    """True for a file holding nothing but a distribution's default welcome site."""
+    flat = " ".join(re.sub(r"#[^\n]*", "", text or "").replace("{", " { ").replace("}", " } ").split())
+    flat = flat.replace(" ;", ";")
+    rest = _STOCK_STATEMENTS.sub("", flat)
+    return bool(flat) and " ".join(rest.split()) == "server { }"
+
+
+def stock_sites(host: Host) -> list[str]:
+    """Enabled files that only hold the distribution's welcome site."""
+    out = []
+    for folder in ("/etc/nginx/sites-enabled", "/etc/nginx/http.d", "/etc/nginx/conf.d"):
+        for name in host.listdir(folder) or []:
+            path = f"{folder}/{name}"
+            if not _ours(path) and (folder.endswith("sites-enabled") or name.endswith(".conf")) \
+                    and stock_default(host.read_text(path) or ""):
+                out.append(path)
+    return sorted(out)
+
+
+def disable_stock(host: Host, path: str) -> str:
+    """Take a welcome site out of nginx without losing it: the link of sites-enabled is removed (the file stays in
+    sites-available), a file elsewhere is renamed ``<name>.mas-off``."""
+    if host.readlink(path) is not None:
+        host.remove(path)
+        return f"disabled nginx's welcome site ({path}; its file stays in sites-available)"
+    host.rename(path, path + ".mas-off")
+    return f"disabled nginx's welcome site ({path} → {path}.mas-off)"
+
+
 def blocking_sites(host: Host) -> list[str]:
     """nginx sites that are not Mas's and listen on 80 or 443: behind a front server nginx cannot keep them."""
     from mas.collectors import ScanContext
     from mas.collectors.nginx import collect
+    stock = set(stock_sites(host))
     out = []
     for site in collect(ScanContext(host)):
-        if set(site.ports) & {80, 443} and not all(_ours(f) for f in site.files):
-            out.append(f"{site.primary_name or '(default)'} ({', '.join(f for f in site.files if not _ours(f))})")
+        files = [f for f in site.files if not _ours(f) and f not in stock]
+        if set(site.ports) & {80, 443} and files:
+            out.append(f"{site.primary_name or '(default)'} ({', '.join(files)})")
     return out
 
 
@@ -291,6 +359,9 @@ def switch(front: Front, deployer, supabase, server: str | None, port: int, mas_
         if blocking:
             raise FrontError("nginx also serves sites that are not apps of Mas on ports 80/443: "
                              f"{'; '.join(blocking)}. Move them to apps of Mas (or to {server}) first.")
+        front.prepare(server, port)
+        for path in stock_sites(front.host):
+            done.append(disable_stock(front.host, path))
     before = front.get()
     old_files = front.own_files() if before else set()
     front.configure(server, port, mas_port)
