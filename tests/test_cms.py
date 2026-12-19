@@ -802,3 +802,23 @@ def test_a_page_file_is_content_never_a_project_file():
         raw["pages"][0]["file"] = name
         with pytest.raises(CmsError, match="project file"):
             parse_schema(json.dumps(raw))
+
+
+def test_an_invite_survives_a_username_taken_at_the_same_moment(env, monkeypatch):
+    import sqlite3
+    client, db, _ = env
+    csrf = login(client)
+    token = client.post("/api/invites", json={"apps": ["site"]}, headers={"x-csrf-token": csrf}).json()["path"].split("invite=")[1]
+    client.post("/api/logout", headers={"x-csrf-token": csrf})
+    client.cookies.clear()
+    real = db.create_user
+
+    def raced(*a, **k):  # another sign-up took the name between the check and the insert
+        raise sqlite3.IntegrityError("UNIQUE constraint failed: users.username")
+
+    monkeypatch.setattr(db, "create_user", raced)
+    body = {"username": "acme", "password": "a long enough password", "invite": token}
+    assert client.post("/api/signup", json=body).status_code == 409
+    monkeypatch.setattr(db, "create_user", real)
+    assert client.get("/api/signup", params={"invite": token}).json()["invite"] is True  # still usable
+    assert client.post("/api/signup", json={**body, "username": "acme2"}).status_code == 200

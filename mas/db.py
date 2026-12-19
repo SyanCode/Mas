@@ -745,6 +745,11 @@ class Database:
                              (_now(), username, invite["id"])).rowcount
         return invite if done else None
 
+    def release_invite(self, invite_id: int) -> None:
+        """Usable again: the account it was used for could not be created."""
+        with self.tx() as c:
+            c.execute("UPDATE invites SET used_at = NULL, used_by = NULL WHERE id = ?", (invite_id,))
+
     def delete_invite(self, invite_id: int) -> bool:
         with self.tx() as c:
             return c.execute("DELETE FROM invites WHERE id = ? AND used_at IS NULL", (invite_id,)).rowcount > 0

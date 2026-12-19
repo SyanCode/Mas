@@ -7,6 +7,7 @@ import functools
 import hmac
 import json
 import logging
+import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -813,7 +814,12 @@ def create_app(
             if invite is None:
                 raise HTTPException(403, "this invitation link was already used or has expired")
         role = invite["role"] if invite else "editor"
-        user_id = db.create_user(username, auth.hash_password(body.password), role=role)
+        try:
+            user_id = db.create_user(username, auth.hash_password(body.password), role=role)
+        except sqlite3.IntegrityError:  # taken by a sign-up at the same moment: the invitation stays usable
+            if invite is not None:
+                db.release_invite(invite["id"])
+            raise HTTPException(409, "this username is taken") from None
         if invite and invite.get("access") is not None:  # permissions chosen site by site
             db.set_user_access(user_id, {a: p for a, p in invite["access"].items() if db.get_app(a)})
         elif invite:
