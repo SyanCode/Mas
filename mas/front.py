@@ -153,7 +153,10 @@ class Front:
         finally:
             self.host.remove(sample)
         if not ok:
-            raise FrontError(f"{server} refuses the sites Mas would write, nothing was changed:\n{detail}")
+            hint = ("\nApache's own ssl.conf points to a certificate made at its first start: start it once "
+                    "(systemctl start httpd) or run /usr/libexec/httpd-ssl-gencerts, then try again."
+                    if "localhost.crt" in detail else "")
+            raise FrontError(f"{server} refuses the sites Mas would write, nothing was changed:\n{detail}{hint}")
 
     # -- the front server's files ----------------------------------------------------------------------
 
@@ -283,7 +286,9 @@ def _ours(path: str) -> bool:
 _STOCK_STATEMENTS = re.compile(
     r"listen (?:\[::\]:)?80(?: default_server)?(?: ipv6only=on)?;|root (?:/var/www/html|/usr/share/nginx/html|/var/www/localhost/htdocs);"
     r"|index [\w. -]+;|server_name (?:_|localhost);|location / \{ try_files \$uri \$uri/ =404; \}|location / \{ \}"
-    r"|location = /404\.html \{ (?:internal; )?\}|return 404;|error_page 404 /404\.html;")
+    r"|location = /404\.html \{ (?:internal; )?\}|return 404;|error_page 404 /404\.html;"
+    r"|include /etc/nginx/default\.d/\*\.conf;|error_page 500 502 503 504 /50x\.html;|location = /50x\.html \{ \}")
+NGINX_CONF = "/etc/nginx/nginx.conf"
 
 
 def stock_default(text: str) -> bool:
@@ -294,9 +299,41 @@ def stock_default(text: str) -> bool:
     return bool(flat) and " ".join(rest.split()) == "server { }"
 
 
+def server_blocks(text: str) -> list[tuple[int, int]]:
+    """(start, end) of every ``server { … }`` block of an nginx file (comments skipped)."""
+    out, i = [], 0
+    for m in re.finditer(r"(?m)^[ \t]*server[ \t]*\{", text):
+        if m.start() < i:
+            continue
+        depth, j = 0, m.end() - 1
+        while j < len(text):
+            c = text[j]
+            if c == "#":
+                j = text.find("\n", j)
+                if j < 0:
+                    break
+            elif c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    out.append((m.start(), j + 1))
+                    i = j + 1
+                    break
+            j += 1
+    return out
+
+
+def stock_main(host: Host) -> bool:
+    """nginx.conf of Fedora / RHEL / Rocky / Amazon Linux: its only server blocks are the welcome site."""
+    text = host.read_text(NGINX_CONF) or ""
+    blocks = server_blocks(text)
+    return bool(blocks) and all(stock_default(text[a:b]) for a, b in blocks)
+
+
 def stock_sites(host: Host) -> list[str]:
     """Enabled files that only hold the distribution's welcome site."""
-    out = []
+    out = [NGINX_CONF] if stock_main(host) else []
     for folder in ("/etc/nginx/sites-enabled", "/etc/nginx/http.d", "/etc/nginx/conf.d"):
         for name in host.listdir(folder) or []:
             path = f"{folder}/{name}"
@@ -309,6 +346,20 @@ def stock_sites(host: Host) -> list[str]:
 def disable_stock(host: Host, path: str) -> str:
     """Take a welcome site out of nginx without losing it: the link of sites-enabled is removed (the file stays in
     sites-available), a file elsewhere is renamed ``<name>.mas-off``."""
+    if path == NGINX_CONF:  # the block is commented out in place, the file as it was kept beside it
+        text = host.read_text(path) or ""
+        host.write_text(f"{path}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}", text, mode=0o644)
+        for a, b in reversed(server_blocks(text)):
+            commented = "\n".join("#" + line for line in text[a:b].splitlines())
+            text = text[:a] + "# The distribution's welcome site, taken out by `mas front` (nginx listens behind it):\n" \
+                + commented + text[b:]
+        host.write_text(path, text, mode=0o644)
+        res = host.run(["nginx", "-t"], timeout=60)
+        if res is not None and not res.ok:
+            host.write_text(path, host.read_text(sorted(host.glob(f"{path}.mas-bak-*"))[-1]) or "", mode=0o644)
+            raise FrontError("nginx -t refused nginx.conf without its welcome site; it was put back: "
+                             + (res.stderr or "")[-400:])
+        return f"disabled nginx's welcome site in {path} (commented out; the file before is kept beside it)"
     if host.readlink(path) is not None:
         host.remove(path)
         return f"disabled nginx's welcome site ({path}; its file stays in sites-available)"

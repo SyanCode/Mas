@@ -253,3 +253,45 @@ def test_apache_modules_are_enabled_and_a_refused_sample_changes_nothing(env):  
         front.prepare("apache", 8088)
     assert ["a2enmod", "headers"] in calls and ["a2enmod", "proxy_http"] in calls
     assert not host.exists("/etc/apache2/sites-enabled/mas-preflight.conf")  # the sample is gone
+
+
+ROCKY_NGINX = """user nginx;
+events {
+    worker_connections 1024;
+}
+http {
+    include /etc/nginx/conf.d/*.conf;
+
+    server {
+        listen       80;
+        listen       [::]:80;
+        server_name  _;
+        root         /usr/share/nginx/html;
+
+        # Load configuration files for the default server block.
+        include /etc/nginx/default.d/*.conf;
+
+        error_page 404 /404.html;
+        location = /404.html {
+        }
+
+        error_page 500 502 503 504 /50x.html;
+        location = /50x.html {
+        }
+    }
+}
+"""
+
+
+def test_the_welcome_site_inside_nginx_conf_is_commented_out(env):  # noqa: F811
+    from mas.front import NGINX_CONF, disable_stock, stock_main, stock_sites
+    host = env["host"]
+    host.write_text(NGINX_CONF, ROCKY_NGINX)
+    assert stock_main(host) and NGINX_CONF in stock_sites(host)
+    assert "commented out" in disable_stock(host, NGINX_CONF)
+    text = host.read_text(NGINX_CONF)
+    assert "\n#    server {" in text and "include /etc/nginx/conf.d/*.conf;" in text and text.rstrip().endswith("}")
+    assert host.glob(f"{NGINX_CONF}.mas-bak-*")
+    # a server of someone's own in nginx.conf: left alone (and still blocks the switch)
+    host.write_text(NGINX_CONF, ROCKY_NGINX.replace("server_name  _;", "server_name  shop.example.com;"))
+    assert not stock_main(host)
