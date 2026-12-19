@@ -170,6 +170,7 @@ $ sudo mas backup restore <file>.enc [--key masbk1-…]  # restore a copy downlo
 $ mas backup decrypt <file>.enc -o <file>  # decrypt a copy (backup of Mas, GitLab or a service)
 $ sudo mas backup verify-remote   # download the last S3 copy, decrypt and check it
 
+$ sudo mas jobs <app> [--run NAME]  # scheduled jobs of an app: schedule, next run, last result; --run runs one now
 $ sudo mas front caddy|apache|off  # nginx behind Caddy or Apache, which keep ports 80/443 and HTTPS
 $ sudo mas economy on|off [--shrink]  # economy mode: memory limits and sleep of quiet apps, applied by themselves
 $ mas skills                    # the robot's skills (SEO checklist, not vibecoded, design, copy…)
@@ -754,6 +755,18 @@ on the next one. Spreading requests means the app must not keep state in memory 
 (sessions, uploads, caches): use the database or Supabase storage. Static and PHP sites are
 served by nginx directly and need none of this.
 
+### Scheduled jobs
+
+An app's page has **Scheduled jobs**: commands run on a schedule, like cron (`0 3 * * *`, `*/15 * * * *`,
+`@hourly`, `@daily`…, in the server's time), for example `npm run cron` or `.venv/bin/python manage.py
+clearsessions`. Each one runs as the app's own user, in its live release, with its variables (`PORT`, `MAS_APP` and
+`MAS_JOB` too), with a time limit (30 minutes by default). Mas runs them from its own clock, the same way on systemd
+and OpenRC: nothing is written to crontabs or timer units. A job still running when its next turn comes is skipped
+(and the skip is shown); the last 30 runs keep the end of their output, with the app's variables hidden; a failure
+is sent to the site's notifications (event *Deployment failed*). *Run now* starts one at once; `mas jobs <app>`
+lists them and `--run` runs one in the terminal. Jobs are set by a person: an API token can read them but not
+change or run them.
+
 ### While a site deploys
 
 On a first deployment the domain answers immediately with a **“Deploying…” page** (nginx placeholder
@@ -1251,6 +1264,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **DNS without an app**: read and write A, AAAA, CNAME and TXT records on any connected zone from the API and MCP (`dns_zones`, `dns_records`, `set_dns_record`), including `_dmarc` / `_domainkey` names; TXT values kept side by side, one SPF / DMARC / DKIM per name, nothing deleted.
 - [x] **Other systems**: OpenRC (Alpine, Gentoo, Artix) besides systemd: services detected, driven and logged, `systemctl` commands of Mas translated to `rc-service` / `rc-update`, Alpine installer with `/etc/init.d/mas`; Node, Next.js and Python apps deployed there under `supervise-daemon`; checked end to end on a real Alpine (install, deployment of two instances, nginx) and on a Fedora with systemd (install, sandboxed deployment, backup and restore); the dashboard update, swap files and the Claude Code install run there without `systemd-run`; log formats in `conf.d/00-mas-maps.conf`, read before the sites on every conf.d layout; no `[::]` listen on a server without IPv6; Podman besides Docker (its Docker-compatible socket and CLI); listening ports read from `/proc/net` when `ss` is missing; HAProxy and Traefik routes (file provider and container labels) give their apps a domain; `mas platform`, `GET /api/platform` and a *This server* card on the Health page say what works on the machine and how to get the rest.
 - [x] **Security review (December 2026)**: an API token can no longer join a server to the cluster or copy an app to one (both send secrets), change the SMTP server or a site's notification targets, upload or restore a CMS backup, change build or start commands (they run with the app's variables) or create an app outside `/api/agent/apps`; build logs hide the app's variables; restored site rules and maintenance states are checked again before reaching nginx; webhooks never reach a private address nor follow a redirect; `X-Real-IP` is believed only from the web server's own connection; the SMTP password is dropped when the server changes; Supabase Studio and previews refuse networks wider than /8; root never follows a symbolic link planted in a container's folder (game plugins, mail filters, runner configuration); read-only accounts and read tokens see the environment of ready-made services as `NAME=***`; a range request that serves the whole shared file uses up a download. The robot only takes plain app and service ids; the compliance audit, uptime checks and the SEO audit never follow a link or redirect to a private address; the SXN Mail import only reads a poste.io container. The browser audit runs Chromium as `nobody`, sandboxed when the kernel allows it, and away from private addresses.
+- [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 
 ## License

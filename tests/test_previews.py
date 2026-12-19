@@ -63,11 +63,26 @@ def test_variables_copied_only_when_asked(api):  # noqa: F811
 
 def test_a_bot_pull_request_never_gets_the_variables(api):  # noqa: F811
     client, db, queued, h, _ = setup(api)
-    client.put("/api/apps/web/previews", json={"enabled": True, "env": True, "max": 2}, headers=h)
     event = pr_event()
     event["pull_request"]["user"] = {"login": "dependabot[bot]", "type": "Bot"}
+    # off by default: a dependency update's install scripts would run here with no click
+    assert send(client, event)["previews"] == [] and db.get_app("web-pr7") is None and queued == []
+    assert client.get("/api/apps/web/previews").json()["bots"] is False
+    client.put("/api/apps/web/previews", json={"enabled": True, "env": True, "max": 2, "bots": True}, headers=h)
+    event = pr_event(action="reopened")
+    event["pull_request"]["user"] = {"login": "dependabot[bot]", "type": "Bot"}
     assert send(client, event)["previews"] == ["web-pr7"]
-    assert db.get_app("web-pr7")["env"] is None
+    assert db.get_app("web-pr7")["env"] is None  # and even then, never the variables
+    # a later change of the other settings keeps the choice
+    client.put("/api/apps/web/previews", json={"enabled": True, "max": 3}, headers=h)
+    assert client.get("/api/apps/web/previews").json()["bots"] is True
+
+
+def test_bots_are_known_by_type_or_name():
+    from mas.previews import is_bot
+    assert is_bot({"user": {"login": "renovate[bot]"}}) and is_bot({"user": {"login": "x", "type": "Bot"}})
+    assert is_bot({"user": {"login": "project_42_bot_1a2b"}})  # a GitLab project access token
+    assert not is_bot({"user": {"login": "alice", "type": "User"}}) and not is_bot({})
 
 
 def test_forks_drafts_and_limit(api):  # noqa: F811

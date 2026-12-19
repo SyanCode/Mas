@@ -8,6 +8,7 @@ import { AppDependenciesCard } from "@/components/Dependencies";
 import { DomainStatus } from "@/components/DomainStatus";
 import { DomainPicker, type DomainChoice } from "@/components/DomainPicker";
 import { Shell } from "@/components/Shell";
+import { JobsCard } from "@/components/JobsCard";
 import { MaintenanceCard } from "@/components/MaintenanceCard";
 import { StackCard } from "@/components/StackCard";
 import { TrafficStats } from "@/components/TrafficStats";
@@ -776,7 +777,7 @@ function CmsCard({ appId }: { appId: string }) {
   );
 }
 
-interface PreviewInfo { enabled: boolean; env: boolean; max: number; allow: string[]; your_ip: string | null; previews: { id: string; pr: number; domain: string; status: string | null }[] }
+interface PreviewInfo { enabled: boolean; env: boolean; bots: boolean; max: number; allow: string[]; your_ip: string | null; previews: { id: string; pr: number; domain: string; status: string | null }[] }
 
 function PreviewsCard({ app }: { app: App }) {
   const t = useT();
@@ -790,7 +791,7 @@ function PreviewsCard({ app }: { app: App }) {
     if (!info) return;
     setError("");
     try {
-      const r = await api<PreviewInfo>(url, { method: "PUT", body: { enabled: info.enabled, env: info.env, max: info.max, allow: info.allow, ...patch } });
+      const r = await api<PreviewInfo>(url, { method: "PUT", body: { enabled: info.enabled, env: info.env, bots: info.bots, max: info.max, allow: info.allow, ...patch } });
       setInfo((old) => (old ? { ...old, ...r } : r));
       setAllow(r.allow.join("\n"));
     } catch (err) {
@@ -813,6 +814,12 @@ function PreviewsCard({ app }: { app: App }) {
           <label className="flex items-start gap-2">
             <input type="checkbox" className="mt-1" checked={info.env} onChange={(e) => save({ env: e.target.checked })} />
             <span>{t("Give previews the variables of this app")} <span className="text-amber-700 dark:text-amber-400">({t("the code of a pull request runs with your secrets")})</span></span>
+          </label>
+        )}
+        {info.enabled && (
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1" checked={info.bots} onChange={(e) => save({ bots: e.target.checked })} />
+            <span>{t("Also for pull requests opened by bots (Dependabot, Renovate)")} <span className="text-zinc-500">({t("their packages' install scripts run on this server, never with the variables")})</span></span>
           </label>
         )}
         {info.enabled && (
@@ -1156,6 +1163,7 @@ function AppView() {
             <LoadBalancingCard key={`${app.instances}-${app.backends.join()}`} app={app} onSaved={(rid) => { setSelected(rid); load(); }} />
           )}
           {app.mode === "managed" && BALANCED_TYPES.has(app.type) && app.port && <ResourcesCard app={app} />}
+          {app.mode === "managed" && app.environment !== "preview" && <JobsCard appId={app.id} />}
           {app.mode === "managed" && <DatabaseCard app={app} onLinked={(rid) => { setSelected(rid); load(); }} />}
           {(app.installation_id || app.source === "gitlab") && <CmsCard appId={app.id} />}
           {app.mode === "managed" && app.domain && (app.installation_id || app.source === "gitlab") && app.environment !== "preview" && <PreviewsCard app={app} />}

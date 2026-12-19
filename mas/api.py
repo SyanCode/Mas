@@ -27,6 +27,8 @@ from mas.bodylimit import DEFAULT_LIMIT as BODY_LIMIT, STREAMED as STREAMED_ROUT
 from mas import preview as preview_mod
 from mas import __version__, advisor as advisor_mod, ai as ai_mod, claudelogin as claudelogin_mod, api_advisor, robot as robot_mod, agent_apps, api_cluster, cms_backup, mcp_endpoint, api_cms, api_maintenance, api_projects, api_resources, api_shares, shares as shares_mod, api_deploy, api_dns, api_stacks, api_supabase, auth, masclient, runtime
 from mas import api_gitlab, gitlab as gitlab_mod
+from mas import api_jobs
+from mas.jobs import Jobs
 from mas.actions import CONFIRM_ACTIONS, ActionError, available_actions, nginx_reload, run_action
 from mas.appdb import AppDatabases
 from mas.cluster import Cluster
@@ -235,6 +237,15 @@ def create_app(
     activity = {"at": time.monotonic(), "wake": asyncio.Event()}
 
     trimmed = [time.monotonic()]
+
+    async def jobs_loop() -> None:
+        """Scheduled jobs of the apps (mas.jobs): checked several times a minute, each minute handled once."""
+        while True:
+            try:
+                await asyncio.to_thread(lambda: jobs.tick(db.list_apps()))
+            except Exception:
+                log.exception("scheduled jobs failed")
+            await asyncio.sleep(15)
 
     async def scan_loop() -> None:
         last_scan = -1e9
@@ -455,6 +466,17 @@ def create_app(
                           facts=[("App", a["id"]), ("Domain", a.get("domain") or "-")])
 
     deployer.on_watch = rolled_back
+
+    def job_failed(a: dict, job: dict, run: dict) -> None:
+        last = "\n".join((run.get("output") or "").splitlines()[-30:])
+        code = "time limit reached" if run.get("exit_code") == 124 else \
+            "could not start" if run.get("exit_code") is None else f"exit code {run['exit_code']}"
+        notifier.notify(a["id"], "deploy_failed", f"Scheduled job failed: {job['name']}",
+                        f"{job['name']} ({job['schedule']}) failed on {a['id']}: {code}.", level="alert",
+                        facts=[("Job", job["name"]), ("Command", job["command"][:200]), ("Result", code),
+                               ("Duration", f"{run.get('duration_s')} s")], pre=last, pre_title="End of the output")
+
+    jobs = Jobs(db, deployer.run_job, on_failure=job_failed)
     cluster = Cluster(host, config, db, deployer, opener=cluster_opener) if cluster_opener else \
         Cluster(host, config, db, deployer)
     resources = Resources(host, config, db, deployer, cluster)
@@ -531,6 +553,7 @@ def create_app(
             except Exception:  # noqa: BLE001 - the dashboard must start anyway
                 log.exception("could not refresh the Supabase nginx site")
         task = asyncio.create_task(scan_loop()) if background else None
+        jobs_task = asyncio.create_task(jobs_loop()) if background else None
         mcp_stop = asyncio.Event()
         mcp_task = asyncio.create_task(mcp.run(mcp_stop))  # builds the MCP server on its first call only
         try:
@@ -543,6 +566,8 @@ def create_app(
                 mcp_task.cancel()
             if task:
                 task.cancel()
+            if jobs_task:
+                jobs_task.cancel()
 
     app = FastAPI(title="Mas", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -1435,6 +1460,8 @@ def create_app(
     api_stacks.register(app, db=db, current_session=current_session, manager=stacks, backups=stack_backups)
     api_cluster.register(app, db=db, current_session=current_session, cluster=cluster, deployer=deployer)
     app.state.cluster = cluster
+    api_jobs.register(app, db=db, current_session=current_session, jobs=jobs)
+    app.state.jobs = jobs
     api_resources.register(app, db=db, current_session=current_session, deployer=deployer, resources=resources,
                            containers=lambda: list(usage._containers().values()))
     api_advisor.register(app, db=db, current_session=current_session, advisor=advisor, pool=pool, robot=robot,

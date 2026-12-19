@@ -10,6 +10,7 @@ import os
 import shlex
 import sqlite3
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Optional
@@ -926,6 +927,41 @@ def deploy_watch(ctx: typer.Context, state: Annotated[str, typer.Argument(help="
         env.db.set_setting("deploy:watch:off", "1" if state == "off" else None)
         env.db.audit(actor(), "deploy-watch", True, detail=state)
     console.print("on" if env.db.get_setting("deploy:watch:off") != "1" else "off")
+
+
+@app.command("jobs")
+def jobs_cmd(ctx: typer.Context, app_id: Annotated[str, typer.Argument(help="the app")],
+             run: Annotated[str, typer.Option("--run", help="run this job now (its name or id) and wait")] = "") -> None:
+    """Scheduled jobs of an app (set on its page in the dashboard): schedule, next run, last result."""
+    from mas.jobs import Jobs
+    env: Env = ctx.obj
+    app_row = env.db.get_app(app_id)
+    if app_row is None:
+        fail(f"unknown app {app_id}")
+    jobs = Jobs(env.db, _deployer(env).run_job)
+    if run:
+        job = next((j for j in jobs.jobs(app_id) if run in (j["id"], j["name"])), None)
+        if job is None:
+            fail(f"no job {run!r} on {app_id}")
+        env.db.audit(actor(), "job-run", True, service_id=app_id, detail=job["name"])
+        jobs._run(app_row, job, "cli")
+        last = jobs.runs(app_id)[-1]
+        console.print(last["output"] or "(no output)", markup=False)
+        if not last["ok"]:
+            fail(f"{job['name']} failed (exit code {last['exit_code']})")
+        console.print(f"[green]✓[/] {job['name']} done in {last['duration_s']} s")
+        return
+    view = jobs.overview(app_id)
+    if not view["jobs"]:
+        console.print("no scheduled job (add them on the app's page in the dashboard)")
+    for j in view["jobs"]:
+        nxt = time.strftime("%Y-%m-%d %H:%M", time.localtime(j["next_at"])) if j["next_at"] else "-"
+        last = next((r for r in view["runs"] if r["job"] == j["id"]), None)
+        result = "never run" if last is None else "ok" if last["ok"] else \
+            "skipped" if last.get("skipped") else f"failed ({last['exit_code']})"
+        console.print(f"{j['name']}  [dim]{j['schedule']}[/]  {'on' if j['enabled'] else 'off'}  next {nxt}  "
+                      f"last {result}", markup=True)
+        console.print(f"  $ {j['command']}", markup=False)
 
 
 # -- Router port forwarding ---------------------------------------------------------

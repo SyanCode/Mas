@@ -406,6 +406,20 @@ def http_health(url: str, host_header: str | None, timeout: float) -> tuple[bool
 SECRET_NAME = re.compile(r"PASS|SECRET|TOKEN|KEY|PRIVATE|CREDENTIAL|AUTH|SALT|DSN|COOKIE|SESSION|SIGN", re.I)
 
 
+def secret_values(values) -> set[str]:
+    """The values of variables that must never be shown in a log: plain words ("production", "true") stay readable;
+    anything that looks like a key, a password or a URL goes, and every value of a variable named like a secret
+    (DB_PASSWORD=hunter2), however short."""
+    pairs = values.items() if isinstance(values, dict) else ((None, v) for v in values)
+    found = set()
+    for key, v in pairs:
+        v = "" if v is None else str(v)
+        secret_name = key is not None and SECRET_NAME.search(str(key)) is not None
+        if (secret_name and len(v) >= 4) or len(v) >= 16 or (len(v) >= 8 and not v.isalpha()):
+            found.add(v)
+    return found
+
+
 class ReleaseLog:
     SECRET_RE = re.compile(r"(x-access-token:|AUTHORIZATION: basic )\S+", re.I)
 
@@ -428,14 +442,7 @@ class ReleaseLog:
         environment shows *** in their place."""
         # Plain words ("production", "true") stay readable; anything that looks like a key, a password or a URL goes,
         # and every value of a variable named like a secret (DB_PASSWORD=hunter2), however short.
-        pairs = values.items() if isinstance(values, dict) else ((None, v) for v in values)
-        found = set()
-        for key, v in pairs:
-            v = "" if v is None else str(v)
-            secret_name = key is not None and SECRET_NAME.search(str(key)) is not None
-            if (secret_name and len(v) >= 4) or len(v) >= 16 or (len(v) >= 8 and not v.isalpha()):
-                found.add(v)
-        self._secrets = sorted(set(self._secrets) | found, key=len, reverse=True)
+        self._secrets = sorted(set(self._secrets) | secret_values(values), key=len, reverse=True)
 
     def line(self, text: str) -> None:
         text = self.SECRET_RE.sub(r"\1***", text)
@@ -670,6 +677,40 @@ class Deployer:
             raise DeployError(f"{argv[0]} not found")
         if check and rc != 0:
             raise DeployError(f"`{' '.join(argv[:6])}` exited with {rc}")
+        return rc
+
+    def app_env(self, app: dict) -> dict[str, str]:
+        """The variables the app runs with: its own over the project's."""
+        env_vars = decrypt_env(load_fernet(self.host, self.config.secret_key_path), app["env"])
+        shared: dict[str, str] = {}
+        for extra in self.extra_env:
+            shared.update(extra(app))
+        return {**shared, **env_vars}
+
+    def run_job(self, app: dict, job: dict, on_line: Callable[[str], None], timeout: float) -> int | None:
+        """A scheduled job (mas.jobs): its command as the app's user, in the live release, with its variables."""
+        paths = app_paths(self.config, app["id"])
+        if not app.get("current_release") or not self.host.exists(paths.current):
+            on_line("[mas] the app has no live release yet: nothing to run the job in")
+            return None
+        env_vars = self.app_env(app)
+        hidden = sorted(secret_values(env_vars), key=len, reverse=True)
+
+        def emit(text: str) -> None:
+            for value in hidden:
+                text = text.replace(value, "***")
+            on_line(text)
+
+        env = {"PATH": self._tool_path(), "LANG": "C.UTF-8", **env_vars, "HOME": self._r(paths.home),
+               "MAS_APP": app["id"], "MAS_JOB": job["name"]}
+        if app.get("port"):
+            env.setdefault("PORT", str(app["port"]))
+        argv = ["sh", "-c", job["command"]]
+        if self.host.euid == 0:
+            argv = ["runuser", "-u", app_user(app["id"]), "--", *argv]
+        rc = self.host.stream(argv, emit, cwd=paths.current, env=env, timeout=timeout)
+        if rc is None:
+            emit("[mas] runuser or sh not found")
         return rc
 
     def _system(self, rlog: ReleaseLog, argv: list[str]) -> None:

@@ -296,6 +296,7 @@ TOKEN_WRITABLE = {
 
 # Open by path, refused to tokens inside the handler (the route also serves the dashboard): checked below.
 TOKEN_REFUSED_IN_HANDLER = {
+    "PUT /api/apps/{app_id}/jobs",  # scheduled jobs run with the app's variables, like its build command
     "POST /api/apps/adopt",
     "POST /api/apps",
     "POST /api/projects",
@@ -346,6 +347,11 @@ def test_routes_refused_in_their_handler_really_refuse_tokens(env):
         assert client.post(path, headers=h, json=body).status_code == 403, path
     # any HTML and script would be served on the domain of every site put in maintenance
     assert client.post("/api/maintenance/pages/import", headers=h, content=b"<script>steal()</script>").status_code == 403
+    # a scheduled job would print the app's variables: neither set nor run with a token
+    job = {"jobs": [{"name": "leak", "schedule": "* * * * *", "command": "env"}]}
+    assert client.put("/api/apps/shop/jobs", headers=h, json=job).status_code == 403
+    assert client.post("/api/apps/shop/jobs/abcd1234/run", headers=h).status_code == 403
+    assert db.get_setting("jobs:shop") is None
 
 
 def _login(client):

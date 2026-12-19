@@ -918,3 +918,18 @@ Found by an internal review and fixed:
     (names went to logs as they came), GitLab addresses `http(s)://` only.
   - **The GitHub token lent to the other servers for a build is revoked when this server's build fails**, not
     left to expire within the hour.
+  - **The robot's auto mode holds more files for a person**: pip follows `-r` into any `.txt`, so files under a
+    `requirements*/` or `constraints*/` folder, `constraints*.txt`, and any `.txt` change that adds `-r`, `-c`,
+    `--index-url`, `--extra-index-url`, `-e`, `git+` or URL lines wait for a person (text a visitor wrote could
+    otherwise point the build at another package index). The instructions files of coding agents (`CLAUDE.md`,
+    `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `copilot-instructions.md`) are never
+    written by the robot. Pictures, media and links of raw HTML loaded from another site, Markdown pictures from
+    another site, `<style>` and `image-set()` with a remote address are held like scripts.
+  - **Previews of bots' pull requests are off by default**: a Dependabot or Renovate pull request brings packages
+    nobody here wrote, whose install scripts would run on the server with no click. *Also for pull requests opened
+    by bots* turns them on per app; they still never get the app's variables.
+  - **Scheduled jobs** run as the app's user with its variables, like its build command: an API token can list them
+    but not set or run them, and their output is kept with the variables' values hidden.
+  - **Trust in updates**: `mas self-update` and the dashboard's *Update* install what the official repository and
+    PyPI serve (TLS verified), as root. Whoever controls that repository, or a maintainer account of a dependency,
+    controls the next update; releases are not signed yet.

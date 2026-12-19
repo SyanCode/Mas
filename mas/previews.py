@@ -24,7 +24,7 @@ from mas.models import ServiceType
 log = logging.getLogger(__name__)
 
 OPENING = {"opened", "reopened", "ready_for_review"}
-DEFAULTS = {"enabled": False, "env": False, "max": 5, "allow": []}
+DEFAULTS = {"enabled": False, "env": False, "max": 5, "allow": [], "bots": False}
 MAX_ALLOW = 30
 SWEEP_EVERY = 30 * 60  # seconds between two looks at the pull requests
 
@@ -61,6 +61,14 @@ def preview_domain(parent_domain: str, number: int) -> str:
     return f"pr{number}.{parent_domain.removeprefix('www.')}"
 
 
+def is_bot(pr: dict) -> bool:
+    """A pull request opened by a bot (Dependabot, Renovate…): GitHub says so in the user's type; GitLab only by name."""
+    user = pr.get("user") or pr.get("author") or {}
+    login = str(user.get("login") or user.get("username") or "").lower()
+    return str(user.get("type") or "").lower() == "bot" or login.endswith("[bot]") \
+        or login in ("dependabot", "renovate", "renovate-bot") or login.startswith(("project_", "group_")) and "_bot" in login
+
+
 class Previews:
     def __init__(self, db: Database, deployer: Deployer, register: Callable[..., None],
                  github_client: Callable[[], object | None]) -> None:
@@ -88,7 +96,8 @@ class Previews:
         networks = normalize_networks(allow)
         changed = networks != self.settings(app_id)["allow"]
         self.db.set_setting(f"previews:{app_id}", json.dumps(
-            {"enabled": bool(body.get("enabled")), "env": bool(body.get("env")), "max": count, "allow": networks}))
+            {"enabled": bool(body.get("enabled")), "env": bool(body.get("env")), "max": count, "allow": networks,
+             "bots": bool(body.get("bots", self.settings(app_id)["bots"]))}))
         if changed:  # the previews already live follow the new list right away
             for p in self.of_parent(app_id):
                 try:
@@ -136,6 +145,11 @@ class Previews:
                 continue
             if not self.settings(parent["id"])["enabled"]:
                 continue
+            if is_bot(pr) and not self.settings(parent["id"])["bots"]:
+                # code nobody here wrote (a dependency update): its install scripts would run with no click
+                self.db.audit(f"{source}:{actor}", "preview-skipped", True, service_id=parent["id"],
+                              detail=f"PR #{number}: opened by a bot, previews of bots are off")
+                continue
             made = self.ensure(parent, number, branch, sha, action, actor, pr)
             if made:
                 out.append(made)
@@ -174,7 +188,7 @@ class Previews:
         label = "MR !" if parent.get("source") == "gitlab" else "PR #"
         fields = {"environment": "preview", "name": f"{parent.get('name') or parent['id']} · {label}{number}",
                   "source": parent.get("source")}
-        bot = str((pr.get("user") or {}).get("type") or "").lower() == "bot"
+        bot = is_bot(pr)
         if settings["env"] and parent.get("env") and not bot:
             fields["env"] = parent["env"]  # same key, same encrypted token: asked for by the owner
         # A bot's pull request (dependency updates) brings code nobody here wrote: like GitHub Actions
