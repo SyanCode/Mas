@@ -125,3 +125,14 @@ def test_saves_of_an_account_are_limited_on_a_site(env):
     assert codes[:60] == [200] * 60 and codes[60] == 429
     e = as_(client, "ed")  # another account keeps its own budget
     assert client.post(BASE, json={"values": {"title": "Mine"}, "status": "draft"}, headers=e).status_code == 200
+
+
+def test_a_preview_link_stops_with_its_makers_access(env):
+    client, db, gh, admin = setup(env)
+    e = as_(client, "ed")
+    slug = client.post(BASE, json={"values": {"title": "Soon"}, "status": "draft"}, headers=e).json()["slug"]
+    path = client.post(f"{BASE}/{slug}/preview", json={"days": 7}, headers=e).json()["path"]
+    visitor = client.__class__(client.app)
+    assert visitor.get(path).status_code == 200
+    db.set_user_apps(db.get_user("ed")["id"], [])  # an administrator takes the site away from him
+    assert visitor.get(path).status_code == 404

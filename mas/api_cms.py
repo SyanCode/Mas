@@ -936,7 +936,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         """A link that shows this entry, draft included, to someone without an account."""
         site(s, app_id, "content")
         await asyncio.to_thread(call, manager.load_entry, app_id, cid, slug)  # it exists, and the schema knows it
-        token, expires = preview_mod.make(db, app_id, cid, slug, body.days)
+        token, expires = preview_mod.make(db, app_id, cid, slug, body.days, user_id=s.user_id)
         db.audit(s.username, "cms-preview", True, service_id=app_id, detail=f"{cid}/{slug} {body.days} d")
         return {"path": f"/preview/{token}", "expires_at": expires}
 

@@ -44,12 +44,21 @@ def revoke(db, app_id: str) -> None:
     db.set_setting(f"preview_v:{app_id}", str(version(db, app_id) + 1))
 
 
-def make(db, app_id: str, cid: str, slug: str, days: int, now: float | None = None) -> tuple[str, float]:
+def make(db, app_id: str, cid: str, slug: str, days: int, now: float | None = None,
+         user_id: int | None = None) -> tuple[str, float]:
     expires = (now if now is not None else time.time()) + max(1, min(days, MAX_DAYS)) * 86400
-    body = _b64(json.dumps({"a": app_id, "c": cid, "s": slug, "e": int(expires), "v": version(db, app_id)},
-                           separators=(",", ":")).encode())
+    data = {"a": app_id, "c": cid, "s": slug, "e": int(expires), "v": version(db, app_id)}
+    if user_id is not None:
+        data["u"] = user_id  # the link stops with its maker's access to the site
+    body = _b64(json.dumps(data, separators=(",", ":")).encode())
     sig = _b64(hmac.new(secret(db), body.encode(), hashlib.sha256).digest())
     return f"{body}.{sig}", expires
+
+
+def _still_allowed(db, user_id: int, app_id: str) -> bool:
+    """The maker of a link can still open the site's content (removed from it, or deleted: the link stops)."""
+    user = db.get_user_by_id(user_id)
+    return user is not None and "content" in (db.site_perms(user_id, user["role"], app_id) or [])
 
 
 def check(db, token: str, now: float | None = None) -> dict | None:
@@ -61,6 +70,8 @@ def check(db, token: str, now: float | None = None) -> dict | None:
             return None
         data = json.loads(_unb64(body))
         if data["e"] < (now if now is not None else time.time()) or data["v"] != version(db, data["a"]):
+            return None
+        if "u" in data and not _still_allowed(db, int(data["u"]), data["a"]):
             return None
         return {"app_id": data["a"], "cid": data["c"], "slug": data["s"], "expires": data["e"]}
     except (ValueError, KeyError, TypeError, json.JSONDecodeError):

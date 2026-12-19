@@ -1052,3 +1052,5 @@ Found by an internal review and fixed:
   - **CMS**: a number field refuses `NaN` and `Infinity` (no JSON: a draft could have broken the site's build),
     and an editor's or author's saves are limited to 60 per site in ten minutes (each one is a commit and a
     deployment).
+  - **CMS preview links** carry the account that made them: removed from the site, or deleted, its links stop
+    working (links made before this version still last until they expire or are revoked).
