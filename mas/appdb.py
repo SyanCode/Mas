@@ -618,16 +618,17 @@ class AppDatabases:
                                          f"has {', '.join(taken)}: rename them in the dev database, or import "
                                          "without “replace them”")
                 drops = objects
+            statements: list[str] = []
             if clash or (replace and drops):
                 # No CASCADE: what another site built on these objects makes the import stop, never disappear.
-                # A fresh backup first, as the drops cannot be undone otherwise.
+                # A fresh backup first; the drops run in the same transaction as the load below, so an import
+                # that fails (source unreachable, dump refused) leaves the tables here as they were.
                 self.supabase.backup()
                 order = ("materialized view", "view", "table", "sequence", "type")
                 named = {kind: [n for k, n in (drops if replace else []) if k == kind] for kind in order}
                 named["table"] = clash
                 statements = [f"drop {kind} if exists " + ", ".join(f'public."{n}"' for n in named[kind]) + ";"
                               for kind in order if named[kind]]
-                self.supabase.run_sql(" ".join(statements), role=role)
             major = int(self._psql_source(url, "show server_version_num").strip() or "0") // 10000
             # INSERTs, not COPY: the whole dump goes to the server as one EXECUTE (below), where COPY FROM stdin
             # cannot run.
@@ -649,7 +650,8 @@ class AppDatabases:
                 source = f"docker exec -e SRC {DB_CONTAINER} sh -c '{dump}'"
             else:  # pg_dump must be at least as new as the server it reads
                 source = f"docker run --rm -e SRC postgres:{major}-alpine sh -c '{dump}'"
-            script = (f"{{ echo 'DO ${tag}_do$ BEGIN EXECUTE ${tag}$'; {source} | {keep} | {seal} || exit 3; "
+            drop = f"echo '{' '.join(statements)}'; " if statements else ""  # names checked by TABLE_RE
+            script = (f"{{ {drop}echo 'DO ${tag}_do$ BEGIN EXECUTE ${tag}$'; {source} | {keep} | {seal} || exit 3; "
                       f"echo '${tag}$; END ${tag}_do$;'; }} | {load}")
             lines: list[str] = []
             rc = self.host.stream(["bash", "-o", "pipefail", "-c", script], lines.append, env=self._env(url),

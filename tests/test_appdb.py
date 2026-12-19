@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 
 import pytest
 import server
@@ -233,8 +234,16 @@ def test_import_a_dev_database(env):
     host._commands["docker exec -e SRC supabase-db sh -c *pg_views*"] = {"output": "type mood\nview recent\n"}
     host._commands["docker exec supabase-db psql * -qAt -c select tablename*"] = {"output": "posts\n"}
     host._commands["docker exec supabase-db psql * -c drop *"] = {"returncode": 0}
-    for pattern in ("docker exec supabase-db pg_dump *", "docker cp *", "docker exec supabase-db rm *"):
+    for pattern in ("docker exec supabase-db pg_dump *", "docker exec supabase-db pg_restore --list *", "docker cp *",
+                    "docker exec supabase-db rm *"):
         host._commands[pattern] = {"returncode": 0}  # the backup taken before anything is dropped
+    real_run = host.run
+
+    def run(argv, timeout=None):
+        if argv[:2] == ["docker", "cp"] and argv[2].startswith("supabase-db:"):
+            Path(argv[3]).write_bytes(b"PGDMP")  # what docker cp copies out
+        return real_run(argv, timeout)
+    host.run = run
     host._commands["docker exec supabase-db psql * -c notify*"] = {"returncode": 0}
     host._commands["bash -o pipefail -c *"] = {"returncode": 0}
     host._commands["docker exec supabase-db psql * -qAt -c select c.relname*"] = {"output": "profiles\n"}
@@ -256,8 +265,9 @@ def test_import_a_dev_database(env):
     dumped = [i for i, a in enumerate(host.executed) if "pg_dump" in a]
     drop = next(i for i, a in enumerate(host.executed) if " ".join(a).count("drop "))
     assert dumped and dumped[0] < drop  # a fresh backup first
-    assert ('drop view if exists public."recent"; drop table if exists public."posts"; '
-            'drop type if exists public."mood";') in " ".join(host.executed[drop])
+    # the drops go with the load, in its single transaction: a failed import leaves the tables in place
+    assert host.executed[drop][0] == "bash" and ("echo 'drop view if exists public.\"recent\"; drop table if exists "
+                                                 'public."posts"; drop type if exists public."mood";\'; echo \'DO $') in script
     assert all("cascade" not in " ".join(a) for a in host.executed)  # another site's view stops the import
     assert "CREATE OR REPLACE" in script  # functions of the dev database replace the ones already here
     # the dump is written by the source server: psql gets it as one dollar-quoted EXECUTE, never as commands

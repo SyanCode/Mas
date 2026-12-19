@@ -845,3 +845,14 @@ Found by an internal review and fixed:
   - **Cluster answers.** A sealed answer now carries, sealed with it, the nonce of its request: an older answer
     recorded on the private network cannot be sent back in place of a new one. What a server says about itself is
     checked for shape, so a server taken over cannot break the overview, the failover or the GitLab page.
+  - **Database backups and restores (data loss).** Two Supabase backups at once (the nightly one and a click, or
+    the safety dump of a restore) wrote the same file in the container. Backups and restores now run one at a time,
+    each dump has its own path and name, and a dump `pg_restore` cannot list is never kept nor counted by the
+    rotation. A restore runs in a single transaction: one that stops halfway leaves the current database whole.
+    It runs as the image's superuser, keeping owners and grants: as `postgres` it always stopped on the image's
+    event triggers (checked on `supabase/postgres:15.8`).
+    Importing a dev database with "replace them" drops the old tables in the same transaction as the load, so a
+    failed import leaves them in place.
+  - **Off-site copies.** A multipart upload S3 answered with an error in a 200 body was counted as sent; the answer
+    and the size the storage holds are checked now. Copies made before a key rotation are read back with the
+    older key instead of being reported unreadable.

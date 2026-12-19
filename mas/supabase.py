@@ -316,6 +316,7 @@ class SupabaseManager:
         self.dir = f"{config.supabase_dir.rstrip('/')}/{INSTANCE_ID}"
         self.data_dir = Path(db.path).parent
         self._lock = threading.Lock()
+        self._backup_lock = threading.RLock()  # one dump or restore at a time (a restore takes a backup first)
         self.on_installed: list[Callable[[ReleaseLog], None]] = []
 
     # -- state -----------------------------------------------------------
@@ -677,23 +678,42 @@ class SupabaseManager:
             local.unlink(missing_ok=True)
 
     def backup(self) -> Path:
+        with self._backup_lock:
+            return self._backup()
+
+    def _backup(self) -> Path:
         inst = self.get()
         if not inst or inst["status"] != "running":
             raise SupabaseError("Supabase is not running")
         target_dir = self.backups_dir()
         target_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-        target = target_dir / f"supabase-{stamp}.dump"
-        inside = "/tmp/mas-backup.dump"
+        for _ in range(3):  # never two dumps under one name (names are to the second)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            target = target_dir / f"supabase-{stamp}.dump"
+            if not target.exists():
+                break
+            time.sleep(1.05)
+        else:
+            raise SupabaseError("a backup was just taken: try again in a few seconds")
+        inside = f"/tmp/mas-backup-{secrets.token_hex(8)}.dump"
         steps = [
             ["docker", "exec", DB_CONTAINER, "pg_dump", "-U", "postgres", "-d", "postgres", "-Fc", "-f", inside],
+            # a dump that pg_restore cannot list is no backup: never kept, never counted by the rotation below
+            ["docker", "exec", DB_CONTAINER, "pg_restore", "--list", inside],
             ["docker", "cp", f"{DB_CONTAINER}:{inside}", str(target)],
-            ["docker", "exec", DB_CONTAINER, "rm", "-f", inside],
         ]
-        for argv in steps:
-            res = self.host.run(argv, timeout=1800)
-            if res is None or not res.ok:
-                raise SupabaseError(f"`{' '.join(argv[:4])}` failed: {(res.stderr if res else 'docker missing').strip()}")
+        try:
+            for argv in steps:
+                res = self.host.run(argv, timeout=1800)
+                if res is None or not res.ok:
+                    target.unlink(missing_ok=True)
+                    raise SupabaseError(f"`{' '.join(argv[:4])}` failed: "
+                                        f"{(res.stderr if res else 'docker missing').strip()[-500:]}")
+        finally:
+            self.host.run(["docker", "exec", DB_CONTAINER, "rm", "-f", inside], timeout=30)
+        if not target.is_file() or target.stat().st_size == 0:
+            target.unlink(missing_ok=True)
+            raise SupabaseError("the dump copied out of the database container is empty")
         self.db.save_supabase(INSTANCE_ID, last_backup=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         from mas.rotation import to_prune  # one per day kept too: a burst of manual dumps cannot erase past nights
         names = [p.name for p in target_dir.glob("supabase-*.dump")]
@@ -710,6 +730,10 @@ class SupabaseManager:
 
     def restore_backup(self, name: str) -> str:
         """Restore a listed dump after validating it and creating a safety dump."""
+        with self._backup_lock:
+            return self._restore_backup(name)
+
+    def _restore_backup(self, name: str) -> str:
         if not re.fullmatch(r"supabase-\d{8}-\d{6}\.dump", name):
             raise SupabaseError("unknown backup")
         inst = self.get()
@@ -733,8 +757,12 @@ class SupabaseManager:
 
             # Keep a fresh copy of the current database before applying a restore.
             safety = self.backup()
-            argv = ["docker", "exec", DB_CONTAINER, "pg_restore", "--exit-on-error", "--clean", "--if-exists",
-                    "--no-owner", "--no-privileges", "-U", "postgres", "-d", "postgres", inside]
+            # One transaction: a restore that stops halfway leaves the current database as it was, not half dropped.
+            # As supabase_admin (the image's superuser, trusted on the container's loopback): postgres does not own
+            # the image's event triggers, so its restores always stopped; owners and grants are kept as dumped, so
+            # each site's role still owns its tables and the API roles keep their rights.
+            argv = ["docker", "exec", DB_CONTAINER, "pg_restore", "--exit-on-error", "--single-transaction",
+                    "--clean", "--if-exists", *self._login("supabase_admin"), "-d", "postgres", inside]
             restored = self.host.run(argv, timeout=3600)
             if restored is None or not restored.ok:
                 detail = (restored.stderr if restored else "docker missing").strip()[-800:]

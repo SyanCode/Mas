@@ -327,3 +327,35 @@ def test_studio_access_rewrites_the_vhost(manager):
     host.write_text("/etc/nginx/sites-available/mas-app-supabase.conf", "old site from an older Mas")
     mgr.refresh_vhost()  # at startup
     assert "allow 192.168.0.0/16;" in host.read_text("/etc/nginx/sites-available/mas-app-supabase.conf")
+
+
+def test_backups_never_share_a_dump_and_a_restore_is_one_transaction(manager, monkeypatch):
+    mgr, host, db = manager
+    db.save_supabase("supabase", status="running", dir="/srv/mas/supabase/supabase")
+    ran, broken = [], {"list": False}
+    real_run = host.run
+
+    def run(argv, timeout=None):
+        ran.append(argv)
+        if argv[:3] == ["docker", "exec", "supabase-db"] and argv[3:5] == ["pg_restore", "--list"] and broken["list"]:
+            return type(real_run(["true"]))(1, "", "pg_restore: error: input file is too short")
+        if argv[:2] == ["docker", "cp"] and argv[2].startswith("supabase-db:"):
+            Path(argv[3]).write_bytes(b"PGDMP fake")
+        return real_run(argv, timeout)
+    monkeypatch.setattr(host, "run", run)
+    first = mgr.backup()
+    second = mgr.backup()  # in the same second: another name, never the same file
+    assert first != second and first.exists() and second.exists()
+    dumps = [a[-1] for a in ran if "pg_dump" in a]
+    assert len(set(dumps)) == 2 and all(d.startswith("/tmp/mas-backup-") for d in dumps)  # own path in the container
+    # a dump pg_restore cannot list is no backup: not kept, and nothing is pruned for it
+    broken["list"] = True
+    with pytest.raises(SupabaseError, match="pg_restore"):
+        mgr.backup()
+    assert sorted(p.name for p in mgr.backups_dir().iterdir()) == sorted([first.name, second.name])
+    broken["list"] = False
+    ran.clear()
+    mgr.restore_backup(first.name)
+    restore = next(a for a in ran if "pg_restore" in a and "--clean" in a)
+    assert "--single-transaction" in restore  # stopped halfway, the current database stays whole
+    assert restore[restore.index("-U") + 1] == "supabase_admin" and "--no-owner" not in restore  # owners kept

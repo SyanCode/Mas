@@ -50,6 +50,24 @@ REGION_RE = __import__("re").compile(r"^[a-z0-9-]{2,30}$")
 BUCKET_RE = __import__("re").compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 
 
+
+class _Prefixed:
+    """A reader giving ``head`` first, then the rest of ``body``."""
+
+    def __init__(self, head: bytes, body) -> None:
+        self.head, self.body = head, body
+
+    def read(self, size: int = -1) -> bytes:
+        if self.head:
+            if size is None or size < 0:
+                out, self.head = self.head + self.body.read(), b""
+                return out
+            out, self.head = self.head[:size], self.head[size:]
+            if len(out) < size:
+                out += self.body.read(size - len(out))
+            return out
+        return self.body.read(size)
+
 class _Capped:
     """A response body that refuses to go past limit bytes."""
 
@@ -320,8 +338,17 @@ class Offsite:
                         raise OffsiteError("the storage did not acknowledge a part")
                     etags.append((number, etag))
             done = "".join(f"<Part><PartNumber>{n}</PartNumber><ETag>{e}</ETag></Part>" for n, e in etags)
-            self._send("POST", self._url(cfg, key, f"uploadId={quote(upload_id, safe='')}"),
-                       f"<CompleteMultipartUpload>{done}</CompleteMultipartUpload>".encode(), cfg)
+            _, answer = self._send("POST", self._url(cfg, key, f"uploadId={quote(upload_id, safe='')}"),
+                                   f"<CompleteMultipartUpload>{done}</CompleteMultipartUpload>".encode(), cfg)
+            # S3 may answer 200 with an <Error> in the body: the object was never assembled
+            if b"<Error>" in (answer or b"") or b"<CompleteMultipartUploadResult" not in (answer or b""):
+                code = re.search(rb"<Code>([^<]{1,80})</Code>", answer or b"")
+                raise OffsiteError("the storage did not assemble the upload"
+                                   + (f" ({code.group(1).decode(errors='replace')})" if code else ""))
+            headers, _ = self._send("HEAD", self._url(cfg, key), b"", cfg)
+            length = next((v for k, v in headers.items() if k.lower() == "content-length"), None)
+            if length is not None and str(length).isdigit() and int(length) != size:
+                raise OffsiteError(f"the storage holds {length} bytes of the {size} sent")
         except (OffsiteError, OSError):
             try:
                 self._send("DELETE", self._url(cfg, key, f"uploadId={quote(upload_id, safe='')}"), b"", cfg)
@@ -472,17 +499,31 @@ class Offsite:
             limit = copy.get("size", 0) + copy.get("size", 0) // 1000 + 1024 * 1024
             names: list[str] = []
 
-            def read_through(body) -> None:
+            keys, sealed_with = self._keys(), {"wrong_key": False}
+
+            def read_through(body, key: str) -> None:
                 """Decrypt and read the archive as it downloads: no copy on disk, a few MiB in memory."""
-                plain = sealedfile.PlainReader(body, self._key())
+                plain = sealedfile.PlainReader(body, key)
+                started = False
                 try:
-                    with tarfile.open(fileobj=plain, mode="r|gz") as tar:
+                    first = plain.read(1)  # the key is tried on the first sealed chunk
+                    started = True
+                    with tarfile.open(fileobj=_Prefixed(first, plain), mode="r|gz") as tar:
                         names.extend(m.name for m in tar)  # a damaged archive fails here
                     while plain.read(1024 * 1024):  # to the sealed end: every byte authenticated, a cut seen
                         pass
                 except (sealedfile.SealError, tarfile.TarError, EOFError, OSError) as exc:
+                    sealed_with["wrong_key"] = isinstance(exc, sealedfile.SealError) and not started
                     raise OffsiteError(f"not readable: {exc}") from None
-            self._send("GET", self._url(cfg, copy["key"]), b"", cfg, sink=read_through, limit=limit)
+            for i, key in enumerate(keys):  # a copy made before the key was rotated opens with the older key
+                names.clear()
+                try:
+                    self._send("GET", self._url(cfg, copy["key"]), b"", cfg,
+                               sink=lambda body, key=key: read_through(body, key), limit=limit)
+                    break
+                except OffsiteError:
+                    if not sealed_with["wrong_key"] or i == len(keys) - 1:
+                        raise
             if not any(n == "data" or n.startswith("data/") for n in names):
                 raise OffsiteError("the archive holds no data/ folder")
         except (OffsiteError, EnvError, OSError) as exc:

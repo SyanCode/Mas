@@ -127,6 +127,11 @@ def test_a_large_archive_goes_in_parts_and_a_failure_aborts_it(tmp_path, monkeyp
             if number == fail["part"]:
                 raise OSError("connection reset")
             return Resp(headers={"ETag": f'"e{number}"'})
+        if req.get_method() == "POST" and query.startswith("uploadId="):
+            return Resp(fail.get("complete", b"<CompleteMultipartUploadResult><Key>k</Key></CompleteMultipartUploadResult>"))
+        if req.get_method() == "HEAD":
+            sent = sum(len(c[2]) for c in calls if c[1].startswith("partNumber="))
+            return Resp(headers={"Content-Length": str(sent)})
         return Resp()
     off = client.app.state.offsite
     off.opener = opener
@@ -139,13 +144,18 @@ def test_a_large_archive_goes_in_parts_and_a_failure_aborts_it(tmp_path, monkeyp
     copy.write_bytes(b"".join(p[2] for p in parts))
     sealedfile.decrypt_file(copy, plain, off.reveal_key())
     assert plain.read_bytes() == b"0123456789abcdefghij"
-    complete = calls[-1]
+    assert calls[-1][0] == "HEAD"  # the size the storage holds is checked
+    complete = calls[-2]
     assert complete[0] == "POST" and complete[1] == "uploadId=up-1"
     assert f"<PartNumber>{len(parts)}</PartNumber>".encode() in complete[2]
     calls.clear()
     fail["part"] = 2
     assert off.upload(archive) is None  # never raises: the local backup is what counts
     assert calls[-1][0] == "DELETE" and calls[-1][1] == "uploadId=up-1"  # no orphan parts left on the storage
+    # S3 may answer 200 with an error in the body: the copy is not counted as sent
+    calls.clear()
+    fail["part"], fail["complete"] = 0, b"<Error><Code>InternalError</Code></Error>"
+    assert off.upload(archive) is None and calls[-1][0] == "DELETE"
 
 
 def test_recovery_key_is_kept_shown_on_request_and_closed_to_tokens(tmp_path):
@@ -366,6 +376,8 @@ def test_a_service_backup_is_sampled_and_read_back(tmp_path):
     bad = first if first["app_id"] == "game" else second
     assert not bad["ok"] and "data/" in bad["error"]
     assert off.verify_sample(3000)["app_id"] == first["app_id"]
+    off.rotate_key()  # copies made before the rotation still read back, with the older key
+    assert [r["ok"] for r in (off.verify_sample(4000), off.verify_sample(5000))].count(True) == 1  # mail ok, game not
 
     (url,) = [u for u in store if "/mail-" in u]
     store[url] = store[url][:-40]  # the storage lost the end of the mail copy
