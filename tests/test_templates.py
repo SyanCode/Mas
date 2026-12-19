@@ -167,3 +167,8 @@ def test_audit_log_keeps_its_lines_for_the_configured_time(tmp_path):
     from mas.host import Host
     (tmp_path / "c.toml").write_text("[server]\naudit_days = 0\n")
     assert load_config(Host(), str(tmp_path / "c.toml")).audit_days == 0
+
+
+def test_https_sites_resume_sessions_without_tickets():
+    text = templates.vhost("a", "a.test", "", True)
+    assert "ssl_session_tickets off;" in text and "ssl_session_cache shared:MasApps:10m;" in text

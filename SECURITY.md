@@ -810,3 +810,8 @@ Found by an internal review and fixed:
   - **The audit log has a retention.** Failed sign-ins are logged, and bots spread over many addresses (the limits
     are per address and per network) could grow the database for ever. Lines older than `audit_days` (`[server]`,
     365 by default, `0` keeps everything) are removed once a day, in small batches.
+  - **TLS session tickets off on the apps' sites.** nginx turns tickets on by default with a key that changes only
+    when it restarts: whoever stole it could decrypt every recorded session since. The sites of apps now resume
+    sessions through a shared cache (`ssl_session_cache shared:MasApps:10m`, `ssl_session_tickets off`), as the
+    dashboard already did (Mozilla "intermediate"). Checked: resumed sessions, no ticket. Apps get it at their next
+    deploy.

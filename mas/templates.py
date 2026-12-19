@@ -186,6 +186,12 @@ server {
     ssl_certificate /etc/letsencrypt/live/@@CERT@@/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/@@CERT@@/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+    # Mozilla "intermediate": resumption through a shared cache, not tickets (their key only changes when nginx
+    # restarts, so one stolen key would decrypt every recorded session since).
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:MasApps:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
     add_header Strict-Transport-Security "max-age=31536000" always;
     client_max_body_size 20m;
     access_log /var/log/nginx/mas-app-@@APP@@.access.log;
