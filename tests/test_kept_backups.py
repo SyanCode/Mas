@@ -243,3 +243,17 @@ def test_another_users_file_hard_linked_in_is_left_out(tmp_path):
     name = backups.backup("web")
     with tarfile.open(backups.dir("web") / name) as tar:
         assert "data/data/linked" not in tar.getnames()
+
+
+def test_a_failed_night_is_on_the_health_page_until_one_succeeds(tmp_path):
+    from mas.health import check_backups
+    _host, db, backups, _ran = make(tmp_path, database=False)
+    real = backups._pack
+    backups._pack = lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+    assert backups.auto_backup(NIGHT) == []
+    titles = [c.title for c in check_backups(db, directory=str(tmp_path / "none"))]
+    assert "The nightly backup of the kept folders of web failed" in titles
+    backups._pack = real
+    db.set_setting("kept_backup:web", None)
+    assert backups.auto_backup(NIGHT)
+    assert not any("kept folders of web failed" in c.title for c in check_backups(db, directory=str(tmp_path / "none")))

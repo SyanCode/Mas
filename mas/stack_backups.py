@@ -76,6 +76,19 @@ class StackBackups:
                         "check": checks.get(p.name)})
         return out
 
+    def failures(self) -> dict:
+        """{app_id: why its last nightly backup failed}; Health shows them (and the host alerts send them)."""
+        try:
+            return json.loads(self.db.get_setting(f"{self.label}_backup:failed") or "{}") or {}
+        except ValueError:
+            return {}
+
+    def _night_result(self, app_id: str, error: str | None) -> None:
+        failed = {k: v for k, v in self.failures().items() if k != app_id and self.db.get_app(k) is not None}
+        if error:
+            failed[app_id] = {"error": error[:300], "at": time.time()}
+        self.db.set_setting(f"{self.label}_backup:failed", json.dumps(failed) if failed else None)
+
     def checks(self) -> dict:
         """{app_id: {backup name: its last read-back check}}."""
         try:
@@ -287,7 +300,9 @@ class StackBackups:
                                   detail=f"{name}: {check['error']}"[:300])
                 if self.offsite is not None:  # never raises: the local backup is what counts
                     self.offsite.upload(self.dir(app["id"]) / name)
-            except (BackupError, StackError) as exc:
+                self._night_result(app["id"], None)
+            except (BackupError, StackError, OSError) as exc:
                 log.warning("nightly backup of %s failed: %s", app["id"], exc)
                 self.db.audit("mas", "stack-backup", False, service_id=app["id"], detail=str(exc)[:300])
+                self._night_result(app["id"], str(exc) or repr(exc))
         return done

@@ -267,7 +267,9 @@ class KeptBackups(StackBackups):
                                   detail=f"{name}: {check['error']}"[:300])
                 if self.offsite is not None:
                     self.offsite.upload(self.dir(app["id"]) / name)
-            except self.errors as exc:
+                self._night_result(app["id"], None)
+            except (*self.errors, OSError) as exc:
                 log.warning("nightly backup of the kept folders of %s failed: %s", app["id"], exc)
                 self.db.audit("mas", "kept-backup", False, service_id=app["id"], detail=str(exc)[:300])
+                self._night_result(app["id"], str(exc) or repr(exc))
         return done

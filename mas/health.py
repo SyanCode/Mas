@@ -473,6 +473,16 @@ def check_backups(db, now: float | None = None, directory: str | None = None) ->
             "removing old versions after some days) or Object Lock on the bucket, and give Mas a key without the "
             "right to delete.",
             "Settings → Backup of Mas → Test the storage   # after changing the bucket"))
+    for setting, what, where in (("stack_backup:failed", "The nightly backup", "Backups"),
+                                 ("kept_backup:failed", "The nightly backup of the kept folders", "Kept folders")):
+        try:
+            failed = json.loads(db.get_setting(setting) or "{}") or {}
+        except ValueError:
+            failed = {}
+        for app_id, info in sorted(failed.items()):
+            if isinstance(info, dict) and db.get_app(app_id) is not None:
+                out.append(Check("error", "backup", f"{what} of {app_id} failed", str(info.get("error", ""))[:300],
+                                 f"Apps → {app_id} → {where} → Back up now   # shows the cause; a full disk is the usual one"))
     for setting, what, where in (("stack_backup:checks", "A backup", "Backups"),
                                  ("kept_backup:checks", "A backup of the kept folders", "Kept folders")):
         try:
