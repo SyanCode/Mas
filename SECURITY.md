@@ -708,3 +708,7 @@ Found by an internal review and fixed:
   - **Let's Encrypt's limits are respected** (nginx and the Apache front): when it refuses a certificate for a reason a retry cannot change (a
     name its policy forbids, a rate limit reached), Mas does not ask again at the end of that deploy nor for an hour,
     so failed attempts never use up the 5 failed validations an hour a name is allowed.
+  - **The real answer of Let's Encrypt is shown on Debian 12**: certbot 2.1 on Python 3.11 prints "AttributeError:
+    can't set attribute" for every error of the ACME server; Mas reads the real one (only about the requested name)
+    in certbot's own log, shows it in the deploy log, and holds a refusal a retry cannot change. Checked on Debian 12
+    behind Apache with a real refusal of Let's Encrypt.

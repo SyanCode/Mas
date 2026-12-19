@@ -1255,6 +1255,13 @@ class Deployer:
                 rlog.line(text)
 
         def refused_for_good() -> bool:
+            if not any("acme" in t.lower() or "urn:ietf" in t for t in heard):
+                # certbot 2.1 on Python 3.11 (Debian 12) hides every answer of Let's Encrypt behind "AttributeError:
+                # can't set attribute": the real one is in its own log
+                said = self._certbot_said(domain)
+                if said:
+                    rlog.line(f"Let's Encrypt answered: {said}")
+                    heard.append(said)
             final = next((m.group(0) for t in heard if (m := CERT_FINAL_RE.search(t))), None)
             if not final:
                 return False
@@ -1301,6 +1308,17 @@ class Deployer:
                       "the site is served over HTTP, the next deploy will retry")
             return False
         return True
+
+    def _certbot_said(self, domain: str) -> str | None:
+        """The error Let's Encrypt sent about this name, from certbot's own log (root's; certbot starts a new one at
+        each run, and a line about another name is never taken)."""
+        lines = self.host.tail("/var/log/letsencrypt/letsencrypt.log", 400, owner=0)
+        if not lines:
+            return None
+        text = "\n".join(lines)
+        found = re.findall(r"acme\.messages\.Error: (urn:ietf:params:acme:error:\S+ :: .{0,400})", text)
+        found = [f for f in found if domain.lower() in f.lower()]
+        return found[-1].strip() if found else None
 
     def _health(self, app: dict, app_type: ServiceType, workdir: str, rlog: ReleaseLog,
                 port: int | None = None) -> None:

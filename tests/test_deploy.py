@@ -734,6 +734,27 @@ def test_behind_apache_a_refused_certificate_is_held_too(env):
     assert not [a for a, _ in calls if "certonly" in a]
 
 
+def test_the_answer_certbot_2_1_hides_is_read_in_its_log(env):
+    """certbot 2.1 on Python 3.11 (Debian 12) prints "AttributeError: can't set attribute" for every ACME error."""
+    host, deployer, calls = env["host"], env["deployer"], env["calls"]
+    host._commands = {"* certbot certonly *": {"returncode": 1, "stderr": "An unexpected error occurred:\n"
+                      "AttributeError: can't set attribute"}, **host._commands}
+    host.write_text("/var/log/letsencrypt/letsencrypt.log", (
+        "acme.messages.Error: urn:ietf:params:acme:error:rejectedIdentifier :: The server will not issue certificates "
+        "for the identifier :: Error creating new order :: Cannot issue for \"other.example.org\": forbidden by policy\n"
+        "Traceback (most recent call last):\n"
+        "acme.messages.Error: urn:ietf:params:acme:error:rejectedIdentifier :: The server will not issue certificates "
+        "for the identifier :: Error creating new order :: Cannot issue for \"web.example.com\": The ACME server "
+        "refuses to issue a certificate for this domain name, because it is forbidden by policy\n"
+        "AttributeError: can't set attribute\n"))
+    rid, ok = deploy_once(env, SHA1)
+    log = deployer.log_path("web", rid).read_text(encoding="utf-8")
+    assert ok, log
+    assert "Let's Encrypt answered: urn:ietf:params:acme:error:rejectedIdentifier" in log
+    assert "Cannot issue for \"web.example.com\"" in log and "other.example.org" not in log
+    assert len([a for a, _ in calls if "certonly" in a]) == 1  # held: not retried
+
+
 def test_a_failed_replacement_gives_the_site_back(env):
     host, db, deployer = env["host"], env["db"], env["deployer"]
     old = host.read_text("/etc/nginx/conf.d/docs.conf")
