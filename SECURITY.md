@@ -804,7 +804,8 @@ Found by an internal review and fixed:
     domain proof: give the DNS write right only to tokens trusted with the domain's mail and verifications.
   - **HTTP/3 refuses unknown names too.** Where nginx has the HTTP/3 module, Mas's default HTTPS server also holds
     the QUIC socket of port 443 (`ssl_reject_handshake`), so a scan over QUIC gets no certificate either (checked
-    with an HTTP/3 client on nginx 1.31; nginx 1.26 of Debian 13 accepts the configuration). Opening UDP 443 in the
+    with an HTTP/3 client on nginx 1.31, and on a Debian 13 server installed by `install.sh` with nginx 1.26:
+    the deployed app answers over HTTP/3 with its headers, unknown names and no name are refused over QUIC and TCP). Opening UDP 443 in the
     firewall is offered on the Health page, never done without a click.
   - **The audit log has a retention.** Failed sign-ins are logged, and bots spread over many addresses (the limits
     are per address and per network) could grow the database for ever. Lines older than `audit_days` (`[server]`,
