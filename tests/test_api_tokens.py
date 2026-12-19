@@ -73,6 +73,7 @@ def test_unknown_expired_and_revoked(env):
     ("put", "/api/resources/auto"),  # the economy mode changes every app: an administrator signed in only
     ("post", "/api/self-backup/remote/verify"), ("post", "/api/self-backup/remote/key"),  # downloads; the key
     ("get", "/api/self-backup/remote"),
+    ("put", "/api/deploy-watch"),  # turning off the automatic rollback: a person, signed in
     ("post", "/api/apps/x/supabase"), ("post", "/api/apps/x/database/import"),  # Supabase keys; superuser import
     ("put", "/api/apps/x/database/mode"), ("put", "/api/apps/x/database/service-key"),  # full rights
 ])

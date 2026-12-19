@@ -338,6 +338,8 @@ export interface App {
   stack: { template: string; options: Record<string, unknown>; ports: Record<string, number> } | null;
   current_release: number | null;
   current: Release | null;
+  /** Watched after its deploy until then (seconds): rolled back on its own if it crashes. */
+  watch_until?: number | null;
   last_release: Release | null;
   releases?: Release[];
   /** Project (several repositories deployed together) the app belongs to. */

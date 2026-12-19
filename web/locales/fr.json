@@ -2449,5 +2449,10 @@
   "Mas lets HTTP/3 through the firewall (firewalld: port 443/udp of the default zone, kept after a reboot; ufw: allow 443/udp). Nothing else is opened.": "Mas laisse passer HTTP/3 dans le pare-feu (firewalld : le port 443/udp de la zone par défaut, gardé après un redémarrage ; ufw : allow 443/udp). Rien d'autre n'est ouvert.",
   "HTTP/3 (QUIC) next to HTTP/2. HTTPS for an unknown name is refused without showing a certificate.": "HTTP/3 (QUIC) en plus de HTTP/2. HTTPS pour un nom inconnu est refusé sans montrer de certificat.",
   "HTTPS for an unknown name is refused without showing a certificate.": "HTTPS pour un nom inconnu est refusé sans montrer de certificat.",
-  "External image, shown on the site only": "Image externe, affichée sur le site seulement"
+  "External image, shown on the site only": "Image externe, affichée sur le site seulement",
+  "If it crashes in a loop or stops answering, the previous release comes back on its own.": "S'il plante en boucle ou ne répond plus, la version précédente revient d'elle-même.",
+  "Watched for {n} more min": "Surveillée encore {n} min",
+  "Watch after a deploy": "Surveillance après un déploiement",
+  "For {n} minutes after going live, a Node, Next.js or Python app that crashes in a loop or stops answering is rolled back to the previous release on its own, and the site's notifications say so.": "Pendant {n} minutes après sa mise en ligne, une app Node, Next.js ou Python qui plante en boucle ou ne répond plus revient d'elle-même à la version précédente, et les notifications du site le signalent.",
+  "Roll back on its own an app that crashes after a deploy": "Revenir automatiquement en arrière si une app plante après un déploiement"
 }

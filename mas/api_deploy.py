@@ -189,6 +189,11 @@ def app_payload(app: dict, db: Database, s=None) -> dict:
     releases = db.list_releases(app["id"], 1)
     data["last_release"] = releases[0] if releases else None
     data["current"] = db.get_release(app["current_release"]) if app["current_release"] else None
+    try:  # watched after its deploy: rolled back on its own if it crashes (Deployer.watch_tick)
+        w = (json.loads(db.get_setting("deploy:watch") or "{}") or {}).get(app["id"])
+    except ValueError:
+        w = None
+    data["watch_until"] = w["until"] if w and w.get("release") == app["current_release"] else None
     return data
 
 
@@ -766,6 +771,19 @@ def register(
     def deploy_now(app_id: str, s=Depends(current_session)) -> dict:
         find_app(app_id)
         return {"release_id": deployer.enqueue(app_id, "manual", s.username)}
+
+    @app.get("/api/deploy-watch")
+    def deploy_watch_get(_=Depends(current_session)) -> dict:
+        return {"enabled": db.get_setting("deploy:watch:off") != "1", "minutes": deployer.WATCH_SECONDS // 60}
+
+    @app.put("/api/deploy-watch")
+    def deploy_watch_put(body: dict, s=Depends(current_session)) -> dict:
+        on = bool(body.get("enabled", True))
+        db.set_setting("deploy:watch:off", None if on else "1")
+        if not on:
+            db.set_setting("deploy:watch", None)  # the apps watched right now are left alone too
+        db.audit(s.username, "deploy-watch", True, detail="on" if on else "off")
+        return deploy_watch_get(s)
 
     @app.post("/api/apps/{app_id}/rollback")
     def rollback(app_id: str, body: RollbackBody, s=Depends(current_session)) -> dict:

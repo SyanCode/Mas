@@ -891,3 +891,5 @@ Found by an internal review and fixed:
     written under a hidden temporary name, flushed to disk, and only then given their real name. A full disk or a
     restart of Mas in the middle leaves no half-written file in the list, never pushes a good backup out of the
     ones kept, and the partial file is removed.
+  - **Turning off the automatic rollback is a person's choice**: `/api/deploy-watch` is out of reach of API tokens
+    (an agent fed a malicious log line cannot switch the safety net off before a bad deploy).

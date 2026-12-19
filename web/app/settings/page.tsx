@@ -929,6 +929,36 @@ function RemoteCopy() {
   );
 }
 
+function DeployWatchCard() {
+  const t = useT();
+  const [state, setState] = useState<{ enabled: boolean; minutes: number } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api<{ enabled: boolean; minutes: number }>("/deploy-watch").then(setState).catch(() => {}); }, []);
+
+  async function toggle(enabled: boolean) {
+    setError("");
+    try {
+      setState(await api<{ enabled: boolean; minutes: number }>("/deploy-watch", { method: "PUT", body: { enabled } }));
+    } catch (err) {
+      setError((err as ApiError).detail);
+    }
+  }
+
+  if (!state) return null;
+  return (
+    <Card title={t("Watch after a deploy")}>
+      <div className="max-w-md space-y-3 text-sm">
+        <p className="text-zinc-600 dark:text-zinc-400">{t("For {n} minutes after going live, a Node, Next.js or Python app that crashes in a loop or stops answering is rolled back to the previous release on its own, and the site's notifications say so.", { n: state.minutes })}</p>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={state.enabled} onChange={(e) => toggle(e.target.checked)} />
+          {t("Roll back on its own an app that crashes after a deploy")}
+        </label>
+        <ErrorText>{error}</ErrorText>
+      </div>
+    </Card>
+  );
+}
+
 function SelfBackupCard() {
   const t = useT();
   const [auto, setAuto] = useState(true);
@@ -1074,6 +1104,7 @@ function Settings() {
       <AdvisorCard />
       <HostAlertsCard />
       <SelfBackupCard />
+      <DeployWatchCard />
       <ClaudeCard totp={!!session?.totp_enabled} />
       <TwoFactor enabled={!!session?.totp_enabled} />
       <PasswordForm />

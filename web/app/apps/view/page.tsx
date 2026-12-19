@@ -1035,6 +1035,11 @@ function AppView() {
                   <Badge tone="sky">{app.type}</Badge></>}
               {app.mode === "adopted" && <Badge tone="violet">{t("adopted")} · {app.path}</Badge>}
               {app.mode !== "stack" && !app.auto_deploy && <Badge tone="sky">❄ {t("frozen")}</Badge>}
+              {!!app.watch_until && app.watch_until * 1000 > Date.now() && (
+                <span title={t("If it crashes in a loop or stops answering, the previous release comes back on its own.")}>
+                  <Badge tone="emerald">{t("Watched for {n} more min", { n: Math.max(1, Math.ceil((app.watch_until * 1000 - Date.now()) / 60000)) })}</Badge>
+                </span>
+              )}
               {app.project && <Link href={`/projects/view/?id=${encodeURIComponent(app.project)}`}><Badge tone="violet">◆ {t("project {name}", { name: app.project })}</Badge></Link>}
             </div>
           </div>

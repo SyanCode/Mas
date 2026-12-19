@@ -181,7 +181,8 @@ API_TOKEN_FORBIDDEN = (
     "/api/notify",  # SMTP server and its password
     "/api/dns/settings",  # the server's public addresses: every new DNS record would point there
     "/api/dns/wildcard",  # certbot as root and records written at the registrar for a whole domain
-    "/api/supabase/studio-access",  # who reaches Supabase Studio, the admin console of every site's data
+    "/api/supabase/studio-access",
+    "/api/deploy-watch",  # turning off the automatic rollback is a server setting, chosen by a person  # who reaches Supabase Studio, the admin console of every site's data
 )
 API_TOKEN_FORBIDDEN_RE = re.compile(
     r"^/api/apps/[^/]+/(env|cluster|cms/editors)$"  # variables; servers an app is copied to; who edits a site
