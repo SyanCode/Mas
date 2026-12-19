@@ -72,6 +72,7 @@ class Config:
     acme_server: str | None = None  # another ACME server than Let's Encrypt (mas.acme)
     acme_eab_kid: str | None = None
     acme_eab_hmac_key: str | None = None
+    acme_dns_wait: int = 60  # seconds for a DNS-01 record to reach the provider's name servers (mas.acmedns)
     port_min: int = 7100
     port_max: int = 7999
     healthcheck_timeout: int = 60
@@ -136,7 +137,7 @@ def load_config(host: Host, path: str = CONFIG_PATH) -> Config:
 
     deploy = data.get("deploy", {})
     for key, typ in (("apps_dir", str), ("keep_releases", int), ("letsencrypt_email", str), ("acme_server", str),
-                     ("acme_eab_kid", str), ("acme_eab_hmac_key", str),
+                     ("acme_eab_kid", str), ("acme_eab_hmac_key", str), ("acme_dns_wait", int),
                      ("port_min", int), ("port_max", int), ("healthcheck_timeout", int),
                      ("supabase_keep_backups", int), ("stacks_keep_backups", int)):
         if isinstance(deploy.get(key), typ):

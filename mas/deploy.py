@@ -1091,14 +1091,16 @@ class Deployer:
         if port:
             from mas.front import behind
             return behind(templates.vhost(site_id, domain, body, False, upstream, list(aliases)), port)
-        return templates.vhost(site_id, domain, body, self._has_cert(domain), upstream, list(aliases))
+        cert = self.cert_folder(domain, list(aliases))
+        return templates.vhost(site_id, domain, body, cert is not None, upstream, list(aliases), cert)
 
     def front_site(self, site_id: str, names: list[str], rlog: ReleaseLog | None = None) -> None:
         """Its site on the front server (Caddy, Apache), pointing to nginx; nothing without a front."""
         if not self.behind() or not names:
             return
         from mas.front import FrontError
-        cert = f"/etc/letsencrypt/live/{names[0]}" if self._has_cert(names[0]) else None
+        folder = self.cert_folder(names[0], names[1:])
+        cert = f"/etc/letsencrypt/live/{folder}" if folder else None
         try:
             path = self.front.site(site_id, names, cert)
         except FrontError as exc:
@@ -1108,6 +1110,14 @@ class Deployer:
 
     def _has_cert(self, domain: str) -> bool:
         return self.host.exists(f"/etc/letsencrypt/live/{domain}/fullchain.pem")
+
+    def cert_folder(self, domain: str, aliases: list[str] = ()) -> str | None:
+        """The certificate of these names: their own, else a wildcard one of Mas that covers them all
+        (``mas cert wildcard``), else None."""
+        if self._has_cert(domain):
+            return domain
+        from mas.acmedns import covering
+        return covering(self.host, [domain, *aliases])
 
     def _cert_names(self, domain: str) -> list[str]:
         from mas.health import _read_cert  # cryptography, loaded only here
@@ -1243,6 +1253,8 @@ class Deployer:
             covered = self._cert_names(domain)
             if not covered or set(names) <= set(covered):  # unreadable: keep it, as before
                 return False
+        elif self.cert_folder(domain, app_names(app)[1:]):  # a wildcard certificate covers every name
+            return False
         held = self._cert_hold.get(domain)
         if held and time.monotonic() - held[0] < CERT_HOLD_SECONDS:
             rlog.line(f"certificate: not asked again for an hour, Let's Encrypt refused it: {held[1]}")

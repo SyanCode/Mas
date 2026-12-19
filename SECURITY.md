@@ -731,3 +731,9 @@ Found by an internal review and fixed:
     expired after 90 days; Mas now turns the timer on or renews itself, and a deploy hook reloads the web server
     after each renewal (certbot alone left nginx serving the old certificate). The hook is a fixed script written by
     Mas, mode 0755 in root's `/etc/letsencrypt`.
+  - **Wildcard certificates without a delete right.** `mas cert wildcard` answers DNS-01 through the connected DNS
+    provider by updating the `_acme-challenge` TXT records (or making one when none can be reused), never deleting:
+    the provider token keeps its smallest rights. The hooks accept only what certbot gives (a domain name and a
+    base64url token, checked), so nothing from the environment reaches the provider's API unchecked; the values of
+    a run are noted in `/run/mas/acme-dns.json` (root, mode 0600) so that two challenges of one name never
+    overwrite each other.

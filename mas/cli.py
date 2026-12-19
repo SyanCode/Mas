@@ -1092,6 +1092,75 @@ def dns_zones(ctx: typer.Context) -> None:
         err_console.print(f"[yellow]{error}[/]")
 
 
+cert_app = typer.Typer(help="Certificates beyond the one each app gets: a wildcard one through the DNS provider.",
+                       no_args_is_help=True)
+app.add_typer(cert_app, name="cert")
+acme_dns_app = typer.Typer(help="DNS-01 hooks that certbot calls (not meant to be run by hand).", no_args_is_help=True,
+                           hidden=True)
+app.add_typer(acme_dns_app, name="acme-dns")
+
+
+@cert_app.command("wildcard")
+def cert_wildcard(
+    ctx: typer.Context,
+    domain: Annotated[str, typer.Argument(help="example.com: the certificate covers example.com and *.example.com")],
+) -> None:
+    """Get *.DOMAIN through the DNS-01 challenge, with the DNS provider connected in Mas (renewed by itself).
+
+    Every app whose names it covers (previews pr12.DOMAIN included) uses it at its next deploy instead of asking
+    Let's Encrypt for a certificate of its own."""
+    from mas.acme import AcmeError
+    from mas.acmedns import AcmeDnsError, certbot_argv, zone_of
+    from mas.dns import zone_index
+
+    env: Env = ctx.obj
+    domain = domain.strip().lower().removeprefix("*.")
+    try:
+        argv = certbot_argv(env.host, env.config, domain)
+    except (AcmeDnsError, AcmeError) as exc:
+        fail(str(exc))
+        return
+    index, errors = zone_index(env.host, env.config, env.db)
+    if zone_of(domain, list(index)) is None:
+        fail(f"no DNS provider connected in Mas hosts {domain} (mas dns connect <provider>)"
+             + (f": {'; '.join(errors)}" if errors else ""))
+    console.print(f"certbot: *.{domain} and {domain} through DNS-01 (about {env.config.acme_dns_wait * 2 + 30} s)")
+    result = env.host.run(argv, timeout=env.config.acme_dns_wait * 4 + 600)
+    out = ((result.stdout or "") + (result.stderr or "")).strip() if result else "certbot not found"
+    ok = bool(result and result.returncode == 0)
+    env.db.audit(actor(), "cert-wildcard", ok, detail=f"*.{domain}")
+    if not ok:
+        fail(f"certbot failed:\n{out[-2000:]}")
+    console.print(f"[green]✓[/] /etc/letsencrypt/live/mas-wildcard-{domain}: apps under {domain} use it at their "
+                  "next deploy")
+
+
+@acme_dns_app.command("auth")
+def acme_dns_auth(ctx: typer.Context) -> None:
+    """certbot --manual-auth-hook: write the TXT record of the challenge."""
+    from mas.acmedns import AcmeDnsError, auth
+
+    env: Env = ctx.obj
+    try:
+        name = auth(env.host, env.config, env.db)
+    except AcmeDnsError as exc:
+        fail(str(exc))
+        return
+    print(f"{name}: TXT written")
+
+
+@acme_dns_app.command("cleanup")
+def acme_dns_cleanup(ctx: typer.Context) -> None:
+    """certbot --manual-cleanup-hook: the record stays, to be reused at the next renewal."""
+    from mas.acmedns import AcmeDnsError, cleanup
+
+    env: Env = ctx.obj
+    try:
+        cleanup(env.host)
+    except AcmeDnsError as exc:
+        fail(str(exc))
+
+
 @app.command("domain")
 def set_domain(
     ctx: typer.Context,

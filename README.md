@@ -446,6 +446,16 @@ when the server changes. Unset, the file stays empty and Caddy is back to its ow
 Debian 12: a certificate from step-ca; with Pebble the account binding and the challenges pass, but Caddy 2.6 cannot
 read the date-form `Retry-After` of recent Pebble versions (newer Caddy versions can).
 
+**Wildcard certificate.** `mas cert wildcard example.com` gets `*.example.com` and `example.com` through the DNS-01
+challenge, with the DNS provider connected in Mas (`mas dns connect`). Every app whose names it covers (one label
+under the domain, such as the previews `pr12.example.com`) then serves it at its next deploy instead of asking Let's
+Encrypt for a certificate of its own: a preview has HTTPS at once, and the limit of 50 certificates a week per domain
+no longer counts them. certbot keeps the hooks (`mas acme-dns auth|cleanup`) and renews it by itself. Nothing is
+deleted at the provider (the OVH token of Mas has no delete right): the `_acme-challenge` TXT records are given the
+new value, made only when there are none to reuse, and stay between renewals. `acme_dns_wait` (`[deploy]`,
+60 seconds) is the time given to the provider's name servers. Checked with certbot 2.1 on Debian 12 against Pebble,
+its DNS answered by pebble-challtestsrv: obtained, then renewed on the same two records.
+
 **What your app receives.** Mas assigns each instance a loopback port and writes it into the unit as
 `Environment="PORT=<port>"` (plus `HOST`, `HOSTNAME`, `NODE_ENV=production`). Extra instances
 (`mas-app-<app>.2.service`, …) each get their own port. Listen on `process.env.PORT`, bound to
@@ -493,7 +503,7 @@ Records with no app (a server name for the reverse DNS, SPF, DKIM, DMARC, a veri
 `POST /api/dns/record` `{zone, subdomain, type, target, overwrite}` writes one (A/AAAA without a target:
 this server's IP); also the MCP tools `dns_zones`, `dns_records` and `set_dns_record`.
 
-CLI: `mas dns connect <provider>`, `mas dns ip <ipv4> [--ipv6 …]`, `mas dns zones`,
+CLI: `mas dns connect <provider>`, `mas dns ip <ipv4> [--ipv6 …]`, `mas dns zones`, `mas cert wildcard <domain>`,
 `mas domain <app> <sub.example.com> [--overwrite | --no-dns]`.
 
 ### Self-hosted Supabase

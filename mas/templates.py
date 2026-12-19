@@ -160,8 +160,8 @@ server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
     server_name @@DOMAIN@@;
-    ssl_certificate /etc/letsencrypt/live/@@DOMAIN@@/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/@@DOMAIN@@/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/@@CERT@@/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/@@CERT@@/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     add_header Strict-Transport-Security "max-age=31536000" always;
     client_max_body_size 20m;
@@ -224,14 +224,16 @@ def fill(template: str, **values: object) -> str:
 IPV6 = {"on": True}
 
 
-def vhost(app_id: str, domain: str, body: str, https: bool, upstream: str = "", aliases: list[str] = ()) -> str:
-    """``server_name`` lists the domain and its aliases; the certificate is the one named after the domain."""
+def vhost(app_id: str, domain: str, body: str, https: bool, upstream: str = "", aliases: list[str] = (),
+          cert: str | None = None) -> str:
+    """``server_name`` lists the domain and its aliases; the certificate is the one named after the domain, or
+    ``cert`` (a folder of /etc/letsencrypt/live, such as a wildcard certificate that covers every name)."""
     server = HTTPS_SERVERS if https else HTTP_SERVER
     if not IPV6["on"]:
         server = re.sub(r"(?m)^    listen \[::\]:[^\n]*\n", "", server)
     server = server.replace("server_name @@DOMAIN@@;", "server_name @@NAMES@@;")
     return fill(HEADER, app=app_id) + upstream + fill(server, names=" ".join([domain, *aliases]), domain=domain,
-                                                      app=app_id, body=body)
+                                                      cert=cert or domain, app=app_id, body=body)
 
 
 UPSTREAM_RE = re.compile(r"^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-fA-F:.]+\]|[a-z0-9.-]{1,253}):\d{1,5}$")
