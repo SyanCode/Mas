@@ -764,3 +764,9 @@ Found by an internal review and fixed:
     Checked on Debian 12: the app sees one process instead of 21, `/proc/cpuinfo` still readable (Node's
     `os.cpus()`). `RestrictNamespaces` and `ProcSubset=pid` are left out on purpose (Chromium's sandbox, Node).
     Apps deployed before are listed on the Health page (info) with a "Deploy these apps again" button.
+  - **HTTPS for an unknown name is refused without a certificate.** A scan of the server's IP on port 443
+    (no SNI, or a name nginx does not serve) used to get the certificate of the first site, revealing its
+    domains. Mas adds `/etc/nginx/conf.d/mas-default-tls.conf`, a `default_server` with
+    `ssl_reject_handshake on` (TLS alert "unrecognized name"), at startup. Only when nginx already listens on
+    443, is 1.19.4 or newer, is not behind Caddy or Apache, and no other `default_server` exists on 443 (yours
+    stays untouched). Checked on Debian 12 with `openssl s_client`.

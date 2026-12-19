@@ -240,6 +240,10 @@ def create_app(
             await asyncio.to_thread(deployer.ensure_nginx_maps)
         except Exception:
             log.exception("nginx maps not written")
+        try:  # HTTPS for an unknown name refused, without showing the certificate of a site
+            await asyncio.to_thread(deployer.ensure_default_tls)
+        except Exception:
+            log.exception("default HTTPS server not written")
         while True:
             idle = time.monotonic() - activity["at"] > IDLE_AFTER
             if time.monotonic() - last_scan >= (max(config.scan_interval, IDLE_SCAN) if idle else config.scan_interval):

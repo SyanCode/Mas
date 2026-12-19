@@ -1090,6 +1090,51 @@ class Deployer:
             rlog.close()
         return True
 
+    def ensure_default_tls(self) -> bool:
+        """A default HTTPS server that refuses unknown names (templates.default_tls). Only where nginx already holds
+        443 (a new listen could collide with another program, and nginx -t does not bind), no other default server
+        is there, and nginx is not behind Caddy / Apache. Restored if nginx -t refuses it."""
+        path = templates.DEFAULT_TLS_PATH
+        if not self.host.is_dir("/etc/nginx/conf.d"):
+            return False
+        if self.behind():
+            if self.host.exists(path):
+                self.host.remove(path)  # Caddy / Apache answer on 443 now
+                rlog = ReleaseLog(Path(self.db.path).parent / "logs" / "nginx.log")
+                try:
+                    self._system(rlog, ["systemctl", "reload", "nginx"])
+                finally:
+                    rlog.close()
+                return True
+            return False
+        version = self.host.run(["nginx", "-v"], timeout=10)
+        found = templates.nginx_version((version.stderr + version.stdout) if version is not None else "")
+        if found is None or found < (1, 19, 4):  # ssl_reject_handshake
+            return False
+        dump = self.host.run(["nginx", "-T"], timeout=60)
+        if dump is None or not dump.ok:
+            return False
+        text = re.sub(r"(?ms)^# configuration file " + re.escape(path) + r":\n.*?(?=^# configuration file |\Z)", "",
+                      dump.stdout)  # leave our own file out
+        text = re.sub(r"#[^\n]*", "", text)  # comments (Debian's default site lists a commented default_server)
+        if re.search(r"\blisten\s+[^;]*\b443\b[^;]*\bdefault_server", text):
+            return False  # someone else's default server: theirs stays
+        v4 = bool(re.search(r"\blisten\s+(?:[0-9.]+:|\*:)?443\b", text))
+        v6 = bool(re.search(r"\blisten\s+\[::\]:443\b", text))
+        if not v4 and not v6:
+            return False
+        content = templates.default_tls(v4, v6)
+        if self.host.read_text(path) == content:
+            return False
+        rlog = ReleaseLog(Path(self.db.path).parent / "logs" / "nginx.log")
+        try:
+            self._nginx_apply(rlog, path, content, None)
+        except DeployError:
+            return False
+        finally:
+            rlog.close()
+        return True
+
     def behind(self) -> int | None:
         """The local port nginx listens on behind Caddy / Apache (None: nginx holds 80 and 443 itself)."""
         return self.front.port() if self.front is not None else None

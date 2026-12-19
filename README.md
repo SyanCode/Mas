@@ -446,6 +446,10 @@ when the server changes. Unset, the file stays empty and Caddy is back to its ow
 Debian 12: a certificate from step-ca; with Pebble the account binding and the challenges pass, but Caddy 2.6 cannot
 read the date-form `Retry-After` of recent Pebble versions (newer Caddy versions can).
 
+**Unknown names on HTTPS.** A connection on port 443 for a name the server does not host (an IP scan) is refused
+without showing any site's certificate (`ssl_reject_handshake`, nginx 1.19.4 or newer), unless you already have a
+`default_server` on 443.
+
 **Wildcard certificate.** Settings → Domains → Wildcard certificates (or `mas cert wildcard example.com`) gets `*.example.com` and `example.com` through the DNS-01
 challenge, with the DNS provider connected in Mas (`mas dns connect`). Every app whose names it covers (one label
 under the domain, such as the previews `pr12.example.com`) then serves it at its next deploy instead of asking Let's

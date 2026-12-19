@@ -52,3 +52,39 @@ def test_an_app_does_not_see_the_processes_of_the_others():
                  "NoNewPrivileges=yes", "PrivateTmp=yes"):
         assert f"\n{line}\n" in unit
     assert "RestrictNamespaces" not in unit and "ProcSubset" not in unit  # Chromium's sandbox, os.cpus() of Node
+
+
+def _deployer(tmp_path, dump: str, version: str = "nginx version: nginx/1.22.1\n"):
+    from mas.deploy import Deployer
+    from mas.host import FixtureHost
+
+    class Db:
+        path = str(tmp_path / "mas.db")
+    host = FixtureHost(tmp_path / "root")
+    host.makedirs("/etc/nginx/conf.d")
+    host._commands = {"nginx -v": {"stderr": version}, "nginx -T": {"output": dump}, "nginx -t": {"returncode": 0},
+                      "systemctl reload nginx": {"returncode": 0}}
+    d = Deployer.__new__(Deployer)
+    d.host, d.db, d.front = host, Db(), None
+    return d, host
+
+
+def test_https_for_an_unknown_name_shows_no_certificate(tmp_path):
+    site = "server { listen 443 ssl; listen [::]:443 ssl; server_name shop.example.com; }\n"
+    d, host = _deployer(tmp_path, site)
+    assert d.ensure_default_tls()
+    written = host.read_text(templates.DEFAULT_TLS_PATH)
+    assert "listen 443 ssl default_server;" in written and "listen [::]:443 ssl default_server;" in written
+    assert "ssl_reject_handshake on;" in written
+    assert not d.ensure_default_tls()  # already there
+    # another default server on 443 (commented ones do not count): theirs stays
+    d, host = _deployer(tmp_path / "b", "# listen 443 ssl default_server;\n" + site.replace("443 ssl;", "443 ssl default_server;", 1))
+    assert not d.ensure_default_tls() and not host.exists(templates.DEFAULT_TLS_PATH)
+    # nginx does not hold 443: no new listen that could collide with another program
+    d, host = _deployer(tmp_path / "c", "server { listen 80; }\n")
+    assert not d.ensure_default_tls()
+    # nginx older than 1.19.4 has no ssl_reject_handshake
+    d, host = _deployer(tmp_path / "d", site, "nginx version: nginx/1.18.0\n")
+    assert not d.ensure_default_tls()
+    d, host = _deployer(tmp_path / "e", "# configuration file /etc/nginx/nginx.conf:\n" + site)
+    assert d.ensure_default_tls()
