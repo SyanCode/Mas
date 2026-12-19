@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
@@ -1139,8 +1140,23 @@ def test_a_php_app_gets_its_own_pool(env):
     assert (home / "php-sessions").is_dir() and not (home / "php-sessions").is_symlink() and victim.is_dir()
     chowns = [a for a in host.executed if a[0] == "chown"]
     assert chowns and all(a[1] in ("-h", "-R") for a in chowns), chowns
-    assert ["chown", "-h", f"{user}:{user}", str(home / "php-sessions")] in chowns
-    assert ["chown", "-h", f"{user}:{user}", str(home / ".mas-env.php")] in chowns
+    # files root makes in .home are created through open descriptors, never chowned by path
+    assert not any(a[-1].startswith(str(home) + "/") for a in chowns), [a[-1] for a in chowns]
+    import stat as _stat
+    assert _stat.S_IMODE((home / "php-sessions").stat().st_mode) == 0o700
+    env_php = home / ".mas-env.php"
+    assert env_php.is_file() and not env_php.is_symlink() and _stat.S_IMODE(env_php.stat().st_mode) == 0o600
+
+    # a hard link left at .mas-env.php is replaced, the file it pointed to is untouched
+    other = host.real("/etc/victim-file")
+    other.write_text("keep")
+    env_php.unlink()
+    os.link(other, env_php)
+    mode_before = other.stat().st_mode
+    rid, ok = deploy_once(env, SHA3)
+    assert ok, deployer.log_path("web", rid).read_text()
+    assert other.read_text() == "keep" and other.stat().st_mode == mode_before
+    assert env_php.stat().st_ino != other.stat().st_ino
 
     # PHP-FPM refuses a pool: the previous one stays, the deploy fails
     host._commands = {"php-fpm8.2 -t": {"returncode": 1, "stderr": "ERROR: bad"}, **host._commands}

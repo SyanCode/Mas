@@ -55,7 +55,8 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
 
 
 
-def _write_at(dfd: int, name: str, content: bytes | BinaryIO, mode: int) -> None:
+def _write_at(dfd: int, name: str, content: bytes | BinaryIO, mode: int,
+              owner: tuple[int, int] | None = None) -> None:
     """Write ``name`` in the open folder ``dfd`` through a new temporary file (never a link someone left there),
     then rename it over ``name`` (a link there is replaced, not followed)."""
     tmp = f".{name}.mas-tmp"
@@ -69,6 +70,8 @@ def _write_at(dfd: int, name: str, content: bytes | BinaryIO, mode: int) -> None
             out.write(content)
         else:
             shutil.copyfileobj(content, out)
+        if owner is not None and os.geteuid() == 0:
+            os.fchown(out.fileno(), *owner)  # on the open file: never a path its user could swap meanwhile
         os.fchmod(out.fileno(), mode)
     os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
 
@@ -221,6 +224,52 @@ class Host:
             return None
 
     # -- writes (deployments only; discovery never calls these) -----------
+
+    def user_ids(self, user: str) -> tuple[int, int] | None:
+        """(uid, gid) of a user of this machine."""
+        if str(self.root) == "/":
+            import pwd
+            try:
+                entry = pwd.getpwnam(user)
+            except KeyError:
+                return None
+            return entry.pw_uid, entry.pw_gid
+        for line in (self.read_text("/etc/passwd") or "").splitlines():
+            parts = line.split(":")
+            if len(parts) >= 4 and parts[0] == user and parts[2].isdigit() and parts[3].isdigit():
+                return int(parts[2]), int(parts[3])
+        return None
+
+    def give(self, folder: str, name: str, uid: int, gid: int, content: bytes | None = None,
+             mode: int = 0o700) -> None:
+        """A folder (``content`` None) or a file ``name`` in ``folder``, owned by uid:gid. The folder may belong to
+        that user, who can swap anything in it for a link or a hard link: the entry is opened without following a
+        link and its owner changed on the open descriptor, never on a path (chown -h still follows a hard link)."""
+        dfd = os.open(self.real(folder), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if content is not None:
+                _write_at(dfd, name, content, mode, owner=(uid, gid))
+                return
+            for _ in range(2):
+                try:
+                    os.mkdir(name, mode, dir_fd=dfd)
+                except FileExistsError:
+                    pass
+                try:
+                    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)
+                except OSError:  # a link or a file in its place: taken away, then a folder made
+                    os.unlink(name, dir_fd=dfd)
+                    continue
+                try:
+                    if os.geteuid() == 0:
+                        os.fchown(fd, uid, gid)
+                    os.fchmod(fd, mode)
+                finally:
+                    os.close(fd)
+                return
+            raise OSError(f"{folder}/{name}: could not be made a folder")
+        finally:
+            os.close(dfd)
 
     def makedirs(self, path: str, mode: int = 0o755) -> None:
         self.real(path).mkdir(parents=True, exist_ok=True, mode=mode)
@@ -471,6 +520,10 @@ class FixtureHost(Host):
 
     def owner_uid(self, path: str) -> int | None:
         return 0 if self.exists(path) else None
+
+    def user_ids(self, user: str) -> tuple[int, int] | None:
+        # users "created" by a mocked useradd are not in the fixture's passwd: the test process's own ids
+        return super().user_ids(user) or (os.getuid(), os.getgid())
 
     def run(self, argv: list[str], timeout: float | None = None) -> CommandResult | None:
         self.executed.append(list(argv))

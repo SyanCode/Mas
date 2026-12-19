@@ -668,3 +668,6 @@ Found by an internal review and fixed:
   - **Fetching a site (compliance, SEO, uptime) exempts only the configured origin**: a redirect to the same name
     on another port or scheme is checked like any other host, so a site whose DNS points at this server cannot
     make root read its local services.
+  - **Files root makes in an app's `.home` are given, never chowned by path**: the PHP sessions and temporary
+    folders and `.mas-env.php` are created through descriptors opened without following links, then handed to
+    the app's user with `fchown`, so a link or hard link the app leaves there never makes root change another file.

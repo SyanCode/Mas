@@ -917,6 +917,12 @@ class Deployer:
                 self._system(rlog, ["systemctl", "daemon-reload"])
             return len(after)
 
+    def _ids(self, user: str) -> tuple[int, int]:
+        ids = self.host.user_ids(user)
+        if ids is None:
+            raise DeployError(f"unknown user {user}")
+        return ids
+
     def _php_pool(self, app: dict, paths: AppPaths, user: str, rlog: ReleaseLog, env: dict | None = None) -> None:
         """The app's own PHP-FPM pool, as its user (mas.phpfpm); the shared pool where the layout is unknown."""
         lay = phpfpm.layout(self.host)
@@ -927,19 +933,16 @@ class Deployer:
             return
         # The app's user owns .home and can put a link there in place of anything: root never follows one
         # (chown -h changes the link itself; a link left in place of the sessions folder is replaced by a folder).
+        uid, gid = self._ids(user)
         sessions = f"{paths.home}/php-sessions"
-        if self.host.is_symlink(sessions):
-            self.host.remove(sessions)
-        self.host.makedirs(sessions, mode=0o700)
-        self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(sessions)])
         tmp = f"{paths.home}/php-tmp"  # uploads and temporary files: the app's own, not the shared /tmp
-        if self.host.is_symlink(tmp):
-            self.host.remove(tmp)
-        self.host.makedirs(tmp, mode=0o700)
-        self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(tmp)])
         env_file = f"{paths.home}/.mas-env.php"  # the app's variables, readable by its user only
-        self.host.write_text(env_file, phpfpm.env_script(env or {}), mode=0o600)
-        self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(env_file)])
+        try:
+            self.host.give(paths.home, "php-sessions", uid, gid)
+            self.host.give(paths.home, "php-tmp", uid, gid)
+            self.host.give(paths.home, ".mas-env.php", uid, gid, phpfpm.env_script(env or {}).encode(), mode=0o600)
+        except OSError as exc:
+            raise DeployError(f"PHP-FPM: cannot prepare {paths.home}: {exc}") from None
         for problem in selinux.writable(self.host, self._r(paths.home)):  # PHP-FPM writes its sessions there
             rlog.line(f"SELinux: {problem}")
         content = phpfpm.pool_conf(app["id"], user, web_user, web_group, self._r(sessions),
