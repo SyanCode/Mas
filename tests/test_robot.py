@@ -518,7 +518,8 @@ def test_the_robot_never_writes_what_the_build_runs():
     assert safe_path("package.json") == "package.json"
     for bad in ("package.json", "web/package-lock.json", "next.config.mjs", "tailwind.config.ts", "scripts/gen.js",
                 ".npmrc", "requirements.txt", "pyproject.toml", "composer.json", ".gitlab-ci.yml", "build.sh",
-                ".husky/pre-commit", ".claude/settings.json", "Makefile", "Dockerfile"):
+                ".husky/pre-commit", ".claude/settings.json", "Makefile", "Dockerfile", "apps/web/project.json",
+                "angular.json", "nodemon.json", ".mcp.json", "ecosystem.config.json", "tsconfig.app.json", ".postcssrc.json"):
         with pytest.raises(ValueError):
             safe_path(bad, writing=True)
     for fine in ("app/page.tsx", "src/styles.css", "public/robots.txt", "content/blog/post.md", "public/og.png"):
@@ -555,6 +556,9 @@ def test_auto_run_still_asks_before_committing_code(env):
 
 def test_held_in_auto_and_cut_previews():
     assert held_in_auto("repo_commit", {"files": {"a.md": "x", "b.css": "y", "img/c.webp": "z"}}) is None
+    # data the site shows lives in folders; a .json at the root is some tool's settings: a person looks at it
+    assert held_in_auto("repo_commit", {"files": {"locales/fr.json": "{}", "messages/en.json": "{}"}}) is None
+    assert held_in_auto("repo_commit", {"files": {"app.json": "{}"}})
     for path in ("index.html", "app/layout.tsx", "middleware.ts", "app.py", ".user.ini", "x.svg"):
         assert held_in_auto("repo_edit", {"edits": [{"path": path, "find": "a", "replace": "b"}]}), path
     assert held_in_auto("apply_health_fix", {"action": "nginx-systemd"}) and held_in_auto("apply_health_fix", {"action": "?"})

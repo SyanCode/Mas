@@ -62,7 +62,7 @@ class FakeGitHub:
         return self.pull
 
 
-def fake_npm(calls: list, fail: bool = False, stuck: bool = False):
+def fake_npm(calls: list, fail: bool = False, stuck: bool = False, swap: str | None = None):
     """npm --package-lock-only: bumps next to 16.4.6 and lodash to 4.17.21 in the lock of the folder."""
     def run(argv, workdir):
         calls.append(argv)
@@ -78,6 +78,9 @@ def fake_npm(calls: list, fail: bool = False, stuck: bool = False):
             lock["packages"]["node_modules/lodash"]["version"] = "4.17.21"
         (Path(workdir) / "package-lock.json").write_text(json.dumps(lock))
         (Path(workdir) / "package.json").write_text(json.dumps(pkg))
+        if swap:  # what a process of the same user could do while npm runs
+            (Path(workdir) / "package-lock.json").unlink()
+            (Path(workdir) / "package-lock.json").symlink_to(swap)
         return 0, "updated"
     return run
 
@@ -185,6 +188,14 @@ def test_npm_failure_is_recorded_and_not_retried(tmp_path):
     rec = up.update(db.get_app("site"))
     assert rec["state"] == "failed" and "ERESOLVE" in rec["error"] and gh.commits == []
     assert "npm:next@16.4.5" in rec["blocked"]
+
+
+def test_a_lock_swapped_for_a_link_is_never_read_by_root(tmp_path):
+    secret = tmp_path / "shadow"
+    secret.write_text("root:$6$hash")
+    db, up, gh, calls, deployer = setup(tmp_path, swap=str(secret))
+    rec = up.update(db.get_app("site"))
+    assert rec["state"] == "failed" and gh.commits == [] and "hash" not in json.dumps(rec)
 
 
 def test_version_still_vulnerable_is_not_committed(tmp_path):

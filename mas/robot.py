@@ -60,7 +60,9 @@ BLOCKED_NAME = re.compile(r"(^\.env|\.pem$|\.key$|\.p12$|id_rsa|secrets?\.|crede
 BUILD_PARTS = {".husky", ".claude", ".vscode", ".devcontainer", ".circleci", ".gitlab", "scripts"}
 BUILD_NAME = re.compile(
     r"^(package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-(lock|workspace)\.yaml|bun\.lockb?|\.npmrc|\.yarnrc.*"
-    r"|\.pnpmfile\.c?js|\.nvmrc|\.node-version|deno\.jsonc?|turbo\.json|nx\.json|lerna\.json"
+    r"|\.pnpmfile\.c?js|\.nvmrc|\.node-version|deno\.jsonc?|turbo\.json|nx\.json|lerna\.json|project\.json|workspace\.json|angular\.json"
+    r"|nodemon\.json|\.mcp\.json|ecosystem\.config\..*|[\w.-]*\.config\.json|tsconfig[\w.-]*\.json|jsconfig\.json"
+    r"|\.postcssrc.*|\.swcrc"
     r"|[\w.-]*\.config\.(c|m)?[jt]sx?|\.babelrc.*|babel\.config\..*|\.eslintrc.*|\.prettierrc.*|vercel\.json|netlify\.toml"
     r"|setup\.(py|cfg)|pyproject\.toml|requirements[\w.-]*\.txt|pipfile(\.lock)?|poetry\.lock|uv\.lock|manage\.py"
     r"|composer\.(json|lock)|gemfile(\.lock)?|rakefile|makefile|justfile|procfile|dockerfile|containerfile"
@@ -155,7 +157,9 @@ def held_in_auto(name: str, args: dict) -> str | None:
                 safe_path(p, writing=True)
         except ValueError:
             return None  # refused anyway when it runs, with the reason: no one needs to be asked
-        code = [p for p in paths if not CONTENT_EXT.search(str(p))]
+        # data files the site shows live in folders (locales/, content/, public/…): a .json at the root is a tool's settings
+        code = [p for p in paths if not CONTENT_EXT.search(str(p))
+                or (str(p).lower().endswith(".json") and len(PurePosixPath(str(p)).parts) == 1)]
         if code:
             return "code files (" + ", ".join(sorted(map(str, code))[:5]) + "): a person reviews them"
     return None

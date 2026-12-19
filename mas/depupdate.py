@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -46,6 +47,7 @@ DEFAULT_MODE = "push"
 WEBHOOK_GRACE = 15 * 60  # no release for the commit after this: Mas deploys it itself
 GIVE_UP = 3 * 3600  # still no result: the update is marked failed
 NPM_TIMEOUT = 900
+MAX_LOCK_BYTES = 64 * 1024 * 1024  # a package-lock.json npm wrote, read back by root
 RETRY_AFTER = 7 * 86400  # an upgrade that failed is tried again after a week (a newer fix may exist)
 NPM_FLAGS = ["--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"]
 
@@ -216,7 +218,16 @@ class DepUpdater:
                 output.append("$ " + " ".join(argv) + "\n" + out)
                 if rc != 0:
                     raise UpdateError(f"`{' '.join(argv[:3])}` failed:\n{out[-1500:]}")
-            return {n: (Path(workdir) / n).read_bytes() for n in files}, "\n".join(output)
+            out = {}
+            for n in files:  # the folder belongs to nobody while npm runs: links in it are never followed by root
+                fd = os.open(str(Path(workdir) / n), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, "rb") as fh:
+                    if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                        raise UpdateError(f"{n} is no longer a regular file after npm")
+                    out[n] = fh.read(MAX_LOCK_BYTES + 1)
+                if len(out[n]) > MAX_LOCK_BYTES:
+                    raise UpdateError(f"{n} written by npm is too large")
+            return out, "\n".join(output)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
 

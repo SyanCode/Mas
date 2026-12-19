@@ -829,3 +829,8 @@ Found by an internal review and fixed:
   - **App names that are routes.** A token limited to an app called `freeze`, `deploy-all` or `adopt` reached the
     routes of that name, which act on every app. These names are reserved now, and such routes are never an app's
     own for a limited token.
+  - **Robot in auto mode and tool settings.** An auto run could commit `project.json`, `angular.json`,
+    `nodemon.json`, `.mcp.json` or a `*.config.json`, which the build or the tools run. The robot never writes them
+    now, and in auto mode a `.json` at the root of the repository waits for a person.
+  - **Dependency updates.** The lock file npm writes (as `nobody`) is read back by root without following links and
+    only when it is a regular file.
