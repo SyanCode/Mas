@@ -1722,13 +1722,24 @@ class Deployer:
             failed = failed or props.get("ActiveState") == "failed"
         return total, failed
 
+    def _listener(self, app: dict) -> list[int]:
+        """The processes listening on the app's port: without systemd's restart counter (OpenRC's supervise-daemon
+        restarts for ever and counts nothing), a crash loop shows as a new process at every look."""
+        if not app.get("port"):
+            return []
+        res = self.host.run(["ss", "-tlnpH"], timeout=15)
+        if res is None or not res.ok:
+            return []
+        return sorted({p for s in parse_ss_tcp(res.stdout) if s.port == app["port"] for p in s.pids})
+
     def _watch(self, app: dict, release_id: int, previous_id: int, rlog: ReleaseLog) -> None:
         if self.db.get_setting("deploy:watch:off") == "1":
             return
         seen = self._restarts(app)
         watched = self._watched()
         watched[app["id"]] = {"release": release_id, "previous": previous_id, "until": time.time() + self.WATCH_SECONDS,
-                              "restarts": seen[0] if seen else None, "fails": 0}
+                              "restarts": seen[0] if seen else None, "fails": 0,
+                              "pids": None if seen else self._listener(app), "changes": 0}
         self.db.set_setting("deploy:watch", json.dumps(watched))
         rlog.line(f"watching it for {self.WATCH_SECONDS // 60} minutes: if it keeps crashing or stops answering, "
                   f"release #{previous_id} comes back on its own")
@@ -1749,11 +1760,18 @@ class Deployer:
             ok, detail = self.health_check(f"http://{app.get('bind') or '127.0.0.1'}:{app['port']}/", None, 5) \
                 if app.get("port") else (True, "")
             w["fails"] = 0 if ok else w["fails"] + 1
+            if seen is None and "pids" in w:  # no systemd: count the times another process took the port
+                pids = self._listener(app)
+                if pids and w["pids"] and pids != w["pids"]:
+                    w["changes"] = w.get("changes", 0) + 1
+                w["pids"] = pids or w["pids"]
             why = None
             if seen and seen[1]:
                 why = "its service failed"
             elif seen and w["restarts"] is not None and seen[0] - w["restarts"] >= self.WATCH_RESTARTS:
                 why = f"it crashed and restarted {seen[0] - w['restarts']} times"
+            elif w.get("changes", 0) >= self.WATCH_RESTARTS:
+                why = f"it crashed and was started again {w['changes']} times"
             elif w["fails"] >= self.WATCH_FAILS:
                 why = f"it stopped answering ({detail})"
             if why is None:

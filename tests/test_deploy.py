@@ -1518,3 +1518,30 @@ def test_the_watch_can_be_turned_off(env):
     rid, ok = deploy_once(env, SHA2)
     assert ok and env["deployer"]._watched() == {}
     assert "watching" not in env["deployer"].log_path("web", rid).read_text()
+
+
+def test_on_openrc_a_crash_loop_shows_as_a_new_process_on_the_port(env):
+    """supervise-daemon restarts for ever and counts nothing: a new process on the port at every look is the sign."""
+    db, deployer, host = env["db"], env["deployer"], env["host"]
+    host._init = "openrc"
+    pid = {"n": 100}
+    real_run = host.run
+
+    def run(argv, *a, **k):
+        if argv[:2] == ["ss", "-tlnpH"]:
+            from mas.host import CommandResult
+            return CommandResult(0, f'LISTEN 0 511 127.0.0.1:7100 0.0.0.0:* users:(("node",pid={pid["n"]},fd=20))\n', "")
+        return real_run(argv, *a, **k)
+
+    host.run = run
+    deployer._start_worker = lambda: None
+    deploy_once(env, SHA1)
+    rid, ok = deploy_once(env, SHA2)
+    assert ok and deployer._watched()["web"]["pids"] == [100]
+    assert deployer.watch_tick() == [] and deployer.watch_tick() == []  # the same process: it holds
+    for n in (101, 102):
+        pid["n"] = n
+        assert deployer.watch_tick() == []
+    pid["n"] = 103
+    assert deployer.watch_tick() == ["web"]
+    assert "started again 3 times" in db.get_release(rid)["error"]
