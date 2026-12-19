@@ -887,3 +887,7 @@ Found by an internal review and fixed:
     points, so a Supabase address that answered with a redirect would have handed the service key to another
     host. Mas now stops at the redirect. Its answers, those of cluster peers, of a self-hosted GitLab and of an AI service are read with a size cap, so a
     peer that has been taken over cannot fill the main server's memory.
+  - **A backup cut short is never a backup**: Mas's own backups, the CMS ones and those of ready-made services are
+    written under a hidden temporary name, flushed to disk, and only then given their real name. A full disk or a
+    restart of Mas in the middle leaves no half-written file in the list, never pushes a good backup out of the
+    ones kept, and the partial file is removed.

@@ -182,3 +182,21 @@ def test_a_restore_puts_back_only_the_files_the_schema_gives_the_cms(env):
     assert gh.files["public/uploads/a.png"] == png
     for path in ("package.json", "content/articles/x.sh", "public/uploads/index.html", "public/uploads/fake.png"):
         assert path not in gh.files and path in r.json()["skipped"]
+
+
+def test_a_full_disk_leaves_no_half_backup(tmp_path, monkeypatch):
+    import errno
+    import os
+    import pytest
+    from mas import cms_backup
+
+    def full(fd):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(cms_backup.os, "fsync", full)
+    with pytest.raises(cms_backup.BackupError, match="older ones kept"):
+        cms_backup.save(tmp_path, "site", b"PK" + b"x" * 100)
+    assert list(cms_backup.folder(tmp_path, "site").iterdir()) == []
+    monkeypatch.setattr(cms_backup.os, "fsync", lambda fd: None)
+    name = cms_backup.save(tmp_path, "site", b"PK")
+    assert [p.name for p in cms_backup.folder(tmp_path, "site").iterdir()] == [name]

@@ -219,3 +219,24 @@ def test_a_new_service_with_the_name_of_a_removed_one_does_not_get_its_backups(e
     assert backups.list("mc") == []  # the new service sees none of the old data
     aside = list(backups.root.glob("mc.removed-*"))
     assert len(aside) == 1 and (aside[0] / name).exists()  # nothing deleted
+
+
+def test_a_copy_cut_short_is_never_listed(env):
+    client, host, db, backups, calls, state, h = env
+    target = backups.dir("mc")
+    target.mkdir(parents=True, exist_ok=True)
+    (target / ".mc-20200101-000000.tar.gz.partial").write_bytes(b"half")  # Mas restarted in the middle
+
+    def failing(argv):
+        open(argv[2], "wb").write(b"half a copy")  # tar wrote some, then the disk was full
+        raise BackupError("tar failed: No space left on device")
+
+    real = backups._tar
+    backups._tar = failing
+    with pytest.raises(BackupError):
+        backups.backup("mc")
+    assert list(target.iterdir()) == [] and backups.list("mc") == []
+    assert calls == [["stop"], ["start"]]  # the service is started again all the same
+    backups._tar = real
+    name = backups.backup("mc")
+    assert [p.name for p in target.iterdir()] == [name]

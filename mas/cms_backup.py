@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import time
 import zipfile
@@ -160,7 +161,16 @@ def save(data_dir: str | Path, app_id: str, raw: bytes, auto: bool = False, safe
     while (d / name).exists():
         n += 1
         name = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + f"-{'auto' if auto else 'x'}{n}.zip"
-    (d / name).write_bytes(raw)
+    partial = d / f".{name}.partial"  # never listed nor rotated: a full disk leaves no half backup behind
+    try:
+        with open(partial, "wb") as fh:
+            fh.write(raw)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(partial, d / name)
+    except OSError as exc:
+        partial.unlink(missing_ok=True)
+        raise BackupError(f"could not write the backup, older ones kept: {exc}") from None
     if auto:
         old = sorted(p for p in d.glob("*-auto*.zip"))[:-KEEP]
         for p in old:

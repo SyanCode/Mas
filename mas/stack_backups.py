@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import logging
 import re
 import tarfile
@@ -153,12 +154,18 @@ class StackBackups:
             target.mkdir(parents=True, exist_ok=True, mode=0o700)
             name = f"{app_id}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.tar.gz"
             running = self._running(app)
+            for left in target.glob(f".{app_id}-*.partial"):  # a copy cut short by a restart of Mas
+                left.unlink(missing_ok=True)
+            # Written under a name the list and the rotation never see, renamed once tar has finished: a copy cut
+            # short (a full disk, Mas restarted) is never shown as a backup, nor pushes a good one out.
+            partial = target / f".{name}.partial"
             try:
                 if running:
                     self.stacks.compose(app, ["stop"], timeout=600)
-                self._tar(["tar", "czf", str(target / name), "-C", str(self.host.real(folder)), "data"])
-            except (BackupError, StackError):
-                (target / name).unlink(missing_ok=True)
+                self._tar(["tar", "czf", str(partial), "-C", str(self.host.real(folder)), "data"])
+                os.replace(partial, target / name)
+            except (BackupError, StackError, OSError):
+                partial.unlink(missing_ok=True)
                 raise
             finally:
                 if running:

@@ -85,15 +85,22 @@ def create(config: Config, directory: str | Path | None = None, keep: int = 7, n
         fd, tmp_name = tempfile.mkstemp(prefix=f"mas-{stamp}.", suffix=".tmp", dir=target_dir)
         os.fchmod(fd, 0o600)
         tmp_archive = Path(tmp_name)
-        with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
-            tar.add(snap, arcname="mas.db")
-            for name, path in present.items():
-                tar.add(path, arcname=f"files/{name}")
-            data = json.dumps(manifest, indent=1).encode()
-            info = tarfile.TarInfo("manifest.json")
-            info.size = len(data)
-            info.mtime = int(now or time.time())
-            tar.addfile(info, io.BytesIO(data))
+        try:
+            with os.fdopen(fd, "wb") as raw:
+                with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+                    tar.add(snap, arcname="mas.db")
+                    for name, path in present.items():
+                        tar.add(path, arcname=f"files/{name}")
+                    data = json.dumps(manifest, indent=1).encode()
+                    info = tarfile.TarInfo("manifest.json")
+                    info.size = len(data)
+                    info.mtime = int(now or time.time())
+                    tar.addfile(info, io.BytesIO(data))
+                raw.flush()
+                os.fsync(raw.fileno())  # on disk before it replaces anything: a power cut keeps the older ones
+        except OSError as exc:  # a full disk: the half-written file must not stay and fill it further
+            tmp_archive.unlink(missing_ok=True)
+            raise SelfBackupError(f"could not write the backup, older ones kept: {exc}") from None
         # Read back before it counts: a bad archive (full disk, damaged snapshot) must never push a good one out of
         # the ones kept.
         try:

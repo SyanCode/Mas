@@ -273,3 +273,27 @@ def test_create_never_writes_through_a_link_left_in_the_output_folder(cfg):
     archive = selfbackup.create(config, out, now=now)
     assert victim.read_text() == "untouched" and archive.is_file() and not archive.is_symlink()
     assert (archive.stat().st_mode & 0o777) == 0o600
+
+
+def test_a_full_disk_leaves_no_half_written_backup(tmp_path, monkeypatch):
+    import errno
+    import pytest
+    from mas import selfbackup
+    db_path = tmp_path / "mas.db"
+    import sqlite3
+    sqlite3.connect(db_path).execute("create table t (x)").connection.commit()
+    config = Config(db_path=str(db_path), secret_key_path=str(tmp_path / "secret.key"))
+    real_open = selfbackup.tarfile.open
+
+    def full(*a, **k):
+        tar = real_open(*a, **k)
+        def addfile(*_a, **_k):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        tar.addfile = addfile
+        return tar
+
+    monkeypatch.setattr(selfbackup.tarfile, "open", full)
+    out = tmp_path / "backups"
+    with pytest.raises(selfbackup.SelfBackupError, match="older ones kept"):
+        selfbackup.create(config, out)
+    assert list(out.iterdir()) == []
