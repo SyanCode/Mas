@@ -518,3 +518,15 @@ Found by an internal review and fixed:
     1,000 choices a day, so one provider block cannot fill a site's daily proofs.
   - **NAT64 and IPv4-compatible IPv6 addresses** (`64:ff9b::7f00:1`, `::127.0.0.1`) passed the webhook guard as
     public: they are now checked as the IPv4 address they carry.
+  - **A write token could create and build an app** through a project: `POST /api/projects/<id>/export` committed
+    `mas.project.json` to any branch its holder chose, and `.../sync` then created the apps that file listed, with
+    their own repository and build command. Both are now refused to tokens, like saving a project.
+  - **DNS through a token**: a write token could replace any record of the connected zones (the dashboard's own name,
+    mail) or write `_acme-challenge`, and a token limited to one app could repoint any name of a zone to this
+    server through `POST /api/apps/<id>/domain`. Tokens now add records only: replacing one and certificate
+    challenges need the dashboard.
+  - **Maintenance pages through a token**: an imported page (any HTML and script) is served on the domain of every
+    site put in maintenance; importing one is refused to tokens.
+  - **X-Real-IP from a connection already closed** was believed (its owner could not be checked): a local user
+    could reset the connection right after sending a forged address, and get failed logins counted against an
+    administrator's address. Only a connection still owned by the web server is believed now.

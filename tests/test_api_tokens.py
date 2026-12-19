@@ -231,13 +231,10 @@ TOKEN_WRITABLE = {
     "POST /api/health/fix",
     "POST /api/login",
     "POST /api/maintenance/pages",
-    "POST /api/maintenance/pages/import",
     "POST /api/nginx/reload",
     "POST /api/projects/read",
     "POST /api/projects/validate",
     "POST /api/projects/{project_id}/deploy",
-    "POST /api/projects/{project_id}/export",
-    "POST /api/projects/{project_id}/sync",
     "POST /api/restart-all",
     "POST /api/scan",
     "POST /api/services/{service_id}/actions/{action}",
@@ -283,6 +280,9 @@ TOKEN_REFUSED_IN_HANDLER = {
     "POST /api/apps",
     "POST /api/projects",
     "PUT /api/projects/{project_id}",
+    "POST /api/projects/{project_id}/export",
+    "POST /api/projects/{project_id}/sync",
+    "POST /api/maintenance/pages/import",
 }
 
 
@@ -317,6 +317,13 @@ def test_routes_refused_in_their_handler_really_refuse_tokens(env):
     assert client.post("/api/projects", headers=h, json=grab).status_code == 403
     assert client.put("/api/projects/grab", headers=h, json=grab).status_code == 403
     assert db.get_app("shop").get("project") is None and db.get_project("grab") is None
+    # export commits to any branch, sync then creates the apps that file lists: both refused
+    db.save_project("grab", "Grab", "{}", '{"installation_id": 7, "repo": "acme/shop", "branch": "evil"}')
+    for path, body in (("/api/projects/grab/export", {"installation_id": 7, "repo": "acme/shop", "branch": "evil"}),
+                       ("/api/projects/grab/sync", None)):
+        assert client.post(path, headers=h, json=body).status_code == 403, path
+    # any HTML and script would be served on the domain of every site put in maintenance
+    assert client.post("/api/maintenance/pages/import", headers=h, content=b"<script>steal()</script>").status_code == 403
 
 
 def _login(client):

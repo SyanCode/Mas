@@ -223,6 +223,13 @@ def register(
             target = validate_target(rtype, target)
         except DnsError as exc:
             raise HTTPException(400, str(exc)) from None
+        if s.token_id is not None:
+            # a leaked token must not repoint a name served elsewhere (the dashboard, mail) nor prove a domain
+            if body.overwrite:
+                raise HTTPException(403, "an API token adds records, it never replaces them: overwrite from the "
+                                         "dashboard")
+            if body.subdomain.strip().lower().split(".")[0] == "_acme-challenge":
+                raise HTTPException(403, "an API token cannot write certificate challenges")
         result = await asyncio.to_thread(dns_call, set_record, provider, zone, body.subdomain, rtype, target,
                                          body.overwrite)
         db.audit(s.username, "dns-record", True,
@@ -250,6 +257,8 @@ def register(
         if conflict:
             raise HTTPException(409, f"{name} is already served by {conflict}")
 
+        if body.zone and body.overwrite and s.token_id is not None:
+            raise HTTPException(403, "an API token cannot replace the records of a name: overwrite from the dashboard")
         changes: list[str] = []
         if body.zone:
             changes = (await create_records(body.zone, body.subdomain, body.overwrite))["changes"]

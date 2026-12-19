@@ -123,8 +123,8 @@ def register(
         """A project file sets the variables, build and start commands of its apps, and adds existing apps to it:
         what a token may not change on an app (/api/apps/<id>/env, locked fields), nor create (/api/apps)."""
         if s.token_id is not None:
-            raise HTTPException(403, "not available with an API token: projects are written from the dashboard "
-                                     "(or synced from their repository)")
+            raise HTTPException(403, "not available with an API token: projects are written, exported and synced "
+                                     "from the dashboard")
 
     def apply(body: SaveProject, actor: str, project_id: str | None = None) -> dict:
         """Record the project, create the apps it lacks, link them, then deploy them in order."""
@@ -251,6 +251,7 @@ def register(
     @app.post("/api/projects/{project_id}/sync")
     async def sync_project(project_id: str, s=Depends(current_session)) -> dict:
         """Read mas.project.json again from its repository (new apps are created, not deployed)."""
+        no_token(s)  # the file creates apps with its own repositories and commands
         project = find_project(project_id)
         if not project["source"]:
             raise HTTPException(400, "this project was composed in Mas: export it to a repository first")
@@ -280,6 +281,7 @@ def register(
     @app.post("/api/projects/{project_id}/export")
     async def export_project(project_id: str, body: SourceBody, s=Depends(current_session)) -> dict:
         """Commit mas.project.json to a repository; the project then follows that file."""
+        no_token(s)  # a commit to any branch, then a file of its holder's making that sync would apply
         find_project(project_id)
         check_source(body)
         try:

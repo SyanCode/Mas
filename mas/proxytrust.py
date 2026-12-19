@@ -83,7 +83,9 @@ class ProxyTrust:
             if hit and now - hit[0] < _CACHE_SECONDS:
                 return hit[1]
         uid = socket_uid(self.host, peer_ip, peer_port)
-        ok = uid is None or uid in self.web_uids()  # gone already (closed): nothing to fear from its header
+        # A connection already gone (the client reset it right after sending) proves nothing: its header is not
+        # trusted, or a local user could send X-Real-IP and vanish before the lookup.
+        ok = uid is not None and uid in self.web_uids()
         with self._lock:
             if len(self._seen) > 4096:
                 self._seen.clear()

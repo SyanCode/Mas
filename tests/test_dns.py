@@ -467,3 +467,21 @@ def test_gandi_txt_joins_the_set():
     assert sets[("@", "TXT")] == ["google-site-verification=abc", "v=spf1 a mx -all"]
     set_record(gandi, "sxn.fr", "srv", "A", IP)
     assert sets[("srv", "A")] == [IP]
+
+
+def test_tokens_add_records_but_never_replace_them(api):
+    client, db, fake, queued, h = api
+    connect(client, h)
+    db.set_setting(IPV4_KEY, IP)
+    token = auth.new_api_token()
+    db.create_api_token("ci", auth.hash_token(token), db.get_user("admin")["id"], "write", None)
+    th = {"Authorization": f"Bearer {token}"}
+    client.cookies.clear()  # the token alone
+    body = {"zone": "sxn.fr", "subdomain": "srv", "type": "A"}
+    assert client.post("/api/dns/record", json={**body, "overwrite": True}, headers=th).status_code == 403
+    acme = {"zone": "sxn.fr", "subdomain": "_acme-challenge", "type": "TXT", "target": "x" * 43}
+    assert client.post("/api/dns/record", json=acme, headers=th).status_code == 403
+    r = client.post("/api/dns/record", json=body, headers=th)
+    assert r.status_code == 200, r.text  # a new record is fine
+    r = client.post("/api/apps/web/domain", json={"zone": "sxn.fr", "subdomain": "shop", "overwrite": True}, headers=th)
+    assert r.status_code == 403 and db.get_app("web")["domain"] in (None, "")

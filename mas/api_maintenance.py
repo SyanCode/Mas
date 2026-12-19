@@ -56,6 +56,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, maintenan
     @app.post("/api/maintenance/pages/import")
     async def import_page(request: Request, name: str = Query("page", max_length=60),
                           page_id: str | None = Query(None, alias="id", max_length=40), s=Depends(current_session)) -> dict:
+        if s.token_id is not None:  # any HTML and script, served on the domain of every site put in maintenance
+            raise HTTPException(403, "not available with an API token: import pages from the dashboard")
         data = await request.body()
         if not data:
             raise HTTPException(400, "empty file")

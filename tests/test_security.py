@@ -215,6 +215,8 @@ def test_x_real_ip_is_believed_only_from_the_web_server(tmp_path):
     assert trust.client_ip("127.0.0.1", 40001, "203.0.113.9") == "127.0.0.1"  # an app spoofing the header
     assert trust.client_ip("127.0.0.1", 40002, "203.0.113.9") == "127.0.0.1"  # the same through IPv4-mapped tcp6
     assert trust.client_ip("198.51.100.7", 40000, "203.0.113.9") == "198.51.100.7"  # never from outside
+    # a connection gone before the lookup (reset right after sending) is not believed either
+    assert trust.client_ip("127.0.0.1", 49999, "203.0.113.9") == "127.0.0.1"
 
 
 def test_nat64_and_ipv4_compatible_addresses_are_internal():
