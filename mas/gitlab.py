@@ -99,7 +99,7 @@ def clean_url(url: str) -> str:
 
 def check_repo(repo: str) -> str:
     repo = (repo or "").strip().strip("/").removesuffix(".git")
-    if not REPO_RE.match(repo) or ".." in repo:
+    if not REPO_RE.fullmatch(repo) or ".." in repo:
         raise GitLabError(f"invalid GitLab project path: {repo!r} (group/project)")
     return repo
 

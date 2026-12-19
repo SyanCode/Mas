@@ -129,7 +129,7 @@ def shell_env_file(env: dict[str, str]) -> str:
     running as its user, takes the prefix off (templates.OPENRC_UNIT)."""
     lines = []
     for key, value in sorted(env.items()):
-        if not SHELL_KEY_RE.match(key):
+        if not SHELL_KEY_RE.fullmatch(key):
             raise EnvError(f"{key}: not a valid variable name")
         if "\n" in value or "\r" in value or "\0" in value:
             raise EnvError(f"{key}: multi-line values are not supported")

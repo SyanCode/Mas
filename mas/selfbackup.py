@@ -63,7 +63,7 @@ def list_backups(directory: str | Path = BACKUP_DIR) -> list[dict]:
         return []
     out = []
     for f in sorted(path.iterdir(), reverse=True):
-        if NAME_RE.match(f.name):
+        if NAME_RE.fullmatch(f.name):
             out.append({"name": f.name, "path": str(f), "size": f.stat().st_size, "modified": f.stat().st_mtime})
     return out
 

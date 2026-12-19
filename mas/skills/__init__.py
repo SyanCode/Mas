@@ -40,7 +40,7 @@ def _load() -> dict[str, dict]:
         text = path.read_text(encoding="utf-8")
         meta, body = _parse(text)
         name = meta.get("name", "")
-        if name != path.stem or not NAME.match(name) or not meta.get("description"):
+        if name != path.stem or not NAME.fullmatch(name) or not meta.get("description"):
             raise SkillError(f"{path.name}: name must match the file name and a description is needed")
         out[name] = {"name": name, "description": meta["description"], "body": body, "text": text}
     return out

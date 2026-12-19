@@ -48,7 +48,7 @@ def folder(db: Database) -> Path:
 
 
 def file_path(db: Database, share_id: str) -> Path:
-    if not ID_RE.match(share_id):
+    if not ID_RE.fullmatch(share_id):
         raise ShareError("invalid id")
     return folder(db) / share_id
 
@@ -107,7 +107,7 @@ def get(db: Database, share_id: str) -> dict | None:
 
 
 def _raw(db: Database, share_id: str):
-    if not ID_RE.match(share_id or ""):
+    if not ID_RE.fullmatch(share_id or ""):
         return None
     with db.tx() as c:
         return c.execute("SELECT * FROM shares WHERE id = ?", (share_id,)).fetchone()

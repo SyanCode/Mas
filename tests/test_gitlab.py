@@ -539,3 +539,13 @@ def test_a_huge_gitlab_answer_is_refused(monkeypatch):
     import pytest
     with pytest.raises(gitlab.GitLabError):
         gitlab._urllib_opener("GET", "https://gitlab.example.com/api/v4/user", {}, None)
+
+
+def test_a_newline_never_slips_into_a_project_path_or_a_variable_name():
+    """``$`` also matches before a final newline: validators use fullmatch."""
+    import pytest
+    from mas import envcrypt, gitlab
+    with pytest.raises(gitlab.GitLabError):
+        gitlab.check_repo("group/project\n.git")
+    with pytest.raises(envcrypt.EnvError):
+        envcrypt.shell_env_file({"PATH\n": "x"})

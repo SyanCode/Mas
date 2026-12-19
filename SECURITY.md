@@ -895,3 +895,6 @@ Found by an internal review and fixed:
     (an agent fed a malicious log line cannot switch the safety net off before a bad deploy).
   - **An administrator's password reset revokes the account's API tokens**, as a change of one's own password and
     `mas user passwd` already did: a token made by whoever knew the old password does not outlive it.
+  - **No trailing newline through a validator**: in Python, `^…$` with `match()` also accepts a value ending in
+    `\n`. The validators of GitLab project paths, variable names written to OpenRC's environment file, share ids,
+    backup and skill names now use `fullmatch()`, so a newline can never reach a file or a command line.
