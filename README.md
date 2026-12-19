@@ -1067,6 +1067,7 @@ otherwise **unknown**. A label set by hand in the dashboard always wins.
 port = 7070           # always bound to 127.0.0.1
 session_hours = 12    # idle timeout (sessions also expire after 7 days)
 scan_interval = 60    # background scan, seconds
+audit_days = 365      # audit log kept this long (0: for ever)
 
 [scan]
 extra_exclude_units = ["my-backup-agent"]  # added to the built-in OS list

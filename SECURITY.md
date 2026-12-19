@@ -806,3 +806,6 @@ Found by an internal review and fixed:
     the QUIC socket of port 443 (`ssl_reject_handshake`), so a scan over QUIC gets no certificate either (checked
     with an HTTP/3 client on nginx 1.31; nginx 1.26 of Debian 13 accepts the configuration). Opening UDP 443 in the
     firewall is offered on the Health page, never done without a click.
+  - **The audit log has a retention.** Failed sign-ins are logged, and bots spread over many addresses (the limits
+    are per address and per network) could grow the database for ever. Lines older than `audit_days` (`[server]`,
+    365 by default, `0` keeps everything) are removed once a day, in small batches.

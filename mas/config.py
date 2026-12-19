@@ -50,6 +50,7 @@ class Config:
     cookie_secure: bool = True
     session_hours: int = 12
     scan_interval: int = 60
+    audit_days: int = 365  # how long the audit log keeps its lines (0: for ever)
     # [paths]
     db_path: str = "/var/lib/mas/mas.db"
     src_dir: str = "/opt/mas/src"
@@ -118,7 +119,8 @@ def load_config(host: Host, path: str = CONFIG_PATH) -> Config:
         cfg.hide_os_daemons = scan["hide_os_daemons"]
 
     server = data.get("server", {})
-    for key, typ in (("port", int), ("cookie_secure", bool), ("session_hours", int), ("scan_interval", int)):
+    for key, typ in (("port", int), ("cookie_secure", bool), ("session_hours", int), ("scan_interval", int),
+                     ("audit_days", int)):
         if isinstance(server.get(key), typ):
             setattr(cfg, key, server[key])
     paths = data.get("paths", {})

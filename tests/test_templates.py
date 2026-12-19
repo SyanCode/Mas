@@ -151,3 +151,19 @@ def test_logs_of_mas_do_not_grow_for_ever(tmp_path):
     d._prune_logs("shop")
     left = sorted(int(n.name[:-4]) for n in folder.glob("*.log"))
     assert left == list(range(31, 131)) and (folder / "notes.txt").exists()
+
+
+def test_audit_log_keeps_its_lines_for_the_configured_time(tmp_path):
+    from mas.config import load_config
+    from mas.db import Database
+    db = Database(tmp_path / "mas.db")
+    for i in range(12):
+        db.audit("bot", "login", False, detail=str(i))
+    with db.tx() as c:
+        c.execute("UPDATE audit_log SET at = '2024-01-01T00:00:00+00:00' WHERE detail IN ('0','1','2','3','4','5','6')")
+    assert db.prune_audit("2025-01-01T00:00:00+00:00", batch=3) == 7
+    with db.tx() as c:
+        assert c.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 5
+    from mas.host import Host
+    (tmp_path / "c.toml").write_text("[server]\naudit_days = 0\n")
+    assert load_config(Host(), str(tmp_path / "c.toml")).audit_days == 0

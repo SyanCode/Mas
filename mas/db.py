@@ -779,6 +779,18 @@ class Database:
                 (_now(), actor, service_id, action, command, int(ok), (detail or "")[:4000]),
             )
 
+    def prune_audit(self, before: str, batch: int = 5000) -> int:
+        """Lines of the audit log older than ``before`` (ISO date) removed, a batch at a time so that the database is
+        never held long. Returns how many went."""
+        total = 0
+        while True:
+            with self.tx() as c:
+                n = c.execute("DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE at < ? ORDER BY id "
+                              "LIMIT ?)", (before, batch)).rowcount
+            total += n
+            if n < batch:
+                return total
+
     # -- API tokens ------------------------------------------------------
 
     def create_api_token(self, name: str, token_hash: str, user_id: int, scope: str,

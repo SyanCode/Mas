@@ -11,6 +11,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -244,7 +245,15 @@ def create_app(
             await asyncio.to_thread(deployer.ensure_default_tls)
         except Exception:
             log.exception("default HTTPS server not written")
+        last_audit_prune = -1e9
         while True:
+            if config.audit_days > 0 and time.monotonic() - last_audit_prune >= 86400:
+                last_audit_prune = time.monotonic()
+                try:  # bots failing to sign in from many addresses add lines for ever otherwise
+                    cutoff = datetime.fromtimestamp(time.time() - config.audit_days * 86400, timezone.utc)
+                    await asyncio.to_thread(db.prune_audit, cutoff.isoformat(timespec="seconds"))
+                except Exception:
+                    log.exception("audit log pruning failed")
             idle = time.monotonic() - activity["at"] > IDLE_AFTER
             if time.monotonic() - last_scan >= (max(config.scan_interval, IDLE_SCAN) if idle else config.scan_interval):
                 try:
