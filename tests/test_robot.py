@@ -622,3 +622,23 @@ def test_a_file_read_with_secrets_hidden_is_never_rewritten_whole(env):
         return await finish(robot, robot.start("Rename the shop", "shop", "auto", uid), db)
     asyncio.run(go())
     assert gh.commits == [] and "rewriting it whole would drop" in json.dumps(pool.opener.seen[2]["messages"])
+
+
+def test_a_run_stops_at_its_token_budget(env, monkeypatch):
+    from mas import robot as robot_mod
+    robot, db, pool, gh, mas, uid = env
+    monkeypatch.setattr(robot_mod, "RUN_BUDGET", 10)  # the first answer already spends more
+    seen = []
+
+    def opener(req, timeout):  # every answer says what it cost
+        seen.append(json.loads(req.data))
+        return Resp(json.dumps({"content": [tool("list_sites")], "stop_reason": "tool_use",
+                                "usage": {"input_tokens": 50, "output_tokens": 5}}).encode())
+    opener.seen = seen
+    pool.opener = opener
+
+    async def go():
+        return await finish(robot, robot.start("Look around", "", "auto", uid), db)
+    run = asyncio.run(go())
+    assert run["status"] == "failed" and "budget" in run["summary"] and len(pool.opener.seen) == 1
+    assert robot_mod.run_cost({"input": 100, "output": 10, "cache_read": 1000, "cache_write": 0}) == 250

@@ -877,4 +877,5 @@ Found by an internal review and fixed:
     person. Release logs, uptime incidents, DNS records and failed service output reach the model marked as data.
     A file whose read had secrets hidden is changed by line, never rewritten whole (which would drop them);
     `…_PASS` names and `Password=` in connection strings are hidden too. A refused call is not asked again, and an
-    answer runs at most 10 tool calls.
+    answer runs at most 10 tool calls. A run also stops at its own budget of tokens (3 million input-token
+    equivalents), long before the monthly cap.

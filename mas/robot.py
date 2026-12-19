@@ -47,6 +47,15 @@ MAX_READ = 60000
 MAX_FILES = 20
 MAX_FILE = 200_000
 MAX_CALLS_PER_ANSWER = 10
+# one run's spending, in input-token equivalents (output 5x, cache writes 1.25x, cache reads 0.1x: their usual prices):
+# a run steered into a loop of large reads stops long before the monthly cap
+RUN_BUDGET = 3_000_000
+
+
+def run_cost(usage: dict | None) -> float:
+    u = usage or {}
+    return (int(u.get("input") or 0) + 1.25 * int(u.get("cache_write") or 0) + 0.1 * int(u.get("cache_read") or 0)
+            + 5 * int(u.get("output") or 0))
 REVIEW_MAX = 60_000  # a change a person is asked about is shown whole; a larger one is split by the robot first
 DEPLOY_WAIT = 240
 FINAL = {"live", "failed", "superseded"}
@@ -450,6 +459,10 @@ class Robot:
                     reply = await asyncio.to_thread(self.pool.ask, SYSTEM, messages, tools, 16000, 300, "robot")
                     usage = add_usage(usage, reply.usage)
                     self.db.update_robot_run(run_id, usage=usage)
+                    if run_cost(usage) > RUN_BUDGET:
+                        status, summary = "failed", ("this run used its whole budget of tokens: give a narrower goal "
+                                                     "(one site, one kind of change)")
+                        break
                     if reply.text.strip():
                         self._note(run_id, steps, "say", reply.text, account=reply.account)
                     messages.append({"role": "assistant", "content": reply.blocks or [{"type": "text", "text": "(no answer)"}]})
