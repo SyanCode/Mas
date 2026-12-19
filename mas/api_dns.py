@@ -25,6 +25,7 @@ from mas.host import Host
 from mas.ovh import OvhError, validate_ip
 
 ZONES_TTL = 60
+WILD_JOBS = "certwild:jobs"
 
 
 class ConnectProvider(BaseModel):
@@ -157,7 +158,18 @@ def register(
         db.audit(s.username, "dns-settings", True, detail=f"ipv4={ipv4} ipv6={ipv6}")
         return {"ipv4": ipv4, "ipv6": ipv6}
 
-    wild_jobs: dict[str, dict] = {}  # domain -> the last request of a wildcard certificate (state, detail)
+    # domain -> the last request of a wildcard certificate (state, detail), kept across restarts of Mas: a request
+    # still "running" when Mas starts was cut by the restart (certbot ran inside it)
+    try:
+        wild_jobs: dict[str, dict] = json.loads(db.get_setting(WILD_JOBS) or "{}")
+    except ValueError:
+        wild_jobs = {}
+    for job in wild_jobs.values():
+        if job.get("state") == "running":
+            job.update(state="failed", detail="Mas restarted during the request: ask again")
+
+    def save_jobs() -> None:
+        db.set_setting(WILD_JOBS, json.dumps(wild_jobs))
 
     @app.get("/api/dns/wildcard")
     async def wildcard_list(_=Depends(current_session)) -> dict:
@@ -182,6 +194,7 @@ def register(
         if wild_jobs.get(domain, {}).get("state") == "running":
             raise HTTPException(409, f"*.{domain} is already being requested")
         wild_jobs[domain] = {"state": "running", "detail": "", "at": int(time.time())}
+        save_jobs()
 
         def run() -> None:
             try:
@@ -190,6 +203,7 @@ def register(
                 ok, out = False, str(exc)
             wild_jobs[domain] = {"state": "ok" if ok else "failed", "detail": "" if ok else out[-600:],
                                  "at": int(time.time())}
+            save_jobs()
             db.audit(s.username, "cert-wildcard", ok, detail=f"*.{domain}")
 
         threading.Thread(target=run, name=f"mas-wildcard-{domain}", daemon=True).start()

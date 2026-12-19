@@ -561,3 +561,18 @@ def test_a_wildcard_certificate_from_the_dashboard(api, monkeypatch):
         threading.Event().wait(0.05)
     assert job == {"state": "failed", "detail": "certbot: refused", "at": job["at"]}
     assert not auth.api_token_allowed("/api/dns/wildcard")  # certbot as root, records for a whole domain
+
+
+def test_a_wildcard_request_cut_by_a_restart_says_so(tmp_path):
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    db = Database(tmp_path / "mas.db")
+    db.create_user("admin", auth.hash_password("correct horse battery"))
+    db.set_setting("certwild:jobs", json.dumps({"example.com": {"state": "running", "detail": "", "at": 1},
+                                                "sxn.fr": {"state": "ok", "detail": "", "at": 2}}))
+    app = create_app(host, Config(cookie_secure=False, secret_key_path="/etc/mas/secret.key"), db,
+                     background=False, ovh_opener=FakeOvh())
+    client = TestClient(app)
+    client.post("/api/login", json={"username": "admin", "password": "correct horse battery"})
+    jobs = client.get("/api/dns/wildcard").json()["jobs"]
+    assert jobs["example.com"]["state"] == "failed" and "restarted" in jobs["example.com"]["detail"]
+    assert jobs["sxn.fr"]["state"] == "ok"
