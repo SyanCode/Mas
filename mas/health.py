@@ -665,7 +665,7 @@ def _ufw_allows(status: str, port: str, proto: str = "tcp") -> bool:
         if not sep or rest.lstrip().upper().startswith("OUT"):
             continue
         to = to.strip().lower().removesuffix(" (v6)")
-        if proto == "tcp" and to in UFW_WEB_PROFILES[port]:
+        if proto == "tcp" and to in UFW_WEB_PROFILES.get(port, ()):
             return True
         ports, _, given = to.partition("/")
         if given not in ("", proto):
@@ -767,6 +767,103 @@ def quic_port_closed(host: Host) -> str | None:
             return None
         return None if _ufw_allows(status.stdout, "443", "udp") else firewall
     return None
+
+
+def firewall_rules(host: Host):
+    """(firewall, allows(port, proto)) for an active firewalld or ufw, None otherwise (nothing to open)."""
+    from mas.platform import _firewall
+    firewall = _firewall(host)
+    if firewall == "firewalld":
+        state = host.run(["firewall-cmd", "--state"], timeout=10)
+        if state is None or state.stdout.strip() != "running":
+            return None
+        zone = firewalld_zone(host)
+        listing = host.run(["firewall-cmd", "--list-all", *([f"--zone={zone}"] if zone else [])], timeout=10)
+        if listing is None or not listing.ok:
+            return None
+        ports: set[str] = set()
+        for line in listing.stdout.splitlines():
+            key, sep, value = line.strip().partition(":")
+            if sep and key.strip() == "ports":
+                ports.update(value.split())
+
+        def allowed(port: int, proto: str) -> bool:
+            for rule in ports:
+                span, _, given = rule.partition("/")
+                low, _, high = span.partition("-")
+                if given == proto and low.isdigit() and int(low) <= port <= int(high if high.isdigit() else low):
+                    return True
+            return False
+        return firewall, allowed
+    if firewall == "ufw":
+        status = host.run(["ufw", "status"], timeout=10)
+        if status is None or not status.ok or "Status: active" not in status.stdout:
+            return None
+        return firewall, lambda port, proto: _ufw_allows(status.stdout, str(port), proto)
+    return None
+
+
+def stack_published_ports(app: dict) -> list[tuple[int, str]]:
+    """(host port, protocol) a ready-made service publishes to the internet (its web port stays on 127.0.0.1)."""
+    try:
+        from mas.stacks import StackManager
+        template, spec = StackManager.template_of(app)
+    except Exception:  # noqa: BLE001 - an unknown template publishes nothing we know of
+        return []
+    protocols = {p.name: p.protocol for p in template.ports}
+    if template.id == "custom":  # "8080:80/udp" in its public ports
+        from mas.stacks import PORT_SPEC_RE
+        for item in str((spec.get("options") or {}).get("public_ports", "")).split(","):
+            m = PORT_SPEC_RE.fullmatch(item.strip())
+            if m:
+                protocols[f"custom-{int(m.group(1))}"] = m.group(4) or "tcp"
+    out = []
+    for name, host_port in (spec.get("ports") or {}).items():
+        try:
+            port = int(host_port)
+        except (TypeError, ValueError):
+            continue
+        proto = protocols.get(name, "tcp")
+        for one in (("tcp", "udp") if proto in ("both", "tcp+udp", "tcp/udp") else (proto,)):
+            if one in ("tcp", "udp") and 0 < port < 65536:
+                out.append((port, one))
+    return sorted(set(out))
+
+
+def stack_ports_closed(host: Host, db) -> list[tuple[dict, list[tuple[int, str]], str]]:
+    """(service, its published ports the firewall blocks, firewall) for every deployed ready-made service."""
+    stacks = [a for a in db.list_apps() if a.get("mode") == "stack" and a.get("current_release")]
+    if not stacks:
+        return []
+    rules = firewall_rules(host)
+    if rules is None:
+        return []
+    firewall, allowed = rules
+    out = []
+    for app in stacks:
+        closed = [(p, proto) for p, proto in stack_published_ports(app) if not allowed(p, proto)]
+        if closed:
+            out.append((app, closed, firewall))
+    return out
+
+
+def check_stack_firewall(host: Host, db) -> list[Check]:
+    checks = []
+    for app, closed, firewall in stack_ports_closed(host, db):
+        listed = ", ".join(f"{p}/{proto}" for p, proto in closed)
+        if firewall == "firewalld":
+            zone = firewalld_zone(host)
+            flag = f" --zone={zone}" if zone else ""
+            fix = (f"sudo firewall-cmd --permanent{flag} " + " ".join(f"--add-port={p}/{proto}" for p, proto in closed)
+                   + " && sudo firewall-cmd --reload")
+        else:
+            fix = " && ".join(f"sudo ufw allow {p}/{proto}" for p, proto in closed)
+        checks.append(Check(
+            "warning", "apps", f"{app['id']} cannot be reached from outside: the firewall blocks it",
+            f"{firewall} is on and does not let in port{'s' if len(closed) > 1 else ''} {listed}, which this service "
+            "publishes: players or clients outside the server cannot reach it.",
+            fix, action="firewall-open-ports", target=app["id"]))
+    return checks
 
 
 def check_http3_firewall(host: Host) -> list[Check]:
@@ -1196,6 +1293,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
         from mas.depaudit import checks_from
         checks += check_renewal(host, db) + check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)
         checks += check_stack_certificates(host, ctx.config, db) + check_podman_restart(host, db) + check_deploy_watch(db) + check_jobs(db)
+        checks += check_stack_firewall(host, db)
     if dns:
         names = {n for s in sites for n in s.names} | {d for lin in lineages for d in lin.domains}
         checks += check_dns(names, public_ip or ctx.config.public_ip)

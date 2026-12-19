@@ -627,3 +627,28 @@ def test_podman_services_are_started_again_at_boot(env, monkeypatch):
     host._commands["systemctl is-enabled podman-restart.service"] = {"output": "enabled\n"}
     host.write_text(health.PODMAN_RESTART_DROPIN, "[Service]\n")
     assert health.check_podman_restart(host, db) == []
+
+
+def test_a_service_whose_ports_the_firewall_blocks_is_reported_and_opened(env):
+    import json as _json
+    client, host, db, h = env
+    db.create_app("mc", name="mc", repo="", branch="", type="docker", mode="stack")
+    db.update_app("mc", current_release=1,
+                  stack=_json.dumps({"template": "minecraft", "options": {}, "ports": {"game": 25565}}))
+    db.create_app("bed", name="bed", repo="", branch="", type="docker", mode="stack")
+    db.update_app("bed", current_release=1, stack=_json.dumps({"template": "custom", "options": {
+        "image": "x/y", "public_ports": "19132:19132/udp, 8081:80"}, "ports": {"custom-19132": 19132, "custom-8081": 8081}}))
+    host.write_text("/usr/bin/ufw", "")
+    host.write_text("/etc/ufw/ufw.conf", "ENABLED=yes\n")
+    status = ("Status: active\n\nTo                         Action      From\n--                         ------      ----\n"
+              "80,443/tcp                 ALLOW       Anywhere\n8081/tcp                   ALLOW       Anywhere\n")
+    host._commands = {"ufw status": {"output": status}, "systemd-run *": {"output": "Rule added"}, **host._commands}
+    checks = {c["target"]: c for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+              if c.get("action") and c["action"]["id"] == "firewall-open-ports"}
+    assert set(checks) == {"mc", "bed"}
+    assert "25565/tcp" in checks["mc"]["detail"] and checks["bed"]["fix"] == "sudo ufw allow 19132/udp"
+    r = fix(client, h, "firewall-open-ports", "bed")
+    assert r.status_code == 200 and r.json()["ok"], r.json()
+    assert ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", "19132/udp"] in host.executed
+    assert not any("8081" in " ".join(a) for a in host.executed)  # already open: not touched
+    assert fix(client, h, "firewall-open-ports", "nope").status_code != 200

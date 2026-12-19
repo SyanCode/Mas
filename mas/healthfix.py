@@ -64,6 +64,10 @@ ACTIONS: dict[str, dict] = {
     "firewall-open-http3": {"label": "Open UDP port 443", "danger": False,
                             "confirm": "Mas lets HTTP/3 through the firewall (firewalld: port 443/udp of the default "
                                        "zone, kept after a reboot; ufw: allow 443/udp). Nothing else is opened."},
+    "firewall-open-ports": {"label": "Open its ports", "danger": False,
+                            "confirm": "Mas lets the ports this service publishes through the firewall (firewalld: "
+                                       "those ports in the zone of the internet-facing interface, kept after a "
+                                       "reboot; ufw: allow port/protocol). Only the ports listed are opened."},
     "ssh-root-keys-only": {"label": "Refuse root's password over SSH", "danger": True,
                            "confirm": "Mas writes PermitRootLogin prohibit-password in "
                                       "/etc/ssh/sshd_config.d/00-mas-root.conf and reloads sshd: root signs in with "
@@ -239,6 +243,9 @@ class HealthFixer:
         if action == "podman-restart":  # depends on the database (are there services?): checked on its own
             from mas.health import check_podman_restart
             current = check_podman_restart(self.host, self.db) if self.db is not None else []
+        elif action == "firewall-open-ports":  # the services' ports come from the database
+            from mas.health import check_stack_firewall
+            current = check_stack_firewall(self.host, self.db) if self.db is not None else []
         else:
             current = run_checks(self.host, self.config, dns=False)
         if not any(c.action == action and c.target == target for c in current):
@@ -275,6 +282,31 @@ class HealthFixer:
             if not ok:
                 return {"ok": False, "output": "\n".join(outputs)}
         return {"ok": True, "output": "\n".join(o for o in outputs if o) or "ports 80 and 443 are open"}
+
+    def _firewall_open_ports(self, target: str) -> dict:
+        from mas.health import firewalld_zone, stack_ports_closed
+        found = next((f for f in stack_ports_closed(self.host, self.db) if f[0]["id"] == target), None)
+        if found is None:
+            raise FixError("this problem is not reported anymore: check again")
+        _app, closed, firewall = found
+        if firewall == "firewalld":
+            zone = firewalld_zone(self.host)
+            steps = [["firewall-cmd", "--permanent", *([f"--zone={zone}"] if zone else []),
+                      *(f"--add-port={p}/{proto}" for p, proto in closed)],
+                     ["firewall-cmd", "--reload"]]
+        elif firewall == "ufw":  # ufw writes /etc/ufw, which mas.service cannot: through systemd-run
+            steps = [["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", f"{p}/{proto}"]
+                     for p, proto in closed]
+        else:
+            raise FixError("unknown firewall")
+        outputs = []
+        for argv in steps:
+            ok, out = self._run(argv, timeout=60)
+            outputs.append(out)
+            if not ok:
+                return {"ok": False, "output": "\n".join(outputs)}
+        return {"ok": True, "output": "\n".join(o for o in outputs if o)
+                or "open: " + ", ".join(f"{p}/{proto}" for p, proto in closed)}
 
     def _firewall_open_http3(self, target: str) -> dict:
         if target == "firewalld":

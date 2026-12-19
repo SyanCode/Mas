@@ -2488,5 +2488,7 @@
   "Every night between 3 and 5 a.m. once the app is deployed, the last {n} kept in {folder}. The app is stopped during the copy only when a SQLite database is among its files.": "Jede Nacht zwischen 3 und 5 Uhr, sobald die App bereitgestellt ist; die letzten {n} bleiben in {folder}. Die App wird während der Kopie nur angehalten, wenn eine SQLite-Datenbank unter ihren Dateien ist.",
   "Restored. The previous folder is kept in shared.before-restore.": "Wiederhergestellt. Der vorherige Ordner liegt in shared.before-restore.",
   "The app is stopped, its kept folders replaced by the backup, then started again. The current folder is kept aside in shared.before-restore.": "Die App wird angehalten, ihre behaltenen Ordner durch die Sicherung ersetzt, dann wieder gestartet. Der aktuelle Ordner wird in shared.before-restore beiseitegelegt.",
-  "One folder of the repository per line. Mas backs them up every night (below).": "Ein Ordner des Repositorys pro Zeile. Mas sichert sie jede Nacht (unten)."
+  "One folder of the repository per line. Mas backs them up every night (below).": "Ein Ordner des Repositorys pro Zeile. Mas sichert sie jede Nacht (unten).",
+  "Open its ports": "Seine Ports öffnen",
+  "Mas lets the ports this service publishes through the firewall (firewalld: those ports in the zone of the internet-facing interface, kept after a reboot; ufw: allow port/protocol). Only the ports listed are opened.": "Mas lässt die Ports, die dieser Dienst veröffentlicht, durch die Firewall (firewalld: diese Ports in der Zone der Schnittstelle zum Internet, bleiben nach einem Neustart; ufw: allow Port/Protokoll). Nur die aufgeführten Ports werden geöffnet."
 }
