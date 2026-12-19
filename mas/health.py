@@ -1280,6 +1280,41 @@ def auto_updates(host: Host, family: str) -> bool | None:
     return None
 
 
+ARCH_STALE_DAYS = 30
+PACMAN_STAMP = re.compile(r"^\[(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})")
+
+
+def last_full_upgrade(host: Host) -> datetime | None:
+    """When pacman last upgraded the whole system (`pacman -Syu`), from its log; the log's first line (the
+    installation) when it never did. None: no log."""
+    text = host.read_text("/var/log/pacman.log") or ""
+    found = None
+    for line in text.splitlines():
+        stamp = PACMAN_STAMP.match(line)
+        if stamp and (found is None or "starting full system upgrade" in line):
+            try:
+                found = datetime.strptime(f"{stamp.group(1)} {stamp.group(2)}", "%Y-%m-%d %H:%M").replace(
+                    tzinfo=timezone.utc)
+            except ValueError:
+                continue
+    return found
+
+
+def check_arch_upgrade(host: Host, now: datetime | None = None) -> list[Check]:
+    """Arch is rolling: nothing upgrades it unattended (a partial or blind upgrade breaks it), so the fixes of
+    every package wait for the next `pacman -Syu`. Said when the last one is a month old."""
+    last = last_full_upgrade(host)
+    if last is None:
+        return []
+    days = ((now or datetime.now(timezone.utc)) - last).days
+    if days < ARCH_STALE_DAYS:
+        return []
+    return [Check("warning", "platform", f"The server has not been upgraded for {days} days",
+                  "Arch gets its security fixes only with a full upgrade, which nothing runs by itself (an unattended "
+                  "one can break the system): the holes fixed since stay open here.",
+                  "read https://archlinux.org/news/ for manual steps, then: sudo pacman -Syu")]
+
+
 AUTO_DNF_CONFS = ("/etc/dnf/dnf5-plugins/automatic.conf", "/etc/dnf/automatic.conf")
 
 
@@ -1292,6 +1327,8 @@ def check_updates(host: Host) -> list[Check]:
                          "the minute it takes; Mas and the apps start again by themselves.",
                          "sudo reboot   # at a quiet hour"))
     family = family_of(parse_os_release(host.read_text("/etc/os-release") or host.read_text("/usr/lib/os-release") or ""))
+    if family == "arch":
+        return out + check_arch_upgrade(host)
     if detect_init(host) != ("openrc" if family == "alpine" else "systemd"):
         return out
     if auto_updates(host, family) is False:

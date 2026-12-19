@@ -794,3 +794,23 @@ def test_an_nftables_firewall_is_reported_with_what_to_add(env):
     assert fw["title"] == "The firewall blocks the web ports 80 and 443" and fw["target"] == "nftables"
     assert "tcp dport { 80, 443 } accept" in fw["fix"] and fw["action"] is None  # the person's own file
     assert fix(client, h, "firewall-open-web", "nftables").status_code != 200
+
+
+def test_an_arch_server_not_upgraded_for_a_month(tmp_path):
+    from mas.health import check_arch_upgrade, check_updates, last_full_upgrade
+    host = FixtureHost(tmp_path / "root")
+    host.write_text("/etc/os-release", "NAME=\"Arch Linux\"\nID=arch\n")
+    assert check_arch_upgrade(host) == []  # no log: nothing known
+    log = ("[2026-10-01T09:00:00+0000] [PACMAN] Running 'pacman -S --noconfirm base'\n"
+           "[2026-10-01T09:00:05+0000] [ALPM] installed base (3-3)\n")
+    host.write_text("/var/log/pacman.log", log)
+    assert last_full_upgrade(host).isoformat().startswith("2026-10-01T09:00")  # installed, never upgraded since
+    now = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    [c] = check_arch_upgrade(host, now)
+    assert c.title == "The server has not been upgraded for 78 days" and "pacman -Syu" in c.fix and c.action is None
+    # a full upgrade since: the latest one counts, not a single package installed later
+    host.write_text("/var/log/pacman.log", log + "[2026-12-10T08:30:00+0000] [PACMAN] starting full system upgrade\n"
+                    "[2026-12-18T08:30:00+0000] [PACMAN] Running 'pacman -S htop'\n")
+    assert check_arch_upgrade(host, now) == []
+    assert last_full_upgrade(host).day == 10
+    assert not [c for c in check_updates(host) if "unattended" in c.detail]  # never "install automatic updates"
