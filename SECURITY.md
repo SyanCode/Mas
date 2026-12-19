@@ -861,3 +861,6 @@ Found by an internal review and fixed:
     A flood of visitor addresses no longer stops the cookie-consent proofs and goals of every site (their
     limiters make room instead of closing). Links starting with `//` or `/\` (off-site while looking local) are
     refused, and CMS images are sent with `nosniff`.
+  - **CMS staging room.** The authors of one site cannot take more than a quarter of the room for images waiting to
+    be published, so they cannot block the other sites; the room is counted and taken in one step. The Markdown
+    preview of the editor does not load images of other sites (the dashboard's CSP already blocked them).

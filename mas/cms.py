@@ -77,6 +77,8 @@ MEDIA_ADDS_PER_DAY = 300  # (GitLab gives no sizes: there, the count and the day
 STAGED_PER_USER = 200  # images uploaded but not yet published, per person
 STAGED_TOTAL = 1024 * 1024 * 1024  # and for everyone together
 STAGED_USER_BYTES = STAGED_TOTAL // 8  # one person alone cannot take everyone's room
+STAGED_SITE_BYTES = STAGED_TOTAL // 4  # nor the people of one site the room of the other sites
+STAGE_LOCK = threading.Lock()  # the room is counted and taken in one step
 COMPAT_TTL = 600  # compatibility of a repository, cached 10 minutes
 FORBIDDEN_DIRS = (".git", ".github")
 IMAGE_MIME = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
@@ -928,23 +930,30 @@ class CmsManager:
         if ext is None:
             raise CmsError("only PNG, JPEG, GIF, WebP and AVIF images are accepted")
         self.staging.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with STAGE_LOCK:
+            return self._stage(app_id, user_id, name, data, ext)
+
+    def _stage(self, app_id: str, user_id: int, name: str, data: bytes, ext: str) -> str:
         now = time.time()
         for old in self.staging.glob("*.json"):
             if old.stat().st_mtime < now - UPLOAD_TTL:
                 old.unlink(missing_ok=True)
                 old.with_suffix(".bin").unlink(missing_ok=True)
-        mine, mine_bytes, total = 0, 0, 0
+        mine, mine_bytes, site_bytes, total = 0, 0, 0, 0
         for meta_path in self.staging.glob("*.json"):  # a loop of uploads never published would fill the disk
             blob = meta_path.with_suffix(".bin")
             size = blob.stat().st_size if blob.is_file() else 0
             total += size
             try:
-                if json.loads(meta_path.read_text(encoding="utf-8")).get("user_id") == user_id:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if meta.get("user_id") == user_id:
                     mine, mine_bytes = mine + 1, mine_bytes + size
+                if meta.get("app_id") == app_id:
+                    site_bytes += size
             except (OSError, ValueError):
                 continue
         if (mine >= STAGED_PER_USER or mine_bytes + len(data) > STAGED_USER_BYTES
-                or total + len(data) > STAGED_TOTAL):
+                or site_bytes + len(data) > STAGED_SITE_BYTES or total + len(data) > STAGED_TOTAL):
             raise CmsError("too many images waiting to be published: publish them, or upload again tomorrow")
         stem = re.sub(r"[^a-z0-9]+", "-", PurePosixPath(name or "image").stem.lower()).strip("-")[:40] or "image"
         token = secrets.token_hex(16)

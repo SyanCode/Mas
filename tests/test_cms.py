@@ -788,6 +788,11 @@ def test_images_waiting_to_be_published_are_capped(env, monkeypatch):
     monkeypatch.setattr(cms_mod, "STAGED_TOTAL", 10 ** 9)
     monkeypatch.setattr(cms_mod, "STAGED_USER_BYTES", 3 * len(PNG))  # and one person's bytes
     assert send().status_code == 400
+    monkeypatch.setattr(cms_mod, "STAGED_USER_BYTES", 10 ** 9)
+    monkeypatch.setattr(cms_mod, "STAGED_SITE_BYTES", 3 * len(PNG))  # and the people of one site together
+    assert send().status_code == 400
+    monkeypatch.setattr(cms_mod, "STAGED_SITE_BYTES", 10 ** 9)
+    assert send().status_code == 200
 
 
 def test_a_page_file_is_content_never_a_project_file():

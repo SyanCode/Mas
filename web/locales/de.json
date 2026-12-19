@@ -2444,5 +2444,6 @@
   "Open UDP port 443": "UDP-Port 443 öffnen",
   "Mas lets HTTP/3 through the firewall (firewalld: port 443/udp of the default zone, kept after a reboot; ufw: allow 443/udp). Nothing else is opened.": "Mas lässt HTTP/3 durch die Firewall (firewalld: Port 443/udp der Standardzone, bleibt nach einem Neustart erhalten; ufw: allow 443/udp). Sonst wird nichts geöffnet.",
   "HTTP/3 (QUIC) next to HTTP/2. HTTPS for an unknown name is refused without showing a certificate.": "HTTP/3 (QUIC) neben HTTP/2. HTTPS für einen unbekannten Namen wird abgelehnt, ohne ein Zertifikat zu zeigen.",
-  "HTTPS for an unknown name is refused without showing a certificate.": "HTTPS für einen unbekannten Namen wird abgelehnt, ohne ein Zertifikat zu zeigen."
+  "HTTPS for an unknown name is refused without showing a certificate.": "HTTPS für einen unbekannten Namen wird abgelehnt, ohne ein Zertifikat zu zeigen.",
+  "External image, shown on the site only": "Externes Bild, nur auf der Website angezeigt"
 }
