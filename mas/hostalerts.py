@@ -289,6 +289,14 @@ class HostAlerts:
                 log.warning("host alert e-mail failed: %s", exc)
         return reached
 
+    def event(self, title: str, text: str, facts: list[tuple[str, str]] | None = None) -> bool:
+        """Something Mas did on its own that an administrator must know about (an automatic rollback)."""
+        cfg = self.settings(reveal=True)
+        if not cfg["enabled"] or not (cfg["emails"] or cfg["webhook"]):
+            return False
+        html = mailhtml.render(title=title, level="alert", text=text, context=socket.gethostname(), facts=facts or [])
+        return self._send(cfg, title, text, html)
+
     def sign_in(self, user_id: int, username: str, role: str, ip: str | None, agent: str | None) -> bool:
         """A successful sign-in: remembered for the account, and announced when an administrator signs in from a
         network and browser never seen before (the very first sign-in of an account is only remembered).

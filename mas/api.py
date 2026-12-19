@@ -447,8 +447,13 @@ def create_app(
     deployer.after_release.append(post_deploy_status)
     uptime = Uptime(db, notifier=notifier)
     cms.notifier = notifier
-    deployer.on_watch = lambda a, note: notifier.notify(a["id"], "deploy_failed", "Rolled back on its own", note,
-                                                        level="alert")
+    def rolled_back(a: dict, note: str) -> None:
+        """The site's people, and the administrators: a deploy undone on its own is news for both."""
+        notifier.notify(a["id"], "deploy_failed", "Rolled back on its own", note, level="alert")
+        host_alerts.event(f"{a['id']} rolled back on its own", f"{a['id']}: {note}.",
+                          facts=[("App", a["id"]), ("Domain", a.get("domain") or "-")])
+
+    deployer.on_watch = rolled_back
     cluster = Cluster(host, config, db, deployer, opener=cluster_opener) if cluster_opener else \
         Cluster(host, config, db, deployer)
     resources = Resources(host, config, db, deployer, cluster)

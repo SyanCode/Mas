@@ -410,7 +410,7 @@ Every push to the branch then deploys automatically:
 7. HTTP health check; **if it fails, the previous release is put back automatically**
 8. For the next ten minutes Mas keeps watching a Node, Next.js or Python app: if systemd restarts it three times
    (on OpenRC: a new process takes its port three times), its service fails, or it stops answering three checks in a row, the previous release comes back on its own and
-   the site's notifications say so (Settings → Watch after a deploy, or `mas deploy-watch off`, turns this off;
+   the site's notifications and the server alerts say so (Settings → Watch after a deploy, or `mas deploy-watch off`, turns this off;
    the app's page shows how long it stays watched)
 
 The last 5 good releases are kept; **Rollback** puts any of them back in one click (`mas rollback <app>`). A failed

@@ -157,3 +157,10 @@ def test_sign_in_from_a_new_device_is_announced(tmp_path):
 
     assert device_key("2001:db8:1:2::5", "x") == device_key("2001:db8:1:ffff::9", "x")
     assert device_key("10.0.0.1", "Chrome/1 Safari/1") != device_key("10.0.0.1", "Firefox/1")
+
+
+def test_an_automatic_rollback_reaches_the_administrators(tmp_path):
+    client, db, alerts, state, hooks, h = setup(tmp_path)
+    client.app.state.deployer.on_watch(db.get_app("shop"), "it crashed and restarted 3 times after going live")
+    assert any("shop rolled back on its own" in body["title"] and "restarted 3 times" in body["message"]
+               for _, body in hooks)
