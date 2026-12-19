@@ -24,10 +24,11 @@ import json
 import logging
 import os
 import re
+import secrets
 import threading
 from collections.abc import Callable
 from pathlib import PurePosixPath
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from mas.config import Config
 from mas.db import Database
@@ -79,6 +80,53 @@ OTHER_OBJECTS_SQL = ("select 'view ' || viewname from pg_views where schemaname 
                      "and p.prokind in ('f', 'p')")
 MIGRATIONS_TABLE = ("create schema if not exists supabase_migrations; create table if not exists "
                     "supabase_migrations.schema_migrations (version text primary key, statements text[], name text);")
+
+# Each site connected to the shared Supabase gets its own login role ("own" mode): its migrations, seed and imports
+# run as that role and its DATABASE_URL uses it, so it owns its tables and cannot read, change or drop another
+# site's. "owner" mode (sites connected before, or migrations that need storage policies or the realtime
+# publication) runs them as postgres, which reaches every site.
+ADMIN_ROLE = "supabase_admin"
+MODES = ("own", "owner")
+
+
+def role_name(app_id: str) -> str:
+    return "mas_" + app_id.replace("-", "_")
+
+
+def role_sql(role: str, password: str) -> str:
+    assert re.fullmatch(r"mas_[a-z0-9_]{1,40}", role) and re.fullmatch(r"[0-9a-f]{32,64}", password)
+    attrs = "login noinherit nosuperuser nobypassrls nocreaterole nocreatedb noreplication"
+    # The image logs DDL (log_statement = ddl): the password must not reach the server log.
+    return f"""set log_statement = 'none';
+do $$ begin
+  if not exists (select from pg_roles where rolname = '{role}') then
+    create role {role} {attrs} password '{password}';
+  else
+    alter role {role} {attrs} password '{password}';
+  end if;
+end $$;
+grant {role} to postgres;
+grant usage, create on schema public to {role};
+do $$ declare s text; begin
+  foreach s in array array['auth', 'storage', 'extensions'] loop
+    if exists (select from pg_namespace where nspname = s) then
+      execute format('grant usage on schema %I to {role}', s);
+    end if;
+  end loop;
+  if to_regclass('auth.users') is not null then grant references, trigger on auth.users to {role}; end if;
+end $$;
+{MIGRATIONS_TABLE}
+grant usage on schema supabase_migrations to {role};
+grant select, insert on supabase_migrations.schema_migrations to {role};
+alter default privileges for role {role} in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges for role {role} in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges for role {role} in schema public grant all on functions to anon, authenticated, service_role;
+"""
+
+
+def with_user(url: str, user: str, password: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(netloc=f"{user}:{password}@{parts.hostname}:{parts.port}"))
 
 
 class AppDbError(Exception):
@@ -166,6 +214,8 @@ class AppDatabases:
         self.supabase, self.deployer, self.github = supabase, deployer, github
         self._lock = threading.Lock()
         deployer.before_build.append(self.migrate_release)
+        if hasattr(deployer, "on_removed"):
+            deployer.on_removed.append(self.forget)
         supabase.on_installed.append(self._connect_queued)
 
     # -- state ---------------------------------------------------------------------
@@ -183,12 +233,74 @@ class AppDatabases:
         inst = self.supabase.get()
         return inst if inst and inst["status"] == "running" and inst["secrets"] else None
 
-    def credentials(self) -> dict[str, str]:
+    def credentials(self, app_id: str | None = None) -> dict[str, str]:
         if self._running() is None:
             raise SupabaseError("Supabase is not running on this server")
         c = self.supabase.credentials()
+        url = c["database_url"]
+        if app_id is not None and self.mode(app_id) == "own":
+            role, password = self.ensure_role(app_id)
+            url = with_user(url, role, password)
         return {"url": c["api_url"], "anon_key": c["anon_key"], "service_role_key": c["service_role_key"],
-                "database_url": c["database_url"]}
+                "database_url": url}
+
+    # -- one role per site ---------------------------------------------------------
+
+    def mode(self, app_id: str) -> str:
+        return "own" if self.db.get_setting(f"supabase_db_mode:{app_id}") == "own" else "owner"
+
+    def ensure_role(self, app_id: str) -> tuple[str, str]:
+        """The site's login role, created or repaired (attributes, grants, password); (name, password)."""
+        role, fernet = role_name(app_id), self._fernet()
+        stored = self.db.get_setting(f"supabase_role:{app_id}")
+        try:
+            password = fernet.decrypt(stored.encode()).decode() if stored else ""
+        except Exception:  # noqa: BLE001 - a key changed: a new password
+            password = ""
+        if not re.fullmatch(r"[0-9a-f]{32,64}", password):
+            password = secrets.token_hex(24)
+        # through a file, not psql's command line, which every local user can read with ps
+        self.supabase.run_sql_file(role_sql(role, password), role=ADMIN_ROLE)
+        self.db.set_setting(f"supabase_role:{app_id}", fernet.encrypt(password.encode()).decode())
+        return role, password
+
+    def forget(self, app_id: str) -> str | None:
+        """A deleted site: its role can no longer log in (its tables and data stay, now owned by postgres)."""
+        had = self.db.get_setting(f"supabase_role:{app_id}")
+        for key in (f"supabase_role:{app_id}", f"supabase_db_mode:{app_id}", f"supabase_seed:{app_id}"):
+            self.db.set_setting(key, None)
+        if not had or self._running() is None:
+            return None
+        role = role_name(app_id)
+        self.supabase.run_sql(f"do $$ begin if exists (select from pg_roles where rolname = '{role}') then "
+                              f"reassign owned by {role} to postgres; drop owned by {role}; drop role {role}; "
+                              "end if; end $$;", role=ADMIN_ROLE)
+        return f"removed the database role {role} (its tables are kept)"
+
+    def set_mode(self, app_id: str, mode: str, actor: str) -> dict:
+        """Switch a site between its own role and the owner; its tables recorded here move to the new owner."""
+        app = self._app(app_id)
+        if mode not in MODES:
+            raise AppDbError(f"unknown mode {mode}")
+        if self._running() is None:
+            raise SupabaseError("Supabase is not running on this server")
+        tables = sorted(t for t, owner in self._owners().items() if owner == app_id and TABLE_RE.fullmatch(t))
+        target = self.ensure_role(app_id)[0] if mode == "own" else "postgres"
+        moved = 0
+        if tables:
+            existing = set(self.supabase.run_sql(
+                "select tablename from pg_tables where schemaname = 'public';", rows=True).split())
+            todo = [t for t in tables if t in existing]
+            if todo:
+                self.supabase.run_sql(" ".join(f'alter table public."{t}" owner to {target};' for t in todo),
+                                      role=ADMIN_ROLE)
+                moved = len(todo)
+        self.db.set_setting(f"supabase_db_mode:{app_id}", mode)
+        self.db.audit(actor, "supabase-db-mode", True, service_id=app_id, detail=f"{mode}, {moved} table(s)")
+        result: dict = {"mode": mode, "tables": moved, "connected": None}
+        if app["mode"] == "managed" and self.connection(app) == "local":
+            result["connected"] = self.connect(app_id, actor)  # DATABASE_URL follows, then a redeploy
+        return result
 
     def connection(self, app: dict) -> str | None:
         """'local' (the Supabase of this server), 'external' (another project) or None."""
@@ -251,6 +363,8 @@ class AppDatabases:
             "seed_pending": self.db.get_setting(f"supabase_seed:{app_id}") == "1",
             "queued": app_id in self._queue(),
             "shared_with": others,
+            "db_mode": self.mode(app_id),
+            "db_role": role_name(app_id),
             "managed": app["mode"] == "managed",
         }
 
@@ -260,8 +374,11 @@ class AppDatabases:
         app = self._app(app_id)
         if app["mode"] != "managed":
             raise AppDbError("adopted services manage their own environment: copy the credentials instead")
+        if self.db.get_setting(f"supabase_db_mode:{app_id}") is None:
+            # sites connected before keep the owner: their tables belong to postgres
+            self.db.set_setting(f"supabase_db_mode:{app_id}", "owner" if self.connection(app) == "local" else "own")
         found = self.scan(app)
-        variables, refused = connection_variables(found, self.credentials())
+        variables, refused = connection_variables(found, self.credentials(app_id))
         fernet = self._fernet()
         env = decrypt_env(fernet, app["env"]) | variables
         self.db.update_app(app_id, env=encrypt_env(fernet, env))
@@ -318,9 +435,16 @@ class AppDatabases:
         if not found and not seed:
             return
         rlog.step("Database migrations")
+        role = None
+        if self.mode(app["id"]) == "own":
+            try:
+                role = self.ensure_role(app["id"])[0]
+            except SupabaseError as exc:
+                raise DeployError(f"cannot prepare the database role of this site: {exc}") from None
+            rlog.line(f"running as {role}: this site's own role, which reaches only its own tables")
         others = [a["id"] for a in self.db.list_apps() if a["id"] != app["id"] and a["mode"] == "managed"
                   and self.connection(a) == "local"]
-        if others:
+        if others and role is None:
             rlog.line(f"warning: these migrations run as the database owner, in the Supabase shared with "
                       f"{', '.join(sorted(others))}: whoever can push to this repository can change their tables")
         with self._lock:
@@ -332,16 +456,21 @@ class AppDatabases:
                     rlog.line(f"applying {m['file']}")
                     self.supabase.run_sql_file(
                         f"{sql}\n;\ninsert into supabase_migrations.schema_migrations (version, name) "
-                        f"values ('{m['version']}', '{m['name']}');\n")
+                        f"values ('{m['version']}', '{m['name']}');\n", role=role)
                 if seed:
                     rlog.line("loading supabase/seed.sql")
-                    self.supabase.run_sql_file(self.host.read_text(f"{folder}/seed.sql", max_bytes=50_000_000) or "")
+                    self.supabase.run_sql_file(self.host.read_text(f"{folder}/seed.sql", max_bytes=50_000_000) or "",
+                                               role=role)
                     self.db.set_setting(f"supabase_seed:{app['id']}", None)
                 if pending or seed:
                     self.supabase.run_sql("notify pgrst, 'reload schema';")
                 rlog.line(f"{len(pending)} migration(s) applied, {len(found) - len(pending)} already there")
             except SupabaseError as exc:
-                raise DeployError(f"migration failed, the site stays on its current version: {exc}") from None
+                hint = ""
+                if role and re.search(r"must be owner|permission denied", str(exc)):
+                    hint = (" (this site's migrations run with its own role: storage policies and the realtime "
+                            "publication need full rights, set in Database on the app page)")
+                raise DeployError(f"migration failed, the site stays on its current version: {exc}{hint}") from None
 
     # -- importing a dev database --------------------------------------------------------
 
@@ -378,6 +507,7 @@ class AppDatabases:
         if self._running() is None:
             raise SupabaseError("Supabase is not running on this server")
         tables_sql = "select tablename from pg_tables where schemaname = 'public' order by 1"
+        role = self.ensure_role(app_id)[0] if self.mode(app_id) == "own" else None
         with self._lock:
             source_tables = [t for t in self._psql_source(url, tables_sql).splitlines() if TABLE_RE.fullmatch(t)]
             if not source_tables:
@@ -412,16 +542,18 @@ class AppDatabases:
                 drops = [f'drop {kind} if exists public."{name}" cascade;' for kind, name in objects
                          if kind in ("view", "materialized view", "sequence", "type")]
             if clash:
-                self.supabase.run_sql(" ".join(f'drop table if exists public."{t}" cascade;' for t in clash))
+                self.supabase.run_sql(" ".join(f'drop table if exists public."{t}" cascade;' for t in clash),
+                                      role=role)
             if replace and drops:
-                self.supabase.run_sql(" ".join(drops))
+                self.supabase.run_sql(" ".join(drops), role=role)
             major = int(self._psql_source(url, "show server_version_num").strip() or "0") // 10000
             dump = ('pg_dump "$SRC" --schema=public --no-owner --no-privileges --no-publications '
                     '--no-subscriptions' + ("" if with_data else " --schema-only"))
             keep = "grep -v -E '^(CREATE SCHEMA public|COMMENT ON SCHEMA public|ALTER SCHEMA public)'"
             if replace:
                 keep += " | sed -E 's/^CREATE (FUNCTION|PROCEDURE|VIEW) /CREATE OR REPLACE \\1 /'"
-            load = (f"docker exec -i {DB_CONTAINER} psql -U postgres -d postgres -v ON_ERROR_STOP=1 "
+            login = f"-h 127.0.0.1 -U {role}" if role else "-U postgres"  # the site's own role when it has one
+            load = (f"docker exec -i {DB_CONTAINER} psql {login} -d postgres -v ON_ERROR_STOP=1 "
                     "--single-transaction -q")
             if major <= 15:  # the pg_dump of the Supabase image is recent enough
                 script = f"docker exec -e SRC {DB_CONTAINER} sh -c '{dump}' | {keep} | {load}"

@@ -258,6 +258,9 @@ def test_connect_supabase_to_an_app(tmp_path):
     db.save_supabase("supabase", status="running", dir="/srv/mas/supabase/supabase", domain="db.example.com",
                      ports=json.dumps({"kong_http": 7100, "kong_https": 7101, "postgres": 7102, "pooler": 7103}),
                      secrets=encrypt_env(fernet, {k: s[k] for k in keep}))
+    host._commands["docker exec supabase-db psql -h 127.0.0.1 -U supabase_admin *"] = {"returncode": 0}
+    host._commands["docker cp *"] = {"returncode": 0}
+    host._commands["docker exec supabase-db cp *"] = {"returncode": 0}
     r = client.post("/api/apps/web/supabase", headers=h)
     assert r.status_code == 200 and queued == ["web"]
     env = decrypt_env(fernet, db.get_app("web")["env"])

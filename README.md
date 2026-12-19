@@ -473,7 +473,10 @@ REST, Realtime, Storage, Studio) on the server:
   database first, and attempts to recover from that safety dump if the restore fails.
 
 One instance per server (every connected app shares its database); the stack needs Docker with
-the compose plugin.
+the compose plugin. Each connected site gets **its own Postgres role** (`mas_<id>`): its migrations,
+seed, imports and `DATABASE_URL` use it, so it owns its tables and cannot touch another site's. The
+`service_role` key and the Postgres URL are written only for code that reads them. Migrations that add
+storage policies or use the realtime publication need **full rights** (app page → Database).
 
 **What to install.** Pick what your apps need, Mas suggests the choice that fits the free memory:
 

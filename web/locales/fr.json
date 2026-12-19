@@ -2411,5 +2411,12 @@
   "Programs installed by hand": "Programmes installés à la main",
   "Temporary files": "Fichiers temporaires",
   "Swap file": "Fichier d'échange (swap)",
-  "Row level security is off on {tables}: anyone with the public key can read and change them.": "La sécurité au niveau des lignes est désactivée sur {tables} : toute personne ayant la clé publique peut les lire et les modifier."
+  "Row level security is off on {tables}: anyone with the public key can read and change them.": "La sécurité au niveau des lignes est désactivée sur {tables} : toute personne ayant la clé publique peut les lire et les modifier.",
+  "Full rights reach every site's tables in this database: whoever can push to this repository could change them. Continue?": "Les pleins droits atteignent les tables de tous les sites de cette base : quiconque peut pousser dans ce dépôt pourrait les modifier. Continuer ?",
+  "Own database role ({role})": "Rôle de base propre ({role})",
+  "Full rights over the database": "Pleins droits sur la base",
+  "Give full rights": "Donner les pleins droits",
+  "Use its own role": "Utiliser son propre rôle",
+  "Migrations, seed, imports and DATABASE_URL use a role that owns this site's tables and cannot touch another site's. Storage policies and the realtime publication need full rights.": "Migrations, seed, imports et DATABASE_URL utilisent un rôle qui possède les tables de ce site et ne peut pas toucher celles d'un autre. Les règles de Storage et la publication realtime demandent les pleins droits.",
+  "Migrations run as postgres, which reaches every site's tables. Its own role keeps the other sites out of reach; its recorded tables are handed over to it.": "Les migrations tournent en postgres, qui atteint les tables de tous les sites. Son propre rôle met les autres sites hors de portée ; ses tables enregistrées lui sont confiées."
 }

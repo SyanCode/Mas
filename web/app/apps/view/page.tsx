@@ -304,6 +304,8 @@ interface DbInfo {
   seed_pending: boolean;
   queued: boolean;
   shared_with: string[];
+  db_mode: "own" | "owner";
+  db_role: string;
 }
 
 /** Copies the public schema of a dev database (supabase.com) here and connects the app. */
@@ -382,6 +384,22 @@ function DatabaseCard({ app, onLinked }: { app: App; onLinked: (releaseId: numbe
     }
   }
 
+  async function setMode(mode: "own" | "owner") {
+    if (mode === "owner" && !confirm(t("Full rights reach every site's tables in this database: whoever can push to this repository could change them. Continue?"))) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ connected: { release_id: number | null } | null }>(
+        `/apps/${encodeURIComponent(app.id)}/database/mode`, { method: "PUT", body: { mode } });
+      if (r.connected?.release_id) onLinked(r.connected.release_id);
+      load();
+    } catch (e) {
+      setError((e as ApiError).detail);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!info) return error ? <Card title={t("Database")}><ErrorText>{error}</ErrorText></Card> : null;
   const pending = info.migrations.filter((m) => m.applied === false).length;
   const uses = info.found.uses_supabase;
@@ -418,6 +436,20 @@ function DatabaseCard({ app, onLinked }: { app: App; onLinked: (releaseId: numbe
               </div>
             )}
             {info.shared_with.length > 0 && <p className="text-xs text-zinc-500">{t("Same database as: {apps}.", { apps: info.shared_with.join(", ") })}</p>}
+            <div className="space-y-1 rounded-lg border border-zinc-200/80 p-3 dark:border-white/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium">
+                  {info.db_mode === "own" ? t("Own database role ({role})", { role: info.db_role }) : t("Full rights over the database")}
+                </span>
+                <Button onClick={() => setMode(info.db_mode === "own" ? "owner" : "own")} disabled={busy}>
+                  {busy ? <Spinner /> : null}{info.db_mode === "own" ? t("Give full rights") : t("Use its own role")}
+                </Button>
+              </div>
+              <p className="text-xs text-zinc-500">{info.db_mode === "own"
+                ? t("Migrations, seed, imports and DATABASE_URL use a role that owns this site's tables and cannot touch another site's. Storage policies and the realtime publication need full rights.")
+                : t("Migrations run as postgres, which reaches every site's tables. Its own role keeps the other sites out of reach; its recorded tables are handed over to it.")}</p>
+              <ErrorText>{error}</ErrorText>
+            </div>
           </>
         )}
 

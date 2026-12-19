@@ -86,6 +86,9 @@ def env(tmp_path):
                  "supabase/migrations/20240102000000_posts.sql": "create table posts();"})
     appdb = app.state.appdb
     appdb.github = lambda: repo
+    host._commands["docker exec supabase-db psql -h 127.0.0.1 -U supabase_admin *"] = {"returncode": 0}
+    host._commands["docker cp *"] = {"returncode": 0}
+    host._commands["docker exec supabase-db cp *"] = {"returncode": 0}
     db.create_app("web", name="web", repo="acme/web", branch="main", installation_id=7, type="static",
                   mode="managed")
     client = TestClient(app)
@@ -144,18 +147,31 @@ def test_migrations_run_before_the_build(env, tmp_path):
     host._commands["docker cp *"] = {"returncode": 0}
     host._commands["docker exec supabase-db psql * -f /tmp/mas-*"] = {"returncode": 0}
     scripts: list[str] = []
+    roles: list[str | None] = []
     real_run = appdb.supabase.run_sql_file
-    appdb.supabase.run_sql_file = lambda sql, single_transaction=True: scripts.append(sql) or real_run(sql)
+    appdb.supabase.run_sql_file = lambda sql, single_transaction=True, role=None: (
+        scripts.append(sql) or roles.append(role) or real_run(sql, role=role))
+    host._commands["docker exec supabase-db psql -h 127.0.0.1 -U mas_web * -f /tmp/mas-*"] = {"returncode": 0}
     lines: list[str] = []
     appdb.migrate_release(db.get_app("web"), rel, ReleaseLog(tmp_path / "r.log", lines.append))
+    assert roles[0] == "supabase_admin" and "create role mas_web" in scripts[0]  # the role, repaired first
+    del scripts[0], roles[0]
     assert len(scripts) == 2  # the second migration, then the seed
     assert "create table posts();" in scripts[0]
     assert "values ('20240102000000', 'posts')" in scripts[0] and "init" not in scripts[0]
     assert scripts[1] == "insert into a values ();"
+    assert roles == ["mas_web", "mas_web"]  # a new connection: the site's own role, not postgres
+    assert any("running as mas_web" in line for line in lines)
     assert any("1 migration(s) applied, 1 already there" in line for line in lines)
     assert db.get_setting("supabase_seed:web") is None  # loaded once
     assert any(a[:2] == ["docker", "cp"] and a[3].startswith("supabase-db:/tmp/mas-") for a in host.executed)
 
+    host._commands = {"docker exec supabase-db psql -h 127.0.0.1 -U mas_web * -f /tmp/mas-*": {
+        "returncode": 3, "stderr": "ERROR: must be owner of table objects"},
+        **{k: v for k, v in host._commands.items() if "mas_web" not in k}}
+    with pytest.raises(DeployError, match="storage policies"):
+        appdb.migrate_release(db.get_app("web"), rel, ReleaseLog(tmp_path / "r1.log"))
+    db.set_setting("supabase_db_mode:web", "owner")  # full rights: postgres, as before
     host._commands["docker exec supabase-db psql * -f /tmp/mas-*"] = {"returncode": 3, "stderr": "ERROR: boom"}
     with pytest.raises(DeployError, match="boom"):
         appdb.migrate_release(db.get_app("web"), rel, ReleaseLog(tmp_path / "r2.log"))
@@ -287,3 +303,49 @@ def test_import_never_drops_another_sites_objects(env):
     r = client.post("/api/apps/web/database/import", json={"url": url, "replace": True}, headers=h)
     assert r.status_code == 400 and "function is_admin" in r.json()["detail"]
     assert not any("drop" in " ".join(a) for a in host.executed)
+
+
+def test_each_site_has_its_own_database_role(env):
+    client, db, host, config, appdb, queued, h = env
+    run_supabase(db, host, config)
+    appdb.github = lambda: Repo({"package.json": PACKAGE, ".env.example": "DATABASE_URL=\n"})
+    files: list[tuple[str, str | None]] = []
+    real_file = appdb.supabase.run_sql_file
+    appdb.supabase.run_sql_file = lambda sql, single_transaction=True, role=None: (
+        files.append((sql, role)) or real_file(sql, role=role))
+    r = client.post("/api/apps/web/supabase", headers=h)
+    assert r.status_code == 200, r.text
+    fernet = load_fernet(host, config.secret_key_path)
+    url = decrypt_env(fernet, db.get_app("web")["env"])["DATABASE_URL"]
+    password = fernet.decrypt(db.get_setting("supabase_role:web").encode()).decode()
+    assert url == f"postgresql://mas_web:{password}@127.0.0.1:7102/postgres" and "pw@" not in url
+    setup = next(sql for sql, role in files if role == "supabase_admin")
+    assert not any(password in " ".join(a) for a in host.executed)  # never on a command line
+    assert "create role mas_web login noinherit nosuperuser nobypassrls" in setup
+    assert "grant references, trigger on auth.users to mas_web" in setup and password not in str(db.history(None, 20))
+    info = client.get("/api/apps/web/database").json()
+    assert info["db_mode"] == "own" and info["db_role"] == "mas_web"
+
+    # full rights: the recorded tables go back to postgres and DATABASE_URL to the owner
+    db.set_setting("supabase:tables", json.dumps({"posts": "web", "orders": "shop"}))
+    host._commands["docker exec supabase-db psql * -qAt -c select tablename*"] = {"output": "posts\norders\n"}
+    r = client.put("/api/apps/web/database/mode", json={"mode": "owner"}, headers=h)
+    assert r.status_code == 200 and r.json()["tables"] == 1, r.text
+    assert any('alter table public."posts" owner to postgres;' == a[-1] for a in host.executed)
+    assert not any("orders" in a[-1] and "owner to" in a[-1] for a in host.executed)
+    assert decrypt_env(fernet, db.get_app("web")["env"])["DATABASE_URL"].startswith("postgresql://postgres:pw@")
+    assert client.put("/api/apps/web/database/mode", json={"mode": "root"}, headers=h).status_code == 422
+
+    # a site connected before this change keeps the owner
+    db.create_app("old", name="old", repo="acme/web", branch="main", installation_id=7, type="static",
+                  mode="managed")
+    db.update_app("old", env=encrypt_env(fernet, {"SUPABASE_URL": "https://db.example.com"}))
+    appdb.connect("old", "admin", deploy=False)
+    assert appdb.mode("old") == "owner"
+
+    # deleting the site removes its role, keeping its tables
+    host._commands["docker exec supabase-db psql -h 127.0.0.1 -U supabase_admin *"] = {"returncode": 0}
+    client.put("/api/apps/web/database/mode", json={"mode": "own"}, headers=h)
+    assert appdb.forget("web") == "removed the database role mas_web (its tables are kept)"
+    assert "reassign owned by mas_web to postgres" in host.executed[-1][-1]
+    assert db.get_setting("supabase_role:web") is None

@@ -50,6 +50,8 @@ LOCAL_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "
 MAX_STUDIO_ACCESS = 50
 
 
+ROLE_RE = re.compile(r"^(supabase_admin|mas_[a-z0-9_]{1,40})$")
+
 class SupabaseError(Exception):
     pass
 
@@ -618,18 +620,28 @@ class SupabaseManager:
 
     # -- backups ---------------------------------------------------------------
 
-    def run_sql(self, sql: str, rows: bool = False) -> str:
-        """Run SQL as postgres in the database container; ``rows``: only the rows of the last result."""
+    @staticmethod
+    def _login(role: str | None) -> list[str]:
+        """psql's user: postgres by default; any other role over the container's loopback, which the image's
+        pg_hba trusts (supabase_admin to manage the sites' roles, a site's own role for its migrations)."""
+        if role is None:
+            return ["-U", "postgres"]
+        if not ROLE_RE.fullmatch(role):
+            raise SupabaseError(f"invalid role {role!r}")
+        return ["-h", "127.0.0.1", "-U", role]
+
+    def run_sql(self, sql: str, rows: bool = False, role: str | None = None) -> str:
+        """Run SQL as postgres (or ``role``) in the database container; ``rows``: only the rows of the last result."""
         inst = self.get()
         if not inst or inst["status"] != "running":
             raise SupabaseError("Supabase is not running")
-        res = self.host.run(["docker", "exec", DB_CONTAINER, "psql", "-U", "postgres", "-d", "postgres",
+        res = self.host.run(["docker", "exec", DB_CONTAINER, "psql", *self._login(role), "-d", "postgres",
                              "-v", "ON_ERROR_STOP=1", *(["-qAt"] if rows else []), "-c", sql], timeout=60)
         if res is None or not res.ok:
             raise SupabaseError(f"psql failed: {(res.stderr if res else 'docker missing').strip()[-500:]}")
         return res.stdout
 
-    def run_sql_file(self, sql: str, single_transaction: bool = True) -> str:
+    def run_sql_file(self, sql: str, single_transaction: bool = True, role: str | None = None) -> str:
         """Run a whole SQL script (migrations): copied into the container, one transaction."""
         inst = self.get()
         if not inst or inst["status"] != "running":
@@ -643,7 +655,7 @@ class SupabaseManager:
             res = self.host.run(["docker", "cp", str(local), f"{DB_CONTAINER}:{inside}"], timeout=60)
             if res is None or not res.ok:
                 raise SupabaseError(f"docker cp failed: {(res.stderr if res else 'docker missing').strip()[-300:]}")
-            argv = ["docker", "exec", DB_CONTAINER, "psql", "-U", "postgres", "-d", "postgres", "-v",
+            argv = ["docker", "exec", DB_CONTAINER, "psql", *self._login(role), "-d", "postgres", "-v",
                     "ON_ERROR_STOP=1", *(["--single-transaction"] if single_transaction else []), "-f", inside]
             res = self.host.run(argv, timeout=600)
             self.host.run(["docker", "exec", DB_CONTAINER, "rm", "-f", inside], timeout=30)

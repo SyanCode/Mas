@@ -477,6 +477,14 @@ Found by an internal review and fixed:
     no known owner and a function, view or type that already exists (their RLS policies may call it). Imported
     tables are recorded for the importing site, and tables left without row level security are named after the
     import (the public anon key reads and writes them).
-  - **Limits that remain**: migrations and `seed.sql` still run as the database owner, and one GoTrue serves every
-    site (a user of site A holds an `authenticated` token valid on site B). The deploy log warns when the Supabase
-    is shared. One Supabase per site, or one role per site, is the way to full isolation.
+  - **One database role per site**: a site connected to the shared Supabase now gets its own login role
+    (`mas_<id>`: no superuser, no `BYPASSRLS`, created by `supabase_admin`). Its migrations, `seed.sql`, dev imports
+    and `DATABASE_URL` use it, so it owns its tables and cannot read, change or drop another site's, nor replace
+    their functions. `postgres` is a member of each role, so the CMS and Studio still manage those tables. The
+    role's password goes through a 0600 file, never psql's command line, with statement logging off for that
+    session (the image logs DDL). Deleting a site drops its role and keeps its tables. Sites connected before keep
+    full rights until an administrator switches them (their recorded tables are then handed to the role); storage
+    policies and the realtime publication still need full rights, and the switch is refused to API tokens.
+  - **Limits that remain**: one GoTrue serves every site (a user of site A holds an `authenticated` token valid on
+    site B, so `to authenticated using (true)` policies are open to every site's users), and the `service_role`
+    key, given only to code that reads it, bypasses RLS on every site's tables.

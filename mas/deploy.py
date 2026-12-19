@@ -444,6 +444,7 @@ class Deployer:
         self.resolver = resolver
         # Run after the clone, before the build, with (app, release dir, log): database migrations.
         self.before_build: list[Callable[[dict, str, "ReleaseLog"], None]] = []
+        self.on_removed: list[Callable[[str], str | None]] = []  # (app id) -> what was done, after unregistering
         # More variables for the build and the app, under its own ones: those of its project (mas.projects).
         self.extra_env: list[Callable[[dict], dict[str, str]]] = []
         # Copies on the other servers of the cluster (mas.cluster): spread(app, sha, log) starts building
@@ -1580,4 +1581,11 @@ class Deployer:
                 self.host.remove(app_paths(self.config, app_id).base)
                 done.append("removed release files")
         self.db.delete_app(app_id)
+        for hook in self.on_removed:
+            try:
+                note = hook(app_id)
+            except Exception as exc:  # noqa: BLE001 - the app is gone already: report, do not fail
+                note = f"warning: {exc}"
+            if note:
+                done.append(note)
         return done

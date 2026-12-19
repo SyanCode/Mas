@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse, StreamingResponse
+
 from pydantic import BaseModel, Field
 
 from mas.appdb import AppDatabases, AppDbError
@@ -35,6 +37,10 @@ class ImportBody(BaseModel):
     url: str = Field(min_length=12, max_length=2000)
     with_data: bool = True
     replace: bool = False
+
+
+class ModeBody(BaseModel):
+    mode: Literal["own", "owner"]
 
 
 class StudioAccessBody(BaseModel):
@@ -209,6 +215,12 @@ def register(app: FastAPI, *, host: Host, db: Database, current_session: Callabl
         known(app_id)
         result = await asyncio.to_thread(call, appdb.connect, app_id, s.username, seed=bool(body and body.seed))
         return {"ok": True, **result, "at": time.time()}
+
+    @app.put("/api/apps/{app_id}/database/mode")
+    async def database_mode(app_id: str, body: ModeBody, s=Depends(current_session)) -> dict:
+        """Run this site's migrations with its own role, or with full rights over the shared database."""
+        known(app_id)
+        return {"ok": True, **await asyncio.to_thread(call, appdb.set_mode, app_id, body.mode, s.username)}
 
     @app.post("/api/apps/{app_id}/database/import")
     async def import_dev(app_id: str, body: ImportBody, s=Depends(current_session)) -> dict:
