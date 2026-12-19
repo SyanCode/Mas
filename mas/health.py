@@ -578,17 +578,19 @@ UFW_WEB_PROFILES = {"80": ("nginx http", "nginx full", "apache", "apache full", 
                     "443": ("nginx https", "nginx full", "apache secure", "apache full", "www secure", "www full")}
 
 
-def _ufw_allows(status: str, port: str) -> bool:
+def _ufw_allows(status: str, port: str, proto: str = "tcp") -> bool:
     """`ufw status` lists e.g. "80/tcp  ALLOW  Anywhere", "80,443/tcp ALLOW ...", "Nginx Full  ALLOW ..."."""
     for line in status.splitlines():
         to, sep, rest = line.partition(" ALLOW")
         if not sep or rest.lstrip().upper().startswith("OUT"):
             continue
         to = to.strip().lower().removesuffix(" (v6)")
-        if to in UFW_WEB_PROFILES[port]:
+        if proto == "tcp" and to in UFW_WEB_PROFILES[port]:
             return True
-        ports, _, proto = to.partition("/")
-        if proto in ("", "tcp") and port in [p.strip() for p in ports.split(",")]:
+        ports, _, given = to.partition("/")
+        if given not in ("", proto):
+            continue
+        if port in [p.strip() for p in ports.split(",")]:
             return True
         for span in ports.split(","):
             low, colon, high = span.partition(":")
@@ -655,6 +657,52 @@ def check_firewall(host: Host) -> list[Check]:
                   f"{firewall} is on and does not let visitors reach port {' and '.join(closed)}: the sites, and "
                   "Let's Encrypt's checks for new certificates, cannot get through.",
                   fix, action="firewall-open-web", target=firewall)]
+
+
+def quic_port_closed(host: Host) -> str | None:
+    """The firewall (firewalld or ufw) that blocks UDP 443 while Mas serves HTTP/3, or None."""
+    if "quic reuseport" not in (host.read_text("/etc/nginx/conf.d/mas-default-tls.conf") or ""):
+        return None
+    from mas.platform import _firewall
+    firewall = _firewall(host)
+    if firewall == "firewalld":
+        state = host.run(["firewall-cmd", "--state"], timeout=10)
+        if state is None or state.stdout.strip() != "running":
+            return None
+        zone = firewalld_zone(host)
+        listing = host.run(["firewall-cmd", "--list-all", *([f"--zone={zone}"] if zone else [])], timeout=10)
+        if listing is None or not listing.ok:
+            return None
+        fields = {}
+        for line in listing.stdout.splitlines():
+            key, sep, value = line.strip().partition(":")
+            if sep:
+                fields[key.strip()] = value.split()
+        if "http3" in fields.get("services", []) or "443/udp" in fields.get("ports", []):
+            return None
+        return firewall
+    if firewall == "ufw":
+        status = host.run(["ufw", "status"], timeout=10)
+        if status is None or not status.ok or "Status: active" not in status.stdout:
+            return None
+        return None if _ufw_allows(status.stdout, "443", "udp") else firewall
+    return None
+
+
+def check_http3_firewall(host: Host) -> list[Check]:
+    firewall = quic_port_closed(host)
+    if firewall is None:
+        return []
+    if firewall == "firewalld":
+        zone = firewalld_zone(host)
+        flag = f" --zone={zone}" if zone else ""
+        fix = f"sudo firewall-cmd --permanent{flag} --add-port=443/udp && sudo firewall-cmd --reload"
+    else:
+        fix = "sudo ufw allow 443/udp"
+    return [Check("info", "platform", "HTTP/3 is blocked by the firewall",
+                  f"nginx serves HTTP/3 (QUIC, faster on phones and lossy networks), but {firewall} does not let UDP "
+                  "port 443 in: browsers stay on HTTP/2. Nothing is broken.",
+                  fix, action="firewall-open-http3", target=firewall)]
 
 
 # Services that should never answer the internet. ``True``: no password by default (anyone reads and writes it all).
@@ -997,7 +1045,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             "on the address a visitor claims (X-Real-IP), so the limits on sign-in attempts per address can be "
             "dodged. Writing them again takes a few seconds and changes nothing else.",
             fix=f"sudo mas front {front['server']}"))
-    checks += check_platform(host) + check_firewall(host) + check_updates(host) + check_clock(host)
+    checks += check_platform(host) + check_firewall(host) + check_http3_firewall(host) + check_updates(host) + check_clock(host)
     checks += check_logrotate(host)
     checks += check_ssh(host, sockets) + check_disk(host) + check_restore_copies(host, ctx.config)
     checks += check_exposed_data(sockets)

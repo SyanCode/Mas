@@ -2444,5 +2444,7 @@
   "Asking for *.{domain}: the TXT record must reach your registrar's name servers first (a minute or two).": "Demande de *.{domain} : l'enregistrement TXT doit d'abord atteindre les serveurs de noms de votre registrar (une à deux minutes).",
   "*.{domain} was not obtained:": "*.{domain} n'a pas été obtenu :",
   "Get the certificate": "Obtenir le certificat",
-  "Each app is deployed again from its branch, one after the other, as with Deploy: it gets the settings of this version of Mas.": "Chaque app est redéployée depuis sa branche, l'une après l'autre, comme avec Déployer : elle reçoit les réglages de cette version de Mas."
+  "Each app is deployed again from its branch, one after the other, as with Deploy: it gets the settings of this version of Mas.": "Chaque app est redéployée depuis sa branche, l'une après l'autre, comme avec Déployer : elle reçoit les réglages de cette version de Mas.",
+  "Open UDP port 443": "Ouvrir le port UDP 443",
+  "Mas lets HTTP/3 through the firewall (firewalld: port 443/udp of the default zone, kept after a reboot; ufw: allow 443/udp). Nothing else is opened.": "Mas laisse passer HTTP/3 dans le pare-feu (firewalld : le port 443/udp de la zone par défaut, gardé après un redémarrage ; ufw : allow 443/udp). Rien d'autre n'est ouvert."
 }

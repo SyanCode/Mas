@@ -98,3 +98,34 @@ def test_security_headers_only_when_the_app_sends_none():
     maps = templates.UPGRADE_MAP
     assert "map $upstream_http_x_content_type_options $mas_nosniff" in maps
     assert "map $upstream_http_referrer_policy $mas_referrer_policy" in maps
+
+
+def test_http3_where_nginx_has_the_module(tmp_path):
+    site = "server { listen 443 ssl; listen [::]:443 ssl; server_name shop.example.com; }\n"
+    build = {"stderr": "nginx version: nginx/1.26.3\nconfigure arguments: --with-http_ssl_module --with-http_v3_module\n"}
+    d, host = _deployer(tmp_path, site, "nginx version: nginx/1.26.3\n")
+    host._commands["nginx -V"] = build
+    assert d.ensure_default_tls() and d.quic()
+    written = host.read_text(templates.DEFAULT_TLS_PATH)
+    assert "listen 443 quic reuseport default_server;" in written and "listen [::]:443 quic reuseport default_server;" in written
+    # a site of the administrator already holds the QUIC socket: a second reuseport would stop nginx
+    d, host = _deployer(tmp_path / "b", site + "server { listen 443 quic reuseport; }\n", "nginx version: nginx/1.26.3\n")
+    host._commands["nginx -V"] = build
+    assert d.ensure_default_tls() and not d.quic()
+    # no module (Ubuntu 24.04's 1.24, Debian 12's 1.22): no QUIC at all
+    d, host = _deployer(tmp_path / "c", site, "nginx version: nginx/1.24.0\n")
+    host._commands["nginx -V"] = {"stderr": "configure arguments: --with-http_v2_module\n"}
+    assert d.ensure_default_tls() and not d.quic()
+
+    for h2 in (False, True):
+        templates.HTTP2_DIRECTIVE["on"] = h2
+        try:
+            text = templates.vhost("a", "a.test", "", True, quic=True)
+        finally:
+            templates.HTTP2_DIRECTIVE["on"] = False
+        https = text[text.index("listen 443 ssl"):]
+        assert "listen 443 quic;" in https and "listen [::]:443 quic;" in https
+        assert https.count("add_header Alt-Svc") == 1 and "reuseport" not in https
+        assert ("http2 on;" in https) == h2 and ("ssl http2;" in https) != h2
+    plain = templates.vhost("a", "a.test", "", False, quic=True)
+    assert "quic" not in plain and "Alt-Svc" not in plain  # HTTP only (behind a front, no certificate yet)

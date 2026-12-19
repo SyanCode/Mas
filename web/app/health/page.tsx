@@ -21,6 +21,7 @@ function uiPath(fix: string): { path: string; note: string; command: string | nu
 
 // Fix labels and confirmations come from the API in English.
 const FIX_TEXTS = [
+  msg("Open UDP port 443"), msg("Mas lets HTTP/3 through the firewall (firewalld: port 443/udp of the default zone, kept after a reboot; ufw: allow 443/udp). Nothing else is opened."),
   msg("Delete the certificate"), msg("Mas checks that no configuration uses it, keeps a copy in /var/lib/mas/backups/certbot, then runs certbot delete."),
   msg("Retire the renewal file"), msg("The renewal file is moved to /root/letsencrypt-retired: certbot stops failing on it."),
   msg("Test the renewal"), msg("Runs certbot renew --dry-run: nothing changes, the output tells why it fails."),

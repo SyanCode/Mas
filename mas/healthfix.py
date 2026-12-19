@@ -57,6 +57,9 @@ ACTIONS: dict[str, dict] = {
                           "confirm": "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https "
                                      "services of the default zone, kept after a reboot; ufw: allow 80/tcp and "
                                      "443/tcp). Nothing else is opened."},
+    "firewall-open-http3": {"label": "Open UDP port 443", "danger": False,
+                            "confirm": "Mas lets HTTP/3 through the firewall (firewalld: port 443/udp of the default "
+                                       "zone, kept after a reboot; ufw: allow 443/udp). Nothing else is opened."},
     "ssh-root-keys-only": {"label": "Refuse root's password over SSH", "danger": True,
                            "confirm": "Mas writes PermitRootLogin prohibit-password in "
                                       "/etc/ssh/sshd_config.d/00-mas-root.conf and reloads sshd: root signs in with "
@@ -255,6 +258,24 @@ class HealthFixer:
             if not ok:
                 return {"ok": False, "output": "\n".join(outputs)}
         return {"ok": True, "output": "\n".join(o for o in outputs if o) or "ports 80 and 443 are open"}
+
+    def _firewall_open_http3(self, target: str) -> dict:
+        if target == "firewalld":
+            from mas.health import firewalld_zone
+            zone = firewalld_zone(self.host)
+            steps = [["firewall-cmd", "--permanent", *([f"--zone={zone}"] if zone else []), "--add-port=443/udp"],
+                     ["firewall-cmd", "--reload"]]
+        elif target == "ufw":
+            steps = [["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", "443/udp"]]
+        else:
+            raise FixError("unknown firewall")
+        outputs = []
+        for argv in steps:
+            ok, out = self._run(argv, timeout=60)
+            outputs.append(out)
+            if not ok:
+                return {"ok": False, "output": "\n".join(outputs)}
+        return {"ok": True, "output": "\n".join(o for o in outputs if o) or "UDP port 443 is open"}
 
     def _updates_auto(self, target: str) -> dict:
         script = AUTO_UPDATES_SCRIPTS.get(target)

@@ -296,6 +296,33 @@ def test_a_firewall_that_blocks_the_web_ports_is_reported_and_opened(env):
     assert not _ufw_allows(status + "80/tcp                     DENY        Anywhere\n", "80")
 
 
+def test_http3_blocked_by_the_firewall_is_reported_and_opened(env):
+    from mas.health import _ufw_allows
+    client, host, db, h = env
+    host.write_text("/usr/sbin/ufw", "")
+    host.makedirs("/etc/ufw")
+    host.write_text("/etc/ufw/ufw.conf", "ENABLED=yes\n")
+    status = ("Status: active\n\nTo                         Action      From\n--                         ------      ----\n"
+              "Nginx Full                 ALLOW       Anywhere\n")
+    host._commands = {"ufw status": {"output": status}, "systemd-run *": {"returncode": 0, "output": "Rule added"},
+                      **host._commands}
+    titles = lambda: [c for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]  # noqa: E731
+                      if c["title"] == "HTTP/3 is blocked by the firewall"]
+    assert titles() == []  # Mas does not serve HTTP/3 here: UDP 443 closed is not a problem
+    host.makedirs("/etc/nginx/conf.d")
+    host.write_text("/etc/nginx/conf.d/mas-default-tls.conf", "server {\n    listen 443 quic reuseport default_server;\n}\n")
+    [check] = titles()
+    assert check["level"] == "info" and check["fix"] == "sudo ufw allow 443/udp"
+    r = fix(client, h, "firewall-open-http3", "ufw")
+    assert r.status_code == 200 and r.json()["ok"], r.json()
+    assert ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", "443/udp"] in host.executed
+    host._commands["ufw status"] = {"output": status + "443/udp                    ALLOW       Anywhere\n"}
+    assert titles() == []
+    assert _ufw_allows(status + "443                        ALLOW       Anywhere\n", "443", "udp")
+    assert not _ufw_allows(status, "443", "udp")  # the Nginx profiles are TCP only
+    assert not _ufw_allows("1:1000/udp                 ALLOW       Anywhere\n", "443", "tcp")
+
+
 def test_restart_needed_and_automatic_security_updates(env):
     from mas.health import reboot_needed
     client, host, db, h = env

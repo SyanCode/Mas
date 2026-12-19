@@ -181,6 +181,14 @@ DASHBOARD_VHOSTS = (Path("/etc/nginx/sites-available/mas.conf"), Path("/etc/ngin
 DASHBOARD_VHOST = next((p for p in DASHBOARD_VHOSTS if p.is_file()), DASHBOARD_VHOSTS[0])  # Debian, or the others
 
 
+def _holds_quic(path: Path) -> bool:
+    """HTTP/3 for the dashboard too, when Mas's default HTTPS server holds the QUIC socket."""
+    try:
+        return "quic reuseport" in path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
 def refresh_dashboard_vhost(src: Path, log=print) -> None:
     """Re-render the dashboard vhost from the new template (backup, nginx -t, restore on failure)."""
     template = src / "deploy" / "nginx-mas.conf"
@@ -190,7 +198,7 @@ def refresh_dashboard_vhost(src: Path, log=print) -> None:
     match = re.search(r"server_name\s+([^;\s]+);", current)
     if not match:
         return
-    from mas.templates import adapt, nginx_version
+    from mas.templates import DEFAULT_TLS_PATH, adapt, nginx_version
     try:
         version = subprocess.run(["nginx", "-v"], capture_output=True, text=True, check=False, timeout=10)
         found = nginx_version(version.stderr + version.stdout)
@@ -198,7 +206,8 @@ def refresh_dashboard_vhost(src: Path, log=print) -> None:
         found = None
     # as the installer writes it: no [::] listen without IPv6, http2 on where listen … http2 is deprecated
     rendered = adapt(template.read_text(encoding="utf-8").replace("__DOMAIN__", match.group(1)),
-                     Path("/proc/net/if_inet6").exists(), found is not None and found >= (1, 25, 1))
+                     Path("/proc/net/if_inet6").exists(), found is not None and found >= (1, 25, 1),
+                     _holds_quic(Path(DEFAULT_TLS_PATH)))
     if rendered == current:
         return
     backup = DASHBOARD_VHOST.with_name(f"{DASHBOARD_VHOST.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}")

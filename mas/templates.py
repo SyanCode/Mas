@@ -267,7 +267,6 @@ IPV6 = {"on": True}
 # nginx 1.25.1 and later: ``listen … http2`` is deprecated (a warning per site at every nginx -t), ``http2 on;``
 # replaces it. Set by mas.deploy.detect_layout from ``nginx -v``.
 HTTP2_DIRECTIVE = {"on": False}
-_LISTEN_H2 = re.compile(r"(?m)^(\s*)listen (\S+) ssl http2;\n")
 
 
 def nginx_version(text: str) -> tuple[int, ...] | None:
@@ -276,34 +275,46 @@ def nginx_version(text: str) -> tuple[int, ...] | None:
     return tuple(int(x) for x in m.groups()) if m else None
 
 
-def adapt(text: str, ipv6: bool, http2_directive: bool) -> str:
+_LISTEN_SSL = re.compile(r"(?m)^(\s*)listen (443|\[::\]:443) ssl( http2)?;\n")
+ALT_SVC = """    add_header Alt-Svc 'h3=":443"; ma=86400' always;\n"""
+
+
+def adapt(text: str, ipv6: bool, http2_directive: bool, quic: bool = False) -> str:
     """A server block written for every nginx, made right for this one: no ``[::]`` listen without IPv6 (nginx would
-    refuse the whole configuration), ``http2 on;`` instead of ``listen … http2`` where that is deprecated."""
+    refuse the whole configuration), ``http2 on;`` instead of ``listen … http2`` where that is deprecated, and with
+    ``quic`` HTTP/3 next to each HTTPS listen, announced to browsers by ``Alt-Svc`` (they keep HTTP/2 when UDP 443
+    is blocked on the way)."""
     if not ipv6:
         text = re.sub(r"(?m)^\s*listen \[::\]:[^\n]*\n", "", text)
-    if http2_directive:
-        starts = [m.start() for m in re.finditer(r"(?m)^\s*server\s*\{", text)] or [0]
-        parts = [text[:starts[0]]] + [text[a:b] for a, b in zip(starts, [*starts[1:], len(text)])]
-        out = []
-        for part in parts:  # one ``http2 on;`` per server block, after its first listen
-            first = [True]
+    if not http2_directive and not quic:
+        return text
+    starts = [m.start() for m in re.finditer(r"(?m)^\s*server\s*\{", text)] or [0]
+    parts = [text[:starts[0]]] + [text[a:b] for a, b in zip(starts, [*starts[1:], len(text)])]
+    out = []
+    for part in parts:  # one ``http2 on;`` / Alt-Svc per server block, after its first HTTPS listen
+        first = [True]
 
-            def swap(m: re.Match) -> str:
-                line = f"{m.group(1)}listen {m.group(2)} ssl;\n"
-                if first[0]:
-                    first[0] = False
-                    return line + f"{m.group(1)}http2 on;\n"
-                return line
-            out.append(_LISTEN_H2.sub(swap, part))
-        text = "".join(out)
-    return text
+        def swap(m: re.Match) -> str:
+            indent, address, h2 = m.group(1), m.group(2), m.group(3)
+            line = f"{indent}listen {address} ssl{'' if http2_directive else h2 or ''};\n"
+            if quic:
+                line += f"{indent}listen {address} quic;\n"
+            if first[0]:
+                first[0] = False
+                if http2_directive and h2:
+                    line += f"{indent}http2 on;\n"
+                if quic:
+                    line += ALT_SVC
+            return line
+        out.append(_LISTEN_SSL.sub(swap, part))
+    return "".join(out)
 
 
 def vhost(app_id: str, domain: str, body: str, https: bool, upstream: str = "", aliases: list[str] = (),
-          cert: str | None = None) -> str:
+          cert: str | None = None, quic: bool = False) -> str:
     """``server_name`` lists the domain and its aliases; the certificate is the one named after the domain, or
     ``cert`` (a folder of /etc/letsencrypt/live, such as a wildcard certificate that covers every name)."""
-    server = adapt(HTTPS_SERVERS if https else HTTP_SERVER, IPV6["on"], HTTP2_DIRECTIVE["on"])
+    server = adapt(HTTPS_SERVERS if https else HTTP_SERVER, IPV6["on"], HTTP2_DIRECTIVE["on"], quic and https)
     server = server.replace("server_name @@DOMAIN@@;", "server_name @@NAMES@@;")
     return fill(HEADER, app=app_id) + upstream + fill(server, names=" ".join([domain, *aliases]), domain=domain,
                                                       cert=cert or domain, app=app_id, body=body)
@@ -571,10 +582,16 @@ def mas_mime(distro: str) -> str | None:
 DEFAULT_TLS_PATH = "/etc/nginx/conf.d/mas-default-tls.conf"
 
 
-def default_tls(v4: bool, v6: bool) -> str:
+def default_tls(v4: bool, v6: bool, quic: bool = False) -> str:
     """HTTPS for a name no site serves (a scan of the IP address, a forgotten DNS record): the handshake is refused,
-    no certificate shown, so the names of the sites of the server are not given away."""
-    listens = (["    listen 443 ssl default_server;\n"] if v4 else []) + \
-              (["    listen [::]:443 ssl default_server;\n"] if v6 else [])
+    no certificate shown, so the names of the sites of the server are not given away. With ``quic`` it also holds
+    the HTTP/3 socket of port 443 (``reuseport`` may be set on one listen of an address only), refusing unknown
+    names the same way; the sites then add a plain ``listen 443 quic``."""
+    listens = []
+    for on, address in ((v4, "443"), (v6, "[::]:443")):
+        if on:
+            listens.append(f"    listen {address} ssl default_server;\n")
+            if quic:
+                listens.append(f"    listen {address} quic reuseport default_server;\n")
     return ("# Generated by Mas: HTTPS for a name that no site serves is refused, without showing a certificate.\n"
             "server {\n" + "".join(listens) + "    server_name _;\n    ssl_reject_handshake on;\n}\n")

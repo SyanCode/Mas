@@ -449,6 +449,11 @@ read the date-form `Retry-After` of recent Pebble versions (newer Caddy versions
 **Security headers.** Apps deployed by Mas send `X-Content-Type-Options: nosniff` and a `Referrer-Policy` unless they
 set their own.
 
+**HTTP/3.** Where nginx has the HTTP/3 module (Debian 13, Fedora, RHEL 10, Alpine, Arch; not Debian 12 or Ubuntu 24.04), the
+sites and the dashboard also answer over QUIC and tell browsers so (`Alt-Svc`); a browser that cannot reach UDP 443
+stays on HTTP/2. Apps get it at their next deploy. If ufw or firewalld blocks UDP 443, the Health page says so
+and opens it in one click.
+
 **Unknown names on HTTPS.** A connection on port 443 for a name the server does not host (an IP scan) is refused
 without showing any site's certificate (`ssl_reject_handshake`, nginx 1.19.4 or newer), unless you already have a
 `default_server` on 443.

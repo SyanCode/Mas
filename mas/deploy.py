@@ -1123,7 +1123,11 @@ class Deployer:
         v6 = bool(re.search(r"\blisten\s+\[::\]:443\b", text))
         if not v4 and not v6:
             return False
-        content = templates.default_tls(v4, v6)
+        # HTTP/3: the module (Debian 13, Fedora, Alpine... not Debian 12 or Ubuntu 24.04's 1.22 / 1.24), and no other
+        # site holding the QUIC socket with reuseport already (nginx refuses a second one on the same address).
+        quic = found >= (1, 25, 0) and not re.search(r"\blisten\s+[^;]*\bquic\b[^;]*\breuseport", text) \
+            and "--with-http_v3_module" in self._nginx_build()
+        content = templates.default_tls(v4, v6, quic)
         if self.host.read_text(path) == content:
             return False
         rlog = ReleaseLog(Path(self.db.path).parent / "logs" / "nginx.log")
@@ -1134,6 +1138,14 @@ class Deployer:
         finally:
             rlog.close()
         return True
+
+    def _nginx_build(self) -> str:
+        res = self.host.run(["nginx", "-V"], timeout=10)
+        return (res.stderr + res.stdout) if res is not None else ""
+
+    def quic(self) -> bool:
+        """HTTP/3 for the sites: Mas's default HTTPS server holds the QUIC socket (ensure_default_tls)."""
+        return "quic reuseport" in (self.host.read_text(templates.DEFAULT_TLS_PATH) or "")
 
     def behind(self) -> int | None:
         """The local port nginx listens on behind Caddy / Apache (None: nginx holds 80 and 443 itself)."""
@@ -1146,7 +1158,7 @@ class Deployer:
             from mas.front import behind
             return behind(templates.vhost(site_id, domain, body, False, upstream, list(aliases)), port)
         cert = self.cert_folder(domain, list(aliases))
-        return templates.vhost(site_id, domain, body, cert is not None, upstream, list(aliases), cert)
+        return templates.vhost(site_id, domain, body, cert is not None, upstream, list(aliases), cert, self.quic())
 
     def front_site(self, site_id: str, names: list[str], rlog: ReleaseLog | None = None) -> None:
         """Its site on the front server (Caddy, Apache), pointing to nginx; nothing without a front."""

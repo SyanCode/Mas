@@ -802,3 +802,7 @@ Found by an internal review and fixed:
   - **What an API token may write in DNS.** Tokens can create new A, AAAA, CNAME and TXT names (never replace one,
     never `_acme-challenge` or a wildcard). A new TXT can be a DKIM selector (`sel._domainkey`) or a provider's
     domain proof: give the DNS write right only to tokens trusted with the domain's mail and verifications.
+  - **HTTP/3 refuses unknown names too.** Where nginx has the HTTP/3 module, Mas's default HTTPS server also holds
+    the QUIC socket of port 443 (`ssl_reject_handshake`), so a scan over QUIC gets no certificate either (checked
+    with an HTTP/3 client on nginx 1.31; nginx 1.26 of Debian 13 accepts the configuration). Opening UDP 443 in the
+    firewall is offered on the Health page, never done without a click.
