@@ -1423,6 +1423,7 @@ def create_app(
     goal_limiter = auth.RateLimiter(max_hits=120, window_seconds=60)  # goals per visitor address
     preview_limiter = auth.RateLimiter(max_hits=120, window_seconds=600)  # previews read GitHub: its hourly quota is shared
     consent_limiter = auth.RateLimiter(max_hits=30, window_seconds=86400)  # cookie choices per address and day
+    consent_net_limiter = auth.RateLimiter(max_hits=1000, window_seconds=86400)  # per /24 or /48 and day
 
     @app.get("/t.js", include_in_schema=False)
     def tracker_script() -> Response:
@@ -1516,9 +1517,12 @@ def create_app(
         try:
             body = await request.body()
             ip = client_ip(request)
-            if len(body) <= goals_mod.MAX_BODY and not goal_limiter.blocked(ip) and not consent_limiter.blocked(ip):
+            net = auth.network_key(ip)
+            if (len(body) <= goals_mod.MAX_BODY and not goal_limiter.blocked(ip) and not consent_limiter.blocked(ip)
+                    and not consent_net_limiter.blocked(net)):
                 goal_limiter.hit(ip)
                 consent_limiter.hit(ip)  # a visitor chooses once or twice: past 30 a day, a script
+                consent_net_limiter.hit(net)  # many /64s of one provider block are one sender
                 host = urlparse(request.headers.get("origin", "")).hostname or ""
                 sent = json.loads(body)
                 await asyncio.to_thread(cookies_mod.record, db, host.lower(), str(sent.get("d", "")), None,

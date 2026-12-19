@@ -217,6 +217,18 @@ def limit_key(key: str) -> str:
     return "|".join(parts)
 
 
+def network_key(address: str) -> str:
+    """The provider-sized network of an address (IPv4 /24, IPv6 /48): one attacker easily holds many /64s."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    prefix = 24 if ip.version == 4 else 48
+    return "net:" + str(ipaddress.ip_network(f"{ip}/{prefix}", strict=False))
+
+
 class RateLimiter:
     """Sliding window counter, in memory (single process), with bounded key storage."""
 

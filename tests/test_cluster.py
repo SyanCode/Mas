@@ -258,6 +258,18 @@ def test_a_server_takes_over_when_the_primary_is_gone(pair):
     state = b_app.state.cluster.stored_state()
     assert state["primary"]["name"] == "a" and {x["id"] for x in state["apps"]} == {"web", "blog"}
     assert "s3cr3t" not in (b_db.get_setting("cluster_state") or "")  # encrypted on B
+    assert all(token not in json.dumps(x) for x in state["servers"])  # not its own join token
+
+    # a server the administrator does not trust to take over gets nothing, and loses what it had
+    assert a.put(f"/api/cluster/servers/{sid}/standby", json={"standby": False}, headers=ah).status_code == 200
+    assert b_app.state.cluster.stored_state() is None
+    a_app.state.cluster.watch()
+    assert b_app.state.cluster.stored_state() is None
+    assert a.get("/api/cluster").json()["servers"][0]["standby"] is False
+    a.put(f"/api/cluster/servers/{sid}/standby", json={"standby": True}, headers=ah)
+    a_app.state.cluster.watch()
+    state = b_app.state.cluster.stored_state()
+    assert state["primary"]["name"] == "a"
 
     with pytest.raises(ClusterError):  # A still answers: refused without --force
         b_app.state.cluster.promote(probe=lambda address: True)
@@ -275,3 +287,62 @@ def test_a_server_takes_over_when_the_primary_is_gone(pair):
     # the former primary comes back: B refuses its calls
     r = b.get("/api/cluster/self", headers={"Authorization": f"Bearer {token}", "X-Mas-Primary": "1:a"})
     assert r.status_code == 409 and "not the primary anymore" in r.json()["detail"]
+
+
+def test_a_hostile_server_cannot_write_into_nginx(tmp_path):
+    """Addresses and ports another server answers end up in nginx: anything but host:port is refused."""
+    from mas.cluster import peer_address, peer_ports
+    from mas.templates import upstream_block
+
+    with pytest.raises(ClusterError):
+        peer_address("10.0.0.2;\n}\nserver {")
+    with pytest.raises(ClusterError):
+        peer_ports(["1;\n}\nserver { listen 8081; }"])
+    for bad in ([True], [0], [70000], ["7300"], "7300", list(range(1, 40))):
+        with pytest.raises(ClusterError):
+            peer_ports(bad)
+    assert peer_ports([7300, 7301]) == [7300, 7301]
+    with pytest.raises(ValueError):
+        upstream_block("web", ["127.0.0.1:7100", "10.0.0.2:1;\n}\nserver { root /; }"])
+    assert "server [fd00::2]:7300 " in upstream_block("web", ["127.0.0.1:7100", "[fd00::2]:7300"])
+
+    def evil(method, url, headers, body, timeout):
+        return 200, {"name": "b", "address": "10.0.0.2 ;include /etc/shadow"}
+
+    a, a_app, a_db, a_host, ah = mas(tmp_path, "evil", opener=evil)
+    r = a.post("/api/cluster/servers", json={"url": "https://mas-b.example.com", "token": "masc_x_long_enough"}, headers=ah)
+    assert r.status_code == 400 and not a_db.list_cluster_servers()
+
+
+def test_peer_redirects_are_refused():
+    """urllib would send the join token to wherever a peer redirects: the opener refuses redirects."""
+    import http.server
+    import threading
+
+    from mas.cluster import _urllib_opener
+
+    seen: list[str] = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append(self.headers.get("Authorization") or "")
+            if self.path == "/api/cluster/self":
+                self.send_response(302)
+                self.send_header("Location", "/stolen")
+                self.end_headers()
+            else:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        status, payload = _urllib_opener("GET", f"http://127.0.0.1:{srv.server_port}/api/cluster/self",
+                                         {"Authorization": "Bearer masc_secret"}, None, 5)
+    finally:
+        srv.shutdown()
+    assert status == 302 and "refused" in payload["detail"] and seen == ["Bearer masc_secret"]

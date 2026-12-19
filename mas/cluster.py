@@ -57,6 +57,7 @@ BUILD_TIMEOUT = 1800
 WINDOW_SHORT, WINDOW_LONG = 60, 900  # seconds: requests of the last minute / quarter of an hour
 UPSTREAM_TAIL = 8 * 1024 * 1024      # read the end of the upstream log only
 TRAFFIC_CACHE_S = 3                  # several open pages share one reading
+STANDBY_SETTING = "cluster_standby"  # JSON list of the server ids that receive the state (absent: all)
 FAILOVER_AFTER = 120                 # seconds a server may be silent before its copies move elsewhere
 
 
@@ -101,10 +102,35 @@ def validate_url(url: str) -> str:
 Opener = Callable[[str, str, dict, bytes | None, float], tuple[int, Any]]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A peer never redirects: urllib would send the join token (Authorization) to the new address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        raise urllib.error.HTTPError(req.full_url, code, f"redirect to {newurl} refused", headers, fp)
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def peer_address(value: Any) -> str:
+    """The private address a peer says it has: checked like one typed here (it ends up in nginx)."""
+    if not isinstance(value, str):
+        raise ClusterError("the server answered an invalid address")
+    return validate_address(value)
+
+
+def peer_ports(value: Any) -> list[int]:
+    """Ports a peer says its copy listens on: integers only (they end up in nginx)."""
+    if not isinstance(value, list) or len(value) > 16 or not all(
+            type(p) is int and 1 <= p <= 65535 for p in value):
+        raise ClusterError("the server answered invalid ports")
+    return value
+
+
 def _urllib_opener(method: str, url: str, headers: dict, body: bytes | None, timeout: float) -> tuple[int, Any]:
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read()
             return resp.status, json.loads(raw) if raw else None
     except urllib.error.HTTPError as exc:
@@ -215,8 +241,9 @@ class Cluster:
         sealed = encrypt_env(self._fernet(), {"token": token.strip()})
         probe = {"name": url, "url": url, "token": sealed}
         info = self._call(probe, "GET", "/api/cluster/self")
-        if not info.get("address"):
-            raise ClusterError(f"{info.get('name') or url} has no private address yet: set it on its Servers page")
+        if not isinstance(info, dict) or not info.get("address"):
+            raise ClusterError(f"{url} has no private address yet: set it on its Servers page")
+        info["address"] = peer_address(info["address"])
         if info["address"] == self.address():
             raise ClusterError("that is this server")
         sid = self.db.add_cluster_server(info.get("name") or url, url, sealed, info["address"])
@@ -248,12 +275,13 @@ class Cluster:
             out = {"id": server["id"], "name": server["name"], "url": server["url"], "address": server["address"],
                    "info": None, "error": None, "latency_ms": None,
                    "down_for_s": round(time.monotonic() - down) if down is not None else None,
-                   "state_sent_at": self.state_sent.get(server["id"])}
+                   "state_sent_at": self.state_sent.get(server["id"]), "standby": self.is_standby(server["id"])}
             started = time.monotonic()
             try:
                 out["info"] = self._call(server, "GET", "/api/cluster/self", timeout=6)
                 out["latency_ms"] = round((time.monotonic() - started) * 1000)
                 if out["info"].get("address") and out["info"]["address"] != server["address"]:
+                    out["info"]["address"] = peer_address(out["info"]["address"])
                     self.db.update_cluster_server(server["id"], address=out["info"]["address"])
                     out["address"] = out["info"]["address"]
             except ClusterError as exc:
@@ -318,14 +346,46 @@ class Cluster:
                            "totp_secret": u["totp_secret"], "role": u["role"]} for u in self.db.list_users()],
                 "letsencrypt_email": self.config.letsencrypt_email}
 
+    # The state holds every secret: only the servers an administrator trusts to take over receive it. Until a
+    # choice is made every server does (the behaviour before the choice existed).
+    def standby_ids(self) -> set[int] | None:
+        try:
+            raw = json.loads(self.db.get_setting(STANDBY_SETTING) or "null")
+        except ValueError:
+            return None
+        return {i for i in raw if isinstance(i, int)} if isinstance(raw, list) else None
+
+    def is_standby(self, server_id: int) -> bool:
+        chosen = self.standby_ids()
+        return chosen is None or server_id in chosen
+
+    def set_standby(self, server_id: int, standby: bool) -> None:
+        servers = self.db.list_cluster_servers()
+        if not any(s["id"] == server_id for s in servers):
+            raise ClusterError("unknown server")
+        chosen = self.standby_ids()
+        chosen = {s["id"] for s in servers} if chosen is None else chosen
+        chosen = chosen | {server_id} if standby else chosen - {server_id}
+        self.db.set_setting(STANDBY_SETTING, json.dumps(sorted(chosen)))
+        self._pushed.pop(server_id, None)
+        if not standby:  # what it received before is erased there
+            server = next(s for s in servers if s["id"] == server_id)
+            self._call(server, "PUT", "/api/cluster/state", {"apps": [], "cleared": True}, timeout=20)
+            self.state_sent.pop(server_id, None)
+
     def _push_state(self, servers: dict[int, dict]) -> None:
+        servers = {i: s for i, s in servers.items() if self.is_standby(i)}
+        if not servers:
+            return
         state = self.state()
-        digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
         for server in servers.values():
+            # a server does not need its own join token: a copy that leaks gives one fewer key
+            own = {**state, "servers": [p for p in state["servers"] if p["url"] != server["url"]]}
+            digest = hashlib.sha256(json.dumps(own, sort_keys=True).encode()).hexdigest()
             if self._pushed.get(server["id"]) == digest:
                 continue
             try:
-                self._call(server, "PUT", "/api/cluster/state", state, timeout=20)
+                self._call(server, "PUT", "/api/cluster/state", own, timeout=20)
                 self._pushed[server["id"]] = digest
                 self.state_sent[server["id"]] = time.time()
             except ClusterError as exc:
@@ -333,6 +393,9 @@ class Cluster:
 
     def store_state(self, state: dict) -> None:
         """On a driven server: keep the state of the primary, encrypted, for a promotion."""
+        if state.get("cleared"):  # the primary no longer trusts this server to take over
+            self.db.set_setting(STATE_SETTING, None)
+            return
         self.db.set_setting(STATE_SETTING, self._fernet().encrypt(json.dumps(state).encode()).decode())
 
     def stored_state(self) -> dict | None:
@@ -594,7 +657,8 @@ class Cluster:
                 while time.monotonic() < deadline:
                     r = self._call(server, "GET", f"/api/cluster/copies/{app['id']}/releases/{started['release_id']}")
                     if r["status"] in ("live", "failed", "superseded"):
-                        results[server["id"]] = (r["status"] == "live", r.get("error"), started["ports"])
+                        results[server["id"]] = (r["status"] == "live", r.get("error"),
+                                                 peer_ports(started.get("ports")))
                         return
                     time.sleep(3)
                 results[server["id"]] = (False, "timed out", [])
@@ -612,7 +676,8 @@ class Cluster:
             for s in servers:
                 ok, error, ports = results.get(s["id"], (False, "no answer", []))
                 if ok and s["address"]:
-                    found = [f"{s['address']}:{p}" for p in ports]
+                    host = f"[{s['address']}]" if ":" in s["address"] else s["address"]
+                    found = [f"{host}:{p}" for p in ports]
                     backends += found
                     rlog.line(f"{s['name']}: copy live on {', '.join(found)}")
                 else:

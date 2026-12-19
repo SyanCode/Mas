@@ -180,3 +180,12 @@ def test_made_up_visitors_only_count_as_hits_past_the_cap(tmp_path, monkeypatch)
         stored = c.execute("SELECT COUNT(*) FROM goal_visitors").fetchone()[0]
     assert rows["signup"] == (6, 3)
     assert stored == 6  # 3 for the goal, 3 for _any
+
+
+def test_consent_counted_per_provider_network():
+    """One IPv6 /48 holds 65,536 /64s: the per-network limit counts them as one sender."""
+    from mas.auth import network_key
+    assert network_key("2001:db8:1:2::5") == network_key("2001:db8:1:ffff::9") == "net:2001:db8:1::/48"
+    assert network_key("203.0.113.7") == network_key("203.0.113.200") == "net:203.0.113.0/24"
+    assert network_key("::ffff:203.0.113.7") == "net:203.0.113.0/24"
+    assert network_key("testclient") == "testclient"

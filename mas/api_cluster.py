@@ -29,6 +29,10 @@ class ServerBody(BaseModel):
     token: str = Field(min_length=10, max_length=200)
 
 
+class StandbyBody(BaseModel):
+    standby: bool
+
+
 class AppServersBody(BaseModel):
     servers: list[int] = Field(default_factory=list, max_length=20)
 
@@ -116,6 +120,13 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
             notes = await asyncio.to_thread(call, cluster.remove_server, server_id)
             db.audit(s.username, "cluster-leave", True, detail="; ".join(notes)[:500] or str(server_id))
             return {"notes": notes}
+
+        @app.put("/api/cluster/servers/{server_id}/standby")
+        async def standby(server_id: int, body: StandbyBody, s=Depends(current_session)) -> dict:
+            """Whether this server receives the state (every secret) to take over if this one is lost."""
+            await asyncio.to_thread(call, cluster.set_standby, server_id, body.standby)
+            db.audit(s.username, "cluster-standby", True, detail=f"{server_id}: {body.standby}")
+            return {"ok": True}
 
         @app.put("/api/apps/{app_id}/cluster")
         async def app_servers(app_id: str, body: AppServersBody, deploy: bool = True, s=Depends(current_session)) -> dict:

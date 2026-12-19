@@ -230,12 +230,18 @@ def vhost(app_id: str, domain: str, body: str, https: bool, upstream: str = "", 
                                                       app=app_id, body=body)
 
 
+UPSTREAM_RE = re.compile(r"^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-fA-F:.]+\]|[a-z0-9.-]{1,253}):\d{1,5}$")
+
+
 def upstream_name(app_id: str) -> str:
     return "mas_app_" + app_id.replace("-", "_")
 
 
 def upstream_block(app_id: str, servers: list[str]) -> str:
     """Load balancing over several backends; one that fails is skipped for 10 s (passive check)."""
+    for s in servers:  # addresses come from other servers too: nothing but host:port reaches nginx
+        if not UPSTREAM_RE.fullmatch(s):
+            raise ValueError(f"invalid upstream {s!r}")
     lines = "".join(f"    server {s} max_fails=2 fail_timeout=10s;\n" for s in servers)
     return f"upstream {upstream_name(app_id)} {{\n    least_conn;\n{lines}}}\n\n"
 

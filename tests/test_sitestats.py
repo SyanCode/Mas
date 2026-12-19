@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import gzip
 from datetime import date
 
@@ -224,3 +225,23 @@ def test_report_has_sources_funnel_and_page_goals(tmp_path):
     stats.refresh(app, force=True)
     r = stats.report(app, days=7, today=today)
     assert r["goals"][0]["visitors"] == 1 and r["goals"][0]["hits"] == 2 and r["totals"]["visitors"] == 3
+
+
+def test_visitors_cannot_grow_a_day_without_limit(tmp_path, monkeypatch):
+    """utm_source, referrer and user agent are the visitor's: one day keeps the top sources and a capped
+    number of visitor hashes, whatever arrives."""
+    import mas.db as dbmod
+    monkeypatch.setattr(dbmod, "SITE_VISITORS_PER_DAY", 50)
+    db = dbmod.Database(tmp_path / "s.db")
+    db.create_app("web", name="web", repo="acme/web", branch="main", type="static")
+    hashes = {i.to_bytes(8, "big") for i in range(500)}
+    traits = {h: {"source": f"utm|spam{int.from_bytes(h, 'big')}", "device": "Desktop", "browser": "Other"}
+              for h in hashes}
+    db.add_site_counts("web", "2026-12-01", 500, 500, hashes, {"/": 500}, 10, traits)
+    db.add_site_counts("web", "2026-12-01", 500, 500, hashes, {"/": 500}, 10, traits)
+    with db.tx() as c:
+        kept = c.execute("SELECT count(*) FROM site_visitors WHERE app_id = 'web'").fetchone()[0]
+        row = c.execute("SELECT visitors, sources FROM site_stats WHERE app_id = 'web'").fetchone()
+    sources = json.loads(row["sources"])
+    assert kept == 50 and len(sources) == dbmod.TOP_TRAITS and sources["other"] > 0
+    assert row["visitors"] >= 500  # counted, though no longer all remembered

@@ -383,6 +383,18 @@ FOLDER_COLORS = ("zinc", "red", "orange", "amber", "emerald", "teal", "sky", "in
 FOLDER_KINDS = ("app", "service")
 
 GOAL_VISITORS_PER_DAY = 50_000  # distinct visitors counted per site, goal and day
+# Visitors of a hosted site choose their user agent, referrer and utm_source: what one day keeps is capped.
+SITE_VISITORS_PER_DAY = 200_000  # visitor hashes kept per site and day (beyond, new ones are counted, not kept)
+TOP_TRAITS = 200                 # sources, countries, devices kept per day; the rest is summed under "other"
+
+
+def _top(counts: dict[str, int], n: int = TOP_TRAITS) -> dict[str, int]:
+    if len(counts) <= n:
+        return counts
+    ranked = sorted(((k, v) for k, v in counts.items() if k != "other"), key=lambda kv: -kv[1])
+    kept = dict(ranked[:n - 1])
+    kept["other"] = sum(counts.values()) - sum(kept.values())
+    return kept
 
 APP_FIELDS = {"name", "repo", "branch", "installation_id", "domain", "type", "port", "mode", "service_id",
               "path", "root_dir", "build_command", "start_command", "env", "auto_deploy", "environment",
@@ -875,8 +887,8 @@ class Database:
                           "visitors = excluded.visitors, pages = excluded.pages, countries = excluded.countries, "
                           "sources = excluded.sources, devices = excluded.devices, updated_at = excluded.updated_at",
                           (app_id, d["day"], d["requests"], d["pageviews"], d["visitors"], json.dumps(d["pages"]),
-                           json.dumps(d.get("countries") or {}), json.dumps(d.get("sources") or {}),
-                           json.dumps(d.get("devices") or {}), _now()))
+                           json.dumps(_top(d.get("countries") or {})), json.dumps(_top(d.get("sources") or {})),
+                           json.dumps(_top(d.get("devices") or {})), _now()))
 
     def add_site_counts(self, app_id: str, day: str, requests: int, pageviews: int, hashes: set[bytes],
                         pages: dict[str, int], keep_pages: int, traits: dict[bytes, dict] | None = None) -> None:
@@ -886,11 +898,12 @@ class Database:
         visitors not seen before only."""
         with self.tx() as c:
             known = {r[0] for r in c.execute("SELECT hash FROM site_visitors WHERE app_id = ? AND day = ?",
-                                             (app_id, day))} if traits else set()
-            before = c.total_changes
+                                             (app_id, day))}
+            fresh = [h for h in hashes if h not in known]
+            room = max(0, SITE_VISITORS_PER_DAY - len(known))
             c.executemany("INSERT OR IGNORE INTO site_visitors (app_id, day, hash) VALUES (?, ?, ?)",
-                          [(app_id, day, h) for h in hashes])
-            new_visitors = c.total_changes - before
+                          [(app_id, day, h) for h in fresh[:room]])
+            new_visitors = len(fresh)  # past the cap they are counted, no longer remembered
             row = c.execute("SELECT requests, pageviews, visitors, pages, countries, sources, devices FROM site_stats "
                             "WHERE app_id = ? AND day = ?", (app_id, day)).fetchone()
             countries = dict(json.loads(row["countries"] or "{}")) if row else {}
@@ -913,8 +926,8 @@ class Database:
                       "requests = requests + excluded.requests, pageviews = pageviews + excluded.pageviews, "
                       "visitors = visitors + excluded.visitors, pages = excluded.pages, countries = excluded.countries, "
                       "sources = excluded.sources, devices = excluded.devices, updated_at = excluded.updated_at",
-                      (app_id, day, requests, pageviews, new_visitors, json.dumps(top), json.dumps(countries),
-                       json.dumps(sources), json.dumps(devices), _now()))
+                      (app_id, day, requests, pageviews, new_visitors, json.dumps(top), json.dumps(_top(countries)),
+                       json.dumps(_top(sources)), json.dumps(_top(devices)), _now()))
 
     def keep_site_visitors(self, app_id: str, since: str, hashes_by_day: dict[str, set[bytes]] | None = None) -> None:
         """Forget the visitors of days before ``since``; optionally replace those of recent days."""

@@ -817,7 +817,6 @@
   "It has the state of this server: if this one is lost, run on it: sudo mas agent promote": "Er hat den Zustand dieses Servers: fällt dieser aus, dort ausführen: sudo mas agent promote",
   "can take over": "kann übernehmen",
   "If this server is lost": "Wenn dieser Server ausfällt",
-  "This server sends its state (apps, servers, GitHub App, accounts) to every server of the cluster, encrypted. On one of them, run:": "Dieser Server schickt seinen Zustand (Apps, Server, GitHub-App, Konten) verschlüsselt an jeden Server des Clusters. Auf einem davon ausführen:",
   "It becomes the primary: the copies it runs become the apps, the others are built there, and it drives the remaining servers. Then point the domains to it. If this server comes back, the others refuse its orders.": "Er wird zum Hauptserver: seine Kopien werden zu den Apps, die übrigen werden dort gebaut, und er steuert die restlichen Server. Dann die Domains auf ihn zeigen lassen. Kommt dieser Server zurück, lehnen die anderen seine Befehle ab.",
   "Uses {used} MB per instance with no limit: cap it at {mb} MB so it cannot take the memory of the other apps.": "Nutzt {used} MB pro Instanz ohne Limit: begrenze sie auf {mb} MB, damit sie den anderen Apps keinen Speicher wegnimmt.",
   "Uses {used} MB per instance, close to its {limit} MB limit: it slows down then restarts. Give it more or look for a leak.": "Nutzt {used} MB pro Instanz, nahe am Limit von {limit} MB: sie wird gebremst und dann neu gestartet. Gib ihr mehr oder suche ein Leck.",
@@ -2414,5 +2413,9 @@
   "Give full rights": "Volle Rechte geben",
   "Use its own role": "Eigene Rolle verwenden",
   "Migrations, seed, imports and DATABASE_URL use a role that owns this site's tables and cannot touch another site's. Storage policies and the realtime publication need full rights.": "Migrationen, Seed, Importe und DATABASE_URL nutzen eine Rolle, der die Tabellen dieser Site gehören und die keine fremden Tabellen anfassen kann. Storage-Richtlinien und die Realtime-Publikation brauchen volle Rechte.",
-  "Migrations run as postgres, which reaches every site's tables. Its own role keeps the other sites out of reach; its recorded tables are handed over to it.": "Migrationen laufen als postgres, das die Tabellen aller Sites erreicht. Eine eigene Rolle hält die anderen Sites außer Reichweite; ihre erfassten Tabellen gehen an sie über."
+  "Migrations run as postgres, which reaches every site's tables. Its own role keeps the other sites out of reach; its recorded tables are handed over to it.": "Migrationen laufen als postgres, das die Tabellen aller Sites erreicht. Eine eigene Rolle hält die anderen Sites außer Reichweite; ihre erfassten Tabellen gehen an sie über.",
+  "{name} receives the state and can take over.": "{name} erhält den Zustand und kann übernehmen.",
+  "{name} no longer receives the state; what it had was erased.": "{name} erhält den Zustand nicht mehr; was er hatte, wurde gelöscht.",
+  "Can take over if this server is lost: it receives every secret (app variables, GitHub App key, accounts). Untick it for a server you trust less.": "Kann übernehmen, wenn dieser Server ausfällt: Er erhält alle Geheimnisse (App-Variablen, GitHub-App-Schlüssel, Konten). Für einen weniger vertrauenswürdigen Server abwählen.",
+  "This server sends its state (apps, servers, GitHub App, accounts), encrypted, to the servers that can take over. On one of them, run:": "Dieser Server sendet seinen Zustand (Apps, Server, GitHub-App, Konten) verschlüsselt an die Server, die übernehmen können. Führen Sie auf einem davon aus:"
 }

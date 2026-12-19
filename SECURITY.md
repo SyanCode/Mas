@@ -488,3 +488,20 @@ Found by an internal review and fixed:
   - **Limits that remain**: one GoTrue serves every site (a user of site A holds an `authenticated` token valid on
     site B, so `to authenticated using (true)` policies are open to every site's users), and the `service_role`
     key, given only to code that reads it, bypasses RLS on every site's tables.
+  - **A driven server could write into the primary's nginx**: the private address and the ports another server
+    answered went unchecked into the `upstream` block of a load-balanced app, so a compromised copy server could
+    add an nginx `server` or an `access_log` anywhere (root on the primary). Addresses are now checked like
+    typed ones, ports must be integers, and the upstream template accepts nothing but `host:port`.
+  - **Cluster calls followed redirects** with the join token in `Authorization` (urllib keeps it, even to another
+    host): redirects are refused.
+  - **The cluster state went to every server**: every app variable, the GitHub App key, the password hashes and
+    2FA secrets. An administrator now chooses which servers can take over; the others receive nothing and what
+    they had is erased. A server no longer receives its own join token. Still true: a standby server holds every
+    secret, and agents are reached over plain `http://` on the private network (use WireGuard or Tailscale).
+  - **Visitors of a hosted site could swell the statistics**: a random user agent and `utm_source` per request
+    made a new visitor and a new source each time. A day keeps 200 sources, countries and devices (the rest is
+    summed under "other") and 200,000 visitor hashes (past that they are counted, not remembered).
+  - **Consent proofs from many /64s**: the cookie banner endpoint also counts per /24 (IPv4) and /48 (IPv6),
+    1,000 choices a day, so one provider block cannot fill a site's daily proofs.
+  - **NAT64 and IPv4-compatible IPv6 addresses** (`64:ff9b::7f00:1`, `::127.0.0.1`) passed the webhook guard as
+    public: they are now checked as the IPv4 address they carry.

@@ -19,7 +19,7 @@ interface ServerInfo {
   uptime_s: number;
   apps: { id: string; name: string; type: string; domain: string | null; replica_of: string | null; status: string | null }[];
 }
-interface Peer { id: number; name: string; url: string; address: string | null; info: ServerInfo | null; error: string | null; latency_ms: number | null; down_for_s?: number | null; state_sent_at?: number | null }
+interface Peer { id: number; name: string; url: string; address: string | null; info: ServerInfo | null; error: string | null; latency_ms: number | null; down_for_s?: number | null; state_sent_at?: number | null; standby?: boolean }
 interface Overview { self: ServerInfo; servers: Peer[]; tokens: { id: number; name: string; created_at: string; last_used: string | null }[] }
 
 interface Traffic {
@@ -274,6 +274,15 @@ function Cluster() {
     } catch (e) { setError((e as ApiError).detail); }
   }
 
+  async function standby(p: Peer, on: boolean) {
+    try {
+      await api(`/cluster/servers/${p.id}/standby`, { method: "PUT", body: { standby: on } });
+      setNotice(on ? t("{name} receives the state and can take over.", { name: p.name })
+        : t("{name} no longer receives the state; what it had was erased.", { name: p.name }));
+      load();
+    } catch (e) { setError((e as ApiError).detail); }
+  }
+
   return (
     <>
       <PageHeader eyebrow={t("Cluster")} title={t("Servers")}
@@ -307,6 +316,10 @@ function Cluster() {
                     {p.down_for_s != null && <p className="text-xs text-zinc-500">{p.down_for_s >= 120 ? t("Silent for {n} min: its copies were moved to the other servers.", { n: Math.round(p.down_for_s / 60) }) : t("Silent for {n} s: after 2 minutes its copies move to another server.", { n: p.down_for_s })}</p>}
                   </div>
                 ) : p.info && <Metrics info={p.info} />}
+                <label className="mt-3 flex items-start gap-2 text-xs text-zinc-500">
+                  <input type="checkbox" className="mt-0.5" checked={p.standby !== false} onChange={(e) => standby(p, e.target.checked)} />
+                  <span>{t("Can take over if this server is lost: it receives every secret (app variables, GitHub App key, accounts). Untick it for a server you trust less.")}</span>
+                </label>
                 <p className="mt-3 text-xs text-zinc-500"><a href={p.url} target="_blank" rel="noreferrer" className="hover:underline">{p.url} ↗</a></p>
               </Card>
             ))}
@@ -317,7 +330,7 @@ function Cluster() {
             <p className="text-xs text-zinc-500">{t("Load balancing applies to Node.js, Next.js and Python apps: open an app, then its Load balancing card.")} <Link href="/apps/" className="text-indigo-500 hover:underline">{t("Apps")} →</Link></p>
             <Card title={t("If this server is lost")}>
               <div className="space-y-2 text-sm text-zinc-500">
-                <p>{t("This server sends its state (apps, servers, GitHub App, accounts) to every server of the cluster, encrypted. On one of them, run:")}</p>
+                <p>{t("This server sends its state (apps, servers, GitHub App, accounts), encrypted, to the servers that can take over. On one of them, run:")}</p>
                 <CopyCode text="sudo mas agent promote" />
                 <p>{t("It becomes the primary: the copies it runs become the apps, the others are built there, and it drives the remaining servers. Then point the domains to it. If this server comes back, the others refuse its orders.")}</p>
               </div>

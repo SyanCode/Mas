@@ -937,6 +937,9 @@ The **Servers** page turns several Mas servers into one cluster, driven from one
   agents. On one of them, `sudo mas agent promote` makes it the primary: its copies become the apps,
   the other apps are built there, and it drives the remaining servers. Point the domains to it; if
   the former primary comes back, the others refuse its orders (each promotion raises an epoch).
+  The state holds every secret: untick **Can take over** on a server you trust less and it receives
+  nothing (what it had is erased). Between servers, prefer WireGuard or Tailscale to a plain LAN: agents
+  are reached over `http://` on the private network.
 - `sudo mas agent leave` turns an agent back into a normal Mas with its dashboard.
 
 ## How detection works

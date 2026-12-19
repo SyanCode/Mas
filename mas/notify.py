@@ -64,9 +64,15 @@ def internal_address(hostname: str, resolver=_resolve) -> str | None:
     for ip in candidates:
         if ip.version == 6 and ip.ipv4_mapped:
             ip = ip.ipv4_mapped
+        elif ip.version == 6 and (ip in NAT64 or int(ip) >> 32 == 0):
+            # NAT64 (64:ff9b::/96) and IPv4-compatible (::a.b.c.d) addresses reach the IPv4 address they embed
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
         if not ip.is_global or ip.is_multicast:
             return str(ip)
     return None
+
+
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

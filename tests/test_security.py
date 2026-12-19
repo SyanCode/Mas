@@ -215,3 +215,10 @@ def test_x_real_ip_is_believed_only_from_the_web_server(tmp_path):
     assert trust.client_ip("127.0.0.1", 40001, "203.0.113.9") == "127.0.0.1"  # an app spoofing the header
     assert trust.client_ip("127.0.0.1", 40002, "203.0.113.9") == "127.0.0.1"  # the same through IPv4-mapped tcp6
     assert trust.client_ip("198.51.100.7", 40000, "203.0.113.9") == "198.51.100.7"  # never from outside
+
+
+def test_nat64_and_ipv4_compatible_addresses_are_internal():
+    from mas.notify import internal_address
+    for address in ("64:ff9b::7f00:1", "::127.0.0.1", "64:ff9b::a9fe:a9fe", "::1"):
+        assert internal_address(address) is not None, address
+    assert internal_address("64:ff9b::808:808") is None  # 8.8.8.8 through NAT64 stays public
