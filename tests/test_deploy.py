@@ -697,6 +697,22 @@ def test_a_name_without_dns_waits_for_the_next_certificate(env):
     assert "server_name klarfi.com www.klarfi.com;" in vhost  # served anyway, HTTPS comes later
 
 
+def test_a_certificate_refused_for_good_is_not_asked_again_for_an_hour(env):
+    host, db, deployer, calls = env["host"], env["db"], env["deployer"], env["calls"]
+    host._commands = {"* certbot certonly *": {"returncode": 1, "stderr": "An unexpected error occurred:\nError creating "
+                      "new order :: Cannot issue for \"web.example.com\": The ACME server refuses to issue a "
+                      "certificate for this domain name, because it is forbidden by policy"}, **host._commands}
+    rid, ok = deploy_once(env, SHA1)
+    log = deployer.log_path("web", rid).read_text(encoding="utf-8")
+    assert ok, log
+    assert len([a for a, _ in calls if "certonly" in a]) == 1  # not retried at the end of the deploy
+    assert "Let's Encrypt refuses it (forbidden by policy)" in log
+    calls.clear()
+    rid, ok = deploy_once(env, SHA2)
+    assert ok and not [a for a, _ in calls if "certonly" in a]  # nor by the next deploy within the hour
+    assert "not asked again for an hour" in deployer.log_path("web", rid).read_text(encoding="utf-8")
+
+
 def test_a_failed_replacement_gives_the_site_back(env):
     host, db, deployer = env["host"], env["db"], env["deployer"]
     old = host.read_text("/etc/nginx/conf.d/docs.conf")

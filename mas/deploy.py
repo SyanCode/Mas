@@ -66,6 +66,10 @@ from mas.models import Service, ServiceType
 log = logging.getLogger(__name__)
 
 APP_ID_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$")
+CERT_HOLD_SECONDS = 3600
+# Refusals a retry within the hour cannot change: the name is forbidden, or a limit is reached.
+CERT_FINAL_RE = re.compile(r"forbidden by policy|rateLimited|too many (?:failed authorizations|certificates|new orders|"
+                           r"registrations)[^.]*|blocklist|rejectedIdentifier", re.I)
 RESERVED_APP_IDS = frozenset({"supabase"})  # its nginx site is mas-app-supabase.conf, as an app's would be
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+){1,10}")  # owner/name, or a GitLab group/subgroup/name
@@ -470,6 +474,7 @@ class Deployer:
         self.host, self.config, self.db = host, config, db
         detect_layout(host)
         self.resolver = resolver
+        self._cert_hold: dict[str, tuple[float, str]] = {}  # domain: (when, why) Let's Encrypt refused it for good
         # Run after the clone, before the build, with (app, release dir, log): database migrations.
         self.before_build: list[Callable[[dict, str, "ReleaseLog"], None]] = []
         self.on_removed: list[Callable[[str], str | None]] = []  # (app id) -> what was done, after unregistering
@@ -1237,6 +1242,10 @@ class Deployer:
             covered = self._cert_names(domain)
             if not covered or set(names) <= set(covered):  # unreadable: keep it, as before
                 return False
+        held = self._cert_hold.get(domain)
+        if held and time.monotonic() - held[0] < CERT_HOLD_SECONDS:
+            rlog.line(f"certificate: not asked again for an hour, Let's Encrypt refused it: {held[1]}")
+            return False
         self._wait_dns(domain, rlog)
         if self.behind():  # Caddy gets its own; Apache through certbot's apache plugin
             if self.front.get()["server"] == "caddy":
@@ -1260,7 +1269,21 @@ class Deployer:
         if self.host.run(["systemctl", "is-system-running"]) is not None:
             certbot = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit",
                        f"mas-certbot-{int(time.time())}", *certbot]
-        rc = self._cmd(rlog, certbot, timeout=300, check=False)
+        heard: list[str] = []
+
+        class _Tee:  # the certbot output, to tell a refusal a retry cannot change
+            def line(self, text: str) -> None:
+                heard.append(text)
+                rlog.line(text)
+        rc = self._cmd(_Tee(), certbot, timeout=300, check=False)  # type: ignore[arg-type]
+        final = next((m.group(0) for t in heard if (m := CERT_FINAL_RE.search(t))), None)
+        if rc != 0 and final:
+            # each failed try counts against Let's Encrypt's limit (5 an hour per name): a refusal by policy or a
+            # limit already reached is not tried again in this deploy, nor in the next ones for an hour
+            self._cert_hold[domain] = (time.monotonic(), final)
+            rlog.line(f"warning: no certificate for {domain}: Let's Encrypt refuses it ({final}); the site is "
+                      "served over HTTP, Mas asks again in an hour")
+            return False
         if rc != 0 and self.config.dns_wait_seconds > 0:
             # A just-created record is often not visible yet from every Let's Encrypt
             # vantage point ("Timeout during connect"): one retry usually succeeds.
