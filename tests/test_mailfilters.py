@@ -216,3 +216,16 @@ def test_the_copy_kept_before_a_change_follows_no_link(tmp_path):
     copy = host.backup_beneath(MAIL, live)
     assert copy and copy.startswith(f"{MAIL}/sxnweb.fr/syan/home/.dovecot.sieve.mas-bak-")
     assert host.read_text(copy) == "# my filters\n" and os.stat(host.real(copy)).st_mode & 0o077 == 0
+
+
+def test_a_mailbox_named_dot_dot_is_never_a_folder():
+    from mas.host import FixtureHost
+    import tempfile
+    from pathlib import Path
+    root = Path(tempfile.mkdtemp())
+    host = FixtureHost(root)
+    host.write_text("/srv/mail/config/postfix-accounts.cf",
+                    "..@example.com|{SHA512-CRYPT}x\n.hidden@example.com|{X}y\na..b@example.com|{X}z\nok@example.com|{X}w\n")
+    from types import SimpleNamespace
+    server = SimpleNamespace(config_dir="/srv/mail/config")
+    assert mailfilters.mailboxes(host, server) == ["ok@example.com"]

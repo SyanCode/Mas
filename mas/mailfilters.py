@@ -85,7 +85,9 @@ def mailboxes(host: Host, server: MailServer) -> list[str]:
     out = []
     for line in text.splitlines():
         address = line.split("|", 1)[0].strip().lower()
-        if ADDRESS_RE.fullmatch(address) and address not in out:
+        local = address.split("@", 1)[0]
+        # the local part becomes a folder name (mail/<domain>/<local>/home): never "." or "..", nor a hidden one
+        if ADDRESS_RE.fullmatch(address) and not local.startswith(".") and ".." not in address and address not in out:
             out.append(address)
     return out
 
