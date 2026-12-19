@@ -593,3 +593,16 @@ Found by an internal review and fixed:
     leaves Mas or is stored, and a commit carrying the placeholder back is refused, so no file loses its value.
     The same hiding now applies to every request Mas sends to an AI provider (advisor snapshots, Claude fixes,
     questions), in `AiPool.ask`.
+  - **The dashboard build could copy root's files into the public dashboard**: `npm ci` and the build run as
+    `nobody`, but root copied their output following links, so a dependency's script linking `out/k.txt` to
+    `/etc/mas/secret.key` would have published it at the next update. The output is now copied file by file, opened
+    without following links, and only regular files owned by the build's user are taken.
+  - **A restored `config.toml` could move root's paths**: the `[paths]` table was only taken out when written as a
+    plain `[paths]` header (`paths.src = …`, an inline table or `["paths"]` went through), and `deploy.apps_dir` /
+    `github.private_key_path` were not covered. The restored file is now parsed and these keys always keep this
+    server's values; a config that cannot be read keeps the current one.
+  - **An older off-site copy renamed as the newest** is now flagged by `mas backup restore` (its name and its
+    manifest must agree), as the weekly check already did; `--force` restores it anyway.
+  - **The off-site recovery key could never be replaced**: *Replace the key* (`mas backup key --rotate`) makes a new
+    one for the next copies; Mas keeps the earlier keys sealed to read the earlier copies back.
+  - `mas backup create --output DIR` writes its temporary file under a fresh name (O_EXCL), never through a link.

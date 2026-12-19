@@ -156,3 +156,42 @@ def test_a_restored_configuration_keeps_this_servers_paths():
     out = tomllib.loads(keep_paths(restored, '[paths]\nsrc = "/opt/mas/src"\n'))
     assert out["paths"] == {"src": "/opt/mas/src"} and out["server"]["port"] == 7070 and out["github"]["app_id"] == 1
     assert "paths" not in tomllib.loads(keep_paths(restored, "[server]\n"))  # the defaults, never the archive's
+    # however the archive writes them, and the other keys root acts on
+    for evil in ('paths.src = "/tmp/evil"\n', 'paths = { src = "/tmp/evil" }\n', '[ paths ]\nsrc = "/tmp/evil"\n',
+                 '["paths"]\nsrc = "/tmp/evil"\n', '[deploy]\napps_dir = "/etc"\nkeep_releases = 3\n',
+                 '[github]\nprivate_key_path = "/tmp/k.pem"\napp_id = 2\n'):
+        out = tomllib.loads(keep_paths(evil, '[deploy]\napps_dir = "/srv/mas/apps"\n'))
+        assert "/tmp/evil" not in str(out) and "/tmp/k.pem" not in str(out), evil
+        assert out.get("deploy", {}).get("apps_dir") == "/srv/mas/apps"
+    assert tomllib.loads(keep_paths('[deploy]\napps_dir = "/etc"\nkeep_releases = 3\n', ""))["deploy"] == {"keep_releases": 3}
+    assert keep_paths("not = [toml", "[server]\nport = 7070\n") == "[server]\nport = 7070\n"  # unreadable: kept
+
+
+def test_the_built_dashboard_is_copied_without_following_links(tmp_path):
+    import os
+
+    from mas.selfupdate import UpdateError, copy_built
+    me = os.geteuid()
+    out = tmp_path / "out"
+    (out / "_next").mkdir(parents=True)
+    (out / "index.html").write_text("<html>")
+    (out / "_next" / "app.js").write_text("js")
+    copy_built(out, tmp_path / "fresh", me)
+    assert (tmp_path / "fresh" / "_next" / "app.js").read_text() == "js"
+    secret = tmp_path / "secret.key"
+    secret.write_text("KEY")
+    for evil in ("k.txt", "_next/k.txt"):  # a dependency's script links a root file into the output
+        (out / evil).symlink_to(secret)
+        with pytest.raises(UpdateError, match="not a plain file"):
+            copy_built(out, tmp_path / "fresh2", me)
+        assert not (tmp_path / "fresh2").exists()
+        (out / evil).unlink()
+    os.link(secret, out / "hard.txt")  # a hard link to someone else's file
+    with pytest.raises(UpdateError):
+        copy_built(out, tmp_path / "fresh3", me)
+    (out / "hard.txt").unlink()
+    with pytest.raises(UpdateError, match="another user"):
+        copy_built(out, tmp_path / "fresh4", me + 1)  # files that the build's user does not own
+    (tmp_path / "linked").symlink_to(out)
+    with pytest.raises(UpdateError):
+        copy_built(tmp_path / "linked", tmp_path / "fresh5", me)  # out/ itself a link

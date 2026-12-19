@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -103,19 +104,61 @@ def build_web(src: Path, log=print) -> None:
                    PATH=os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"))
         _run([*prefix, npm, "ci", "--no-audit", "--no-fund"], cwd=build, log=log, env=env)
         _run([*prefix, npm, "run", "build"], cwd=build, log=log, env=env)
-        if not (build / "out" / "index.html").is_file():
-            raise UpdateError("the dashboard build produced no out/index.html")
         fresh = web / "out.mas-new"
         shutil.rmtree(fresh, ignore_errors=True)
-        shutil.copytree(build / "out", fresh, symlinks=False)  # copied by root: files of root, no link kept
-        for path in [fresh, *fresh.rglob("*")]:  # whatever umask the build had: only root writes what is served
-            path.chmod(0o755 if path.is_dir() else 0o644)
+        copy_built(build / "out", fresh, uid)  # only the build's own regular files, never what a link points to
+        if not (fresh / "index.html").is_file():
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise UpdateError("the dashboard build produced no out/index.html")
         old = web / "out.mas-old"
         shutil.rmtree(old, ignore_errors=True)
         if (web / "out").exists():
             (web / "out").rename(old)
         fresh.rename(web / "out")
         shutil.rmtree(old, ignore_errors=True)
+
+
+def copy_built(src: Path, dst: Path, owner: int) -> None:
+    """Copy, as root, the output of a build made by an unprivileged user: directories and regular files that this
+    user owns, opened without following links (a dependency's script could leave a link to /etc/mas/secret.key, or
+    replace a file by one while root copies). Anything else is refused: the copy is served without a login."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+
+    def walk(dir_fd: int, target: Path) -> None:
+        target.mkdir(mode=0o755)
+        for name in sorted(os.listdir(dir_fd)):
+            try:
+                fd = os.open(name, flags | getattr(os, "O_CLOEXEC", 0), dir_fd=dir_fd)
+            except OSError as exc:
+                raise UpdateError(f"the dashboard build left {name!r}, which is not a plain file: {exc.strerror}") from None
+            try:
+                st = os.fstat(fd)
+                if st.st_uid != owner:
+                    raise UpdateError(f"the dashboard build left {name!r}, owned by another user")
+                if stat.S_ISDIR(st.st_mode):
+                    walk(fd, target / name)
+                elif stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+                    with os.fdopen(os.dup(fd), "rb") as reader, open(target / name, "xb") as writer:
+                        shutil.copyfileobj(reader, writer)
+                    (target / name).chmod(0o644)
+                else:
+                    raise UpdateError(f"the dashboard build left {name!r}, which is not a plain file")
+            finally:
+                os.close(fd)
+
+    try:
+        top = os.open(src, flags | os.O_DIRECTORY)
+    except OSError:
+        raise UpdateError("the dashboard build produced no out/ folder") from None
+    try:
+        if os.fstat(top).st_uid != owner:
+            raise UpdateError("the dashboard build's out/ folder is owned by another user")
+        walk(top, dst)
+    except Exception:
+        shutil.rmtree(dst, ignore_errors=True)
+        raise
+    finally:
+        os.close(top)
 
 
 PASSED_ENV = ("LANG", "LC_ALL", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "npm_config_registry", "NODE_OPTIONS")

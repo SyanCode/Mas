@@ -1140,6 +1140,16 @@ def create_app(
         db.audit(s.username, "mas-backup-key", True, detail="recovery key shown")
         return {"key": key, **offsite.settings()}
 
+    @app.post("/api/self-backup/remote/key/rotate")
+    def offsite_key_rotate(s: SessionInfo = Depends(current_session)) -> dict:
+        """A new recovery key for the next copies (the old one keeps opening the copies made with it)."""
+        try:
+            key = offsite.rotate_key()
+        except EnvError as exc:
+            raise HTTPException(400, str(exc)) from None
+        db.audit(s.username, "mas-backup-key", True, detail="recovery key replaced")
+        return {"key": key, **offsite.settings()}
+
     @app.post("/api/self-backup/remote/test")
     async def offsite_test(_: SessionInfo = Depends(current_session)) -> dict:
         try:

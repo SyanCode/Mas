@@ -1338,7 +1338,11 @@ def backup_list(ctx: typer.Context, directory: Annotated[Optional[Path], typer.A
 
 
 @backup_app.command("key")
-def backup_key(ctx: typer.Context) -> None:
+def backup_key(
+    ctx: typer.Context,
+    rotate: Annotated[bool, typer.Option("--rotate", help="Make a new key for the next copies (when the old one "
+                                                          "may be known by someone else). Earlier copies keep theirs.")] = False,
+) -> None:
     """Show the recovery key of the remote copies (they are encrypted with it): write it down off this server."""
     from mas.notify import Notifier
     from mas.offsite import Offsite
@@ -1346,6 +1350,13 @@ def backup_key(ctx: typer.Context) -> None:
     env: Env = ctx.obj
     _need_root(env)
     offsite = Offsite(env.db, Notifier(env.db, env.host, env.config))
+    if rotate:
+        key = offsite.rotate_key()
+        env.db.audit(actor(), "mas-backup-key", True, detail="recovery key replaced (CLI)")
+        console.print("New recovery key: the next copies are encrypted with it. [yellow]Keep the old one too[/]: the "
+                      "copies already sent open only with it.")
+        console.print(key, highlight=False, soft_wrap=True)
+        return
     key = offsite.reveal_key()
     env.db.audit(actor(), "mas-backup-key", True, detail="recovery key shown (CLI)")
     console.print(key, highlight=False, soft_wrap=True)
@@ -1413,16 +1424,24 @@ def backup_restore(
                 sealedfile.decrypt_file(archive, plain, _ask_key(key))
             except (sealedfile.SealError, OSError) as exc:
                 fail(str(exc))
-            _restore(env, plain, yes, force)
+            _restore(env, plain, yes, force, named=archive.name)
         return
-    _restore(env, archive, yes, force)
+    _restore(env, archive, yes, force, named=archive.name)
 
 
-def _restore(env: "Env", archive: Path, yes: bool, force: bool = False) -> None:
+def _restore(env: "Env", archive: Path, yes: bool, force: bool = False, named: str = "") -> None:
+    import re
+
     from mas import selfbackup
 
     try:
         info = selfbackup.inspect(archive, env.config)
+        # Whoever can write the off-site bucket could put an older, genuine copy under the newest name: the
+        # archive says when it was made, its name too.
+        stamp = re.match(r"mas-(\d{8}-\d{6})\.tar\.gz", named)
+        if stamp and info.get("created") != stamp.group(1):
+            info["problems"] = [*info.get("problems", []), f"this file is named after the backup of {stamp.group(1)} "
+                                f"but holds the one of {str(info.get('created'))[:20]}: an older copy put in its place?"]
     except selfbackup.SelfBackupError as exc:
         fail(str(exc))
     console.print(f"Backup of Mas {info.get('version', '?')} made {info.get('created', '?')}: database + {', '.join(info.get('files', [])) or 'no file'}.")

@@ -80,8 +80,10 @@ def create(config: Config, directory: str | Path | None = None, keep: int = 7, n
     with tempfile.TemporaryDirectory(prefix="mas-backup-") as tmp:
         snap = os.path.join(tmp, "mas.db")
         _snapshot(config.db_path, snap)
-        tmp_archive = archive.with_suffix(".tmp")
-        fd = os.open(tmp_archive, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # A fresh name of its own (O_EXCL, never through a link): --output may be a folder others can write to.
+        fd, tmp_name = tempfile.mkstemp(prefix=f"mas-{stamp}.", suffix=".tmp", dir=target_dir)
+        os.fchmod(fd, 0o600)
+        tmp_archive = Path(tmp_name)
         with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
             tar.add(snap, arcname="mas.db")
             for name, path in present.items():
@@ -186,15 +188,58 @@ def inspect(archive: str | Path, config: Config | None = None) -> dict:
         return {**manifest, "problems": _problems(config, tmp, manifest)}
 
 
-PATHS_TABLE = re.compile(r"(?ms)^\[paths\][^\n]*\n.*?(?=^\[|\Z)")
+# Where root takes the code, the venv and the dashboard it runs and serves, the GitHub App key it signs with and the
+# folder it creates and hands over to the apps: never decided by an archive (a tampered one would point them elsewhere).
+PROTECTED = {"paths": None, "github": ("private_key_path",), "deploy": ("apps_dir",)}
+
+
+def _dump_toml(data: dict) -> str:
+    """config.toml from its parsed form (tables of values and lists: what Mas's configuration holds)."""
+    from mas.config import _toml_value
+
+    def value(v) -> str:
+        if isinstance(v, list):
+            return "[" + ", ".join(value(x) for x in v) + "]"
+        if isinstance(v, dict):
+            return "{ " + ", ".join(f"{json.dumps(k)} = {value(x)}" for k, x in v.items()) + " }"
+        return _toml_value(v)
+
+    lines = [f"{json.dumps(k)} = {value(v)}" for k, v in data.items() if not isinstance(v, dict)]
+    for name, table in data.items():
+        if isinstance(table, dict):
+            lines += ["", f"[{json.dumps(name)}]"] + [f"{json.dumps(k)} = {value(v)}" for k, v in table.items()]
+    return "\n".join(lines).lstrip("\n") + "\n"
 
 
 def keep_paths(restored: str, current: str) -> str:
-    """The restored config.toml with this server's own ``[paths]``: where root takes the code, the venv and the
-    dashboard it runs and serves is never decided by an archive (a tampered one would point them elsewhere)."""
-    text = PATHS_TABLE.sub("", restored).rstrip("\n")
-    mine = PATHS_TABLE.search(current)
-    return text + "\n" + (f"\n{mine.group(0).rstrip()}\n" if mine else "")
+    """The restored config.toml with this server's own values for the PROTECTED keys, however the archive writes
+    them (a table, dotted keys, an inline table). An archive whose config cannot be read keeps the current one."""
+    import tomllib
+    try:
+        new = tomllib.loads(restored)
+    except (tomllib.TOMLDecodeError, ValueError):
+        return current
+    try:
+        mine = tomllib.loads(current) if current.strip() else {}
+    except (tomllib.TOMLDecodeError, ValueError):
+        mine = {}
+    for table, keys in PROTECTED.items():
+        if keys is None:
+            new.pop(table, None)
+            if isinstance(mine.get(table), dict):
+                new[table] = mine[table]
+            continue
+        if table in new and not isinstance(new[table], dict):
+            new.pop(table)
+        section = new.get(table)
+        if isinstance(section, dict):
+            for key in keys:
+                section.pop(key, None)
+        own = mine.get(table) if isinstance(mine.get(table), dict) else {}
+        for key in keys:
+            if key in own:
+                new.setdefault(table, {})[key] = own[key]
+    return _dump_toml(new)
 
 
 def restore(config: Config, archive: str | Path) -> list[str]:

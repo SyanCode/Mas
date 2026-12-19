@@ -2423,5 +2423,8 @@
   "Use the full key": "Usar la clave completa",
   "Limit it to this site": "Limitarla a este sitio",
   "Only an administrator can choose another folder.": "Solo un administrador puede elegir otra carpeta.",
-  "In automatic mode the robot commits texts, styles and pictures and deploys alone; a change of code or markup, and a fix that cuts something off, still waits for your click (the robot reads pages and logs that others write). Mas checks nginx, health-checks each release and rolls back by itself.": "En modo automático, el robot hace commit solo de textos, estilos e imágenes y despliega; un cambio de código o de marcado, y una corrección que corta algo, siguen esperando tu clic (el robot lee páginas y registros que escriben otros). Mas comprueba nginx, verifica la salud de cada versión y vuelve atrás por sí solo."
+  "In automatic mode the robot commits texts, styles and pictures and deploys alone; a change of code or markup, and a fix that cuts something off, still waits for your click (the robot reads pages and logs that others write). Mas checks nginx, health-checks each release and rolls back by itself.": "En modo automático, el robot hace commit solo de textos, estilos e imágenes y despliega; un cambio de código o de marcado, y una corrección que corta algo, siguen esperando tu clic (el robot lee páginas y registros que escriben otros). Mas comprueba nginx, verifica la salud de cada versión y vuelve atrás por sí solo.",
+  "Make a new recovery key? The next copies use it; the copies already sent still open only with the current key, so keep that one too.": "¿Crear una nueva clave de recuperación? Las próximas copias la usarán; las ya enviadas solo se abren con la clave actual, guárdala también.",
+  "New recovery key made: write it down.": "Nueva clave de recuperación creada: anótala.",
+  "Replace the key": "Reemplazar la clave"
 }

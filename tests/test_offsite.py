@@ -266,6 +266,21 @@ def test_the_last_copy_is_read_back_decrypted_and_checked(tmp_path, monkeypatch)
     store[new_url] = good
     assert client.post("/api/self-backup/remote/verify", headers=h).status_code == 200
 
+    # a new recovery key: the copy made with the old one still reads back, the next one uses the new key
+    before = client.post("/api/self-backup/remote/key", headers=h).json()["key"]
+    rotated = client.post("/api/self-backup/remote/key/rotate", headers=h).json()
+    assert rotated["key"] != before and not rotated["key_seen"]
+    assert rotated["key_fingerprint"] == sealedfile.fingerprint(rotated["key"])
+    assert client.post("/api/self-backup/remote/verify", headers=h).status_code == 200  # the old copy, old key
+    latest = selfbackup.create(source, tmp_path / "out", now=timemod.time() + 7200)
+    off.upload(latest)
+    (latest_url,) = [u for u in store if u.endswith(latest.name + ".enc")]
+    plain = tmp_path / "latest.tar.gz"
+    (tmp_path / "latest.enc").write_bytes(store[latest_url])
+    sealedfile.decrypt_file(tmp_path / "latest.enc", plain, rotated["key"])
+    with pytest.raises(sealedfile.SealError):
+        sealedfile.decrypt_file(tmp_path / "latest.enc", tmp_path / "x.tar.gz", before)
+
 
 def test_the_storage_cannot_redirect_or_flood_mas(tmp_path):
     import urllib.request

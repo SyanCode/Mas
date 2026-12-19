@@ -759,6 +759,18 @@ function RemoteCopy() {
       setError((err as ApiError).detail);
     }
   }
+  async function rotateKey() {
+    if (!window.confirm(t("Make a new recovery key? The next copies use it; the copies already sent still open only with the current key, so keep that one too."))) return;
+    setError(""); setMsg("");
+    try {
+      const shown = await api<Remote & { key: string }>("/self-backup/remote/key/rotate", { method: "POST" });
+      setKey(shown.key);
+      setR({ ...r!, key_fingerprint: shown.key_fingerprint, key_seen: false });
+      setMsg(t("New recovery key made: write it down."));
+    } catch (err) {
+      setError((err as ApiError).detail);
+    }
+  }
   async function verify() {
     setError(""); setMsg(""); setChecking(true);
     try {
@@ -807,6 +819,7 @@ function RemoteCopy() {
               {key
                 ? <CopyCode text={key} />
                 : <Button type="button" onClick={showKey}>{t("Show the recovery key")}</Button>}
+              <Button type="button" variant="ghost" onClick={rotateKey}>{t("Replace the key")}</Button>
             </div>
           )}
           {r.verified && (

@@ -146,6 +146,13 @@ def test_cli_restores_an_encrypted_remote_copy(tmp_path, monkeypatch):
     out = tmp_path / "plain.tar.gz"
     assert run.invoke(app, ["backup", "decrypt", str(copy), "-o", str(out), "--key", key]).exit_code == 0
     assert out.read_bytes() == archive.read_bytes()
+    # an older genuine copy put under a newer name in the bucket: flagged, nothing changed without --force
+    renamed = tmp_path / "mas-29991231-235959.tar.gz.enc"
+    renamed.write_bytes(copy.read_bytes())
+    Database(db_path).set_setting("hello", "changed")
+    swapped = run.invoke(app, [*base, "backup", "restore", str(renamed), "--yes", "--key", key])
+    assert swapped.exit_code != 0 and "older copy put in its place" in swapped.output.replace("\n", " ")
+    assert Database(db_path).get_setting("hello") == "changed"
 
 
 def test_a_backup_that_does_not_read_back_never_replaces_the_good_ones(cfg, monkeypatch):

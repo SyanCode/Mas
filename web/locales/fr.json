@@ -2427,5 +2427,8 @@
   "Use the full key": "Utiliser la clé complète",
   "Limit it to this site": "La limiter à ce site",
   "Only an administrator can choose another folder.": "Seul un administrateur peut choisir un autre dossier.",
-  "In automatic mode the robot commits texts, styles and pictures and deploys alone; a change of code or markup, and a fix that cuts something off, still waits for your click (the robot reads pages and logs that others write). Mas checks nginx, health-checks each release and rolls back by itself.": "En mode automatique, le robot committe seul les textes, les styles et les images, puis déploie ; une modification de code ou de balisage, et un correctif qui coupe quelque chose, attendent toujours votre clic (le robot lit des pages et des journaux écrits par d'autres). Mas vérifie nginx, contrôle la santé de chaque version et revient en arrière tout seul."
+  "In automatic mode the robot commits texts, styles and pictures and deploys alone; a change of code or markup, and a fix that cuts something off, still waits for your click (the robot reads pages and logs that others write). Mas checks nginx, health-checks each release and rolls back by itself.": "En mode automatique, le robot committe seul les textes, les styles et les images, puis déploie ; une modification de code ou de balisage, et un correctif qui coupe quelque chose, attendent toujours votre clic (le robot lit des pages et des journaux écrits par d'autres). Mas vérifie nginx, contrôle la santé de chaque version et revient en arrière tout seul.",
+  "Make a new recovery key? The next copies use it; the copies already sent still open only with the current key, so keep that one too.": "Créer une nouvelle clé de récupération ? Les prochaines copies l'utiliseront ; celles déjà envoyées ne s'ouvrent qu'avec la clé actuelle, gardez-la aussi.",
+  "New recovery key made: write it down.": "Nouvelle clé de récupération créée : notez-la.",
+  "Replace the key": "Remplacer la clé"
 }

@@ -179,6 +179,22 @@ class Offsite:
         self.db.set_setting(SETTING, json.dumps(raw))
         return key
 
+    def rotate_key(self) -> str:
+        """A new recovery key for the copies sent from now on (a key that was seen by someone who should not keep
+        it: a former administrator, a leaked note). The copies already sent stay readable with the key they were
+        made with: Mas keeps the previous keys to read them back, the person keeps the old note for them."""
+        raw = json.loads(self.db.get_setting(SETTING) or "null") or {}
+        old = ([raw["key_sealed"]] if raw.get("key_sealed") else []) + list(raw.get("old_keys_sealed") or [])
+        raw["key_sealed"], raw["key_seen"] = self.notifier._seal(sealedfile.new_key()), False
+        raw["old_keys_sealed"] = old[:10]
+        self.db.set_setting(SETTING, json.dumps(raw))
+        return self.notifier._open(raw["key_sealed"])
+
+    def _keys(self) -> list[str]:
+        """The current recovery key, then the earlier ones (newest first)."""
+        raw = json.loads(self.db.get_setting(SETTING) or "null") or {}
+        return [self._key(), *(self.notifier._open(k) for k in raw.get("old_keys_sealed") or [])]
+
     # -- sending ---------------------------------------------------------------------------------------------
 
     def _send(self, method: str, url: str, data: bytes, cfg: dict, now: datetime | None = None,
@@ -357,7 +373,13 @@ class Offsite:
         with open(sealed, "wb") as out:
             self._send("GET", self._url(cfg, key), b"", cfg, sink=out, limit=limit)
         try:
-            sealedfile.decrypt_file(sealed, plain, self._key())
+            for i, candidate in enumerate(self._keys()):
+                try:
+                    sealedfile.decrypt_file(sealed, plain, candidate)
+                    break
+                except sealedfile.SealError:
+                    if i == len(self._keys()) - 1:
+                        raise
         except sealedfile.SealError as exc:
             raise OffsiteError(str(exc)) from None
         finally:
