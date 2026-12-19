@@ -275,7 +275,7 @@ def test_through_mcp(env):
 
         res, text = tool(live, "plan_app", {"repo": "SyanCode/Indiepolis", "branch": "main",
                                             "app_id": "indiepolis", "domain": "indiepolis.com"})
-        assert not res.get("isError") and '"can_create": true' in text
+        assert not res.get("isError") and json.loads(text)["can_create"] is True
         res, text = tool(live, "create_app", {"repo": "SyanCode/Indiepolis", "branch": "main",
                                               "app_id": "indiepolis", "domain": "indiepolis.com"})
         assert not res.get("isError") and "waiting_for_variables" in text

@@ -20,7 +20,7 @@ log "Debian $(cat /etc/debian_version), $(python3 -V)"
 
 log "Packages: python3-venv, nginx"
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends python3 python3-venv python3-pip nginx git ca-certificates >/dev/null
+apt-get install -y -qq --no-install-recommends python3 python3-venv python3-pip nginx git curl ca-certificates >/dev/null
 
 log "Installing Mas in a venv from a copy of the sources (the mount is read-only)"
 mkdir "$WORK/src"
@@ -96,6 +96,42 @@ code() { curl -s -o /dev/null -w "%{http_code}" --interface "$1" -H "Host: pr1.d
 [ "$(code 127.0.0.1 /.git/config)" = 403 ] || die "dot files must stay refused for everyone"
 curl -s -I --interface 127.0.0.2 -H "Host: pr1.demo.example.com" http://127.0.0.1/ | grep -qi "x-robots-tag: noindex" || die "no noindex header"
 nginx -s stop
+
+log "Links in a release: an app swapping its served folder for a link to / gets nothing outside its own files"
+id mas-linktest >/dev/null 2>&1 || useradd -r mas-linktest
+APP=/srv/mas/apps/linktest
+mkdir -p "$APP/releases/r1/public" "$APP/releases/r1/assets" /srv/mas/apps/other/releases/r9
+echo "home" > "$APP/releases/r1/public/index.html"
+echo "img" > "$APP/releases/r1/assets/a.txt"
+ln -s ../assets "$APP/releases/r1/public/img"
+echo "SECRET" > /srv/mas/apps/other/releases/r9/db.txt
+chown -R -h mas-linktest:www-data "$APP/releases/r1"
+chmod 750 "$APP/releases/r1"
+chown -R root:www-data /srv/mas/apps/other/releases/r9
+chmod 750 /srv/mas/apps/other/releases/r9
+ln -sfn "$APP/releases/r1" "$APP/current"
+"$WORK/venv/bin/python" - "$APP" <<'PY'
+import sys
+from pathlib import Path
+from mas import templates
+app = sys.argv[1]
+body = templates.static_body(f"{app}/current/public", f"{app}/current")
+text = templates.vhost("linktest", "links.example.com", body, False).replace("    listen [::]:80;\n", "")
+Path("/etc/nginx/sites-enabled/linktest.conf").write_text(text)
+PY
+nginx -t
+nginx
+sleep 1
+get() { curl -s -o /dev/null -w "%{http_code}" -H "Host: links.example.com" "http://127.0.0.1$1"; }
+[ "$(get /index.html)" = 200 ] || die "the site itself is not served"
+[ "$(get /img/a.txt)" = 200 ] || die "a link to the app's own files must work"
+mv "$APP/releases/r1/public" "$APP/releases/r1/public.old"
+ln -s / "$APP/releases/r1/public"
+chown -h mas-linktest "$APP/releases/r1/public"
+[ "$(get /etc/hostname)" != 200 ] || die "the served folder swapped for a link to / exposes the server"
+[ "$(get /srv/mas/apps/other/releases/r9/db.txt)" != 200 ] || die "another app's files are served"
+nginx -s stop
+rm -f /etc/nginx/sites-enabled/linktest.conf
 
 log "mas doctor: the health checks run on this nginx without failing (no systemd in a container, so no reload test)"
 "$MAS" doctor --no-dns >/dev/null || "$MAS" doctor >/dev/null || die "mas doctor failed"
