@@ -132,6 +132,26 @@ def preview_access(db: Database, app: dict) -> list[str] | None:
     return [str(n) for n in raw.get("allow", [])]
 
 
+# Read by root's own programs (runuser, and the libraries it loads) before any switch to the app's user: an app
+# variable such as PATH=bin:/usr/bin with a bin/runuser in the repository, or LD_PRELOAD=./x.so, would run the
+# repository's code as root. These never reach a root process: they are set after the switch (`env K=V`).
+ROOT_UNSAFE_ENV = re.compile(r"^(PATH|LD_\w+|GCONV_PATH|GETCONF_DIR|HOSTALIASES|LOCALDOMAIN|LOCPATH|MALLOC_\w+|"
+                             r"NIS_PATH|NLSPATH|RESOLV_HOST_CONF|RES_OPTIONS|TZDIR|GLIBC_TUNABLES|BASH_ENV|ENV|IFS|"
+                             r"SHELLOPTS|BASHOPTS|PS4|PYTHON\w*|PERL5\w*|PERLLIB|RUBY\w*|NODE_OPTIONS)$")
+
+
+def as_user(argv: list[str], user: str | None, env: dict, tool_path: str) -> tuple[list[str], dict]:
+    """(argv, env) to run argv as user (None: as is, no switch) with the app's variables, none of which can steer
+    a root process: root gets Mas's own PATH and no loader variable; those the app set are applied after the
+    switch, by `env` running as the user."""
+    safe = {k: v for k, v in env.items() if not ROOT_UNSAFE_ENV.match(k)}
+    moved = [f"{k}={v}" for k, v in env.items() if ROOT_UNSAFE_ENV.match(k)]
+    safe["PATH"] = tool_path
+    if user is None:
+        return argv, safe  # nothing switches: the unsafe ones are dropped (this process is not the app's)
+    return ["runuser", "-u", user, "--", *(["env", *moved] if moved else []), *argv], safe
+
+
 def app_paths(config: Config, app_id: str) -> AppPaths:
     base = f"{config.apps_dir.rstrip('/')}/{app_id}"
     return AppPaths(base, f"{base}/releases", f"{base}/current", f"{base}/.home")
@@ -696,9 +716,8 @@ class Deployer:
 
     def _cmd(self, rlog: ReleaseLog, argv: list[str], cwd: str | None = None, env: dict | None = None,
              user: str | None = None, timeout: float = 1800, check: bool = True) -> int:
-        full_env = {"PATH": self._tool_path(), "LANG": "C.UTF-8", "CI": "1", "HOME": "/root", **(env or {})}
-        if user and user != "root":
-            argv = ["runuser", "-u", user, "--", *argv]
+        argv, full_env = as_user(argv, user if user and user != "root" else None,
+                                 {"LANG": "C.UTF-8", "CI": "1", "HOME": "/root", **(env or {})}, self._tool_path())
         rlog.line("$ " + " ".join(argv))
         rc = self.host.stream(argv, rlog.line, cwd=cwd, env=full_env, timeout=timeout)
         if rc is None:
@@ -729,13 +748,11 @@ class Deployer:
                 text = text.replace(value, "***")
             on_line(text)
 
-        env = {"PATH": self._tool_path(), "LANG": "C.UTF-8", **env_vars, "HOME": self._r(paths.home),
-               "MAS_APP": app["id"], "MAS_JOB": job["name"]}
+        env = {"LANG": "C.UTF-8", **env_vars, "HOME": self._r(paths.home), "MAS_APP": app["id"], "MAS_JOB": job["name"]}
         if app.get("port"):
             env.setdefault("PORT", str(app["port"]))
-        argv = ["sh", "-c", job["command"]]
-        if self.host.euid == 0:
-            argv = ["runuser", "-u", app_user(app["id"]), "--", *argv]
+        argv, env = as_user(["sh", "-c", job["command"]], app_user(app["id"]) if self.host.euid == 0 else None,
+                            env, self._tool_path())
         rc = self.host.stream(argv, emit, cwd=paths.current, env=env, timeout=timeout)
         if rc is None:
             emit("[mas] runuser or sh not found")
@@ -867,9 +884,7 @@ class Deployer:
             parent = os.path.realpath(self._r(str(PurePosixPath(here).parent)))
             if parent != inside and not parent.startswith(inside + os.sep):
                 raise DeployError(f"kept folder {d}: the repository makes it lead outside the release (a symlink?)")
-            parts = PurePosixPath(d).parts[:-1]
-            for i in range(len(parts) + 1):  # root's folders, open to nginx (mas.service has UMask=0077)
-                self._mkdir_public("/".join([root, *parts[:i]]))
+            self.root_folders(root, PurePosixPath(d).parts[:-1])
             real_kept, real_here = Path(self._r(kept)), Path(self._r(here))
             if real_kept.is_symlink():
                 raise DeployError(f"kept folder {d}: {kept} is a link, not a folder: check it")
@@ -898,6 +913,31 @@ class Deployer:
                     rlog.line(f"SELinux: {problem}")
         for problem in selinux.relabel(self.host, self._r(root)):
             rlog.line(f"SELinux: {problem}")
+
+    def root_folders(self, root: str, parts: tuple[str, ...]) -> None:
+        """root (shared/) and the folders parts under it: made if missing, root's, 755 (open to nginx; mas.service
+        has UMask=0077). Opened one by one from root without following a link, and changed through their
+        descriptor: a folder the app owned before (an earlier kept folder) cannot lead root's chown elsewhere."""
+        self._mkdir_public(root)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+        fds = [os.open(self._r(root), flags)]
+        try:
+            for part in ("", *parts):
+                if part:
+                    try:
+                        os.mkdir(part, 0o755, dir_fd=fds[-1])
+                    except FileExistsError:
+                        pass
+                    try:
+                        fds.append(os.open(part, flags, dir_fd=fds[-1]))
+                    except OSError as exc:
+                        raise DeployError(f"{root}/{'/'.join(parts)}: {part} is a link or not a folder ({exc.strerror})") from None
+                if self.host.euid == 0:
+                    os.fchown(fds[-1], 0, 0)
+                os.fchmod(fds[-1], 0o755)
+        finally:
+            for fd in fds:
+                os.close(fd)
 
     def _mkdir_public(self, path: str) -> None:
         self.host.makedirs(path)

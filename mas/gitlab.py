@@ -617,6 +617,8 @@ class Mirror:
                        "+refs/heads/*:refs/github/heads/*", "+refs/tags/*:refs/github/tags/*"],
                       git_auth_env(gh.token(installation)), say)
             before, after = self._refs(bare, "refs/heads/"), self._refs(bare, "refs/github/heads/")
+            # a GitHub branch named like a kept copy would overwrite it: those are GitLab's own, never mirrored
+            after = {b: sha for b, sha in after.items() if not b.startswith(KEPT)}
             stamp = time.strftime("%Y%m%d-%H%M%S")
             for branch, old in before.items():
                 if branch.startswith(KEPT) or after.get(branch) == old:
@@ -626,11 +628,11 @@ class Mirror:
                     self._git([*git, "update-ref", f"refs/heads/{KEPT}{branch}/{stamp}", old], {}, say)
                     say(f"{branch}: {'removed' if new is None else 'rewritten'} on GitHub, the GitLab version is kept "
                         f"as {KEPT}{branch}/{stamp}")
-            for branch, new in after.items():
-                self._git([*git, "update-ref", f"refs/heads/{branch}", new], {}, say)
-            for branch in before:
+            for branch in before:  # removals first: GitHub's a/b can only be made once a is gone
                 if not branch.startswith(KEPT) and branch not in after:
                     self._git([*git, "update-ref", "-d", f"refs/heads/{branch}"], {}, say)
+            for branch, new in after.items():
+                self._git([*git, "update-ref", f"refs/heads/{branch}", new], {}, say)
             self._git([*git, "push", "--prune", "--quiet", target, "+refs/heads/*:refs/heads/*"], gl_env, say)
             try:  # new tags only: one that moved on GitHub keeps its GitLab version
                 self._git([*git, "push", "--quiet", target, "refs/github/tags/*:refs/tags/*"], gl_env, say)

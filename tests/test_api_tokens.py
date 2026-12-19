@@ -362,6 +362,8 @@ def test_routes_refused_in_their_handler_really_refuse_tokens(env):
     assert client.put("/api/apps/shop/maintenance", headers=h, json={"page": "promo"}).status_code == 403
     # freeing disk space deletes old system logs: not with a token
     assert client.post("/api/health/fix", headers=h, json={"action": "disk-cleanup", "target": "/"}).status_code == 403
+    # opening the firewall for a service's ports: a person only (the rule would outlive the service)
+    assert client.post("/api/health/fix", headers=h, json={"action": "firewall-open-ports", "target": "shop"}).status_code == 403
     # restoring a kept folder replaces a live app's uploads and databases
     assert client.post("/api/apps/shop/persistent/backups/shop-20260101-030000.tar.gz/restore",
                        headers=h).status_code == 403

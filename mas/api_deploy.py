@@ -277,7 +277,10 @@ def register(
         """Apply the fix of a reported problem (never a command sent by the browser)."""
         # disk-cleanup also deletes old system logs: an app filling the disk on purpose must not let its token
         # erase the history of what it did
-        if s.token_id is not None and ((ACTIONS.get(body.action) or {}).get("danger") or body.action == "disk-cleanup"):
+        # firewall-open-ports: a token could publish any free port through a service, open it, remove the service:
+        # the rule stays. A person opens the firewall.
+        if s.token_id is not None and ((ACTIONS.get(body.action) or {}).get("danger")
+                                       or body.action in ("disk-cleanup", "firewall-open-ports")):
             # deleting a certificate, restarting every site, locking root out of SSH or revoking tokens: a person
             # confirms these in the dashboard (an agent can be steered by text it reads in logs or pages)
             raise HTTPException(403, "this fix is applied from the dashboard, never with an API token")

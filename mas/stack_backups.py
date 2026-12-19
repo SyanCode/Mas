@@ -42,6 +42,7 @@ class StackBackups:
     checks_key = CHECKS
     label = "stack"  # the audit names: stack-backup, stack-restore, stack-verify
     errors: tuple = (BackupError, StackError)
+    allow_devices = True  # a container's data may hold device nodes; an app's kept folder never does
 
     def __init__(self, stacks: StackManager, keep: int = 7) -> None:
         self.stacks, self.host, self.db = stacks, stacks.host, stacks.db
@@ -103,6 +104,12 @@ class StackBackups:
                     if any(parts[:i] in links for i in range(1, len(parts))):
                         # written through a link the archive made: it would land wherever the link points
                         raise BackupError(f"entry through a link {member.name[:200]!r}")
+                    if member.islnk():  # a hard link is made to another entry of the archive, nothing else
+                        target = PurePosixPath(member.linkname).parts
+                        if not target or target[0] != "data" or ".." in target or member.linkname.startswith("/"):
+                            raise BackupError(f"hard link outside the backup {member.name[:200]!r}")
+                    if (member.ischr() or member.isblk()) and not self.allow_devices:
+                        raise BackupError(f"device file {member.name[:200]!r}")
                     if member.issym() or member.islnk():
                         links.add(parts)
                     seen_data = True

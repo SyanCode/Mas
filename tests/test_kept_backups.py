@@ -104,7 +104,9 @@ def test_restore_keeps_the_current_folder_aside(tmp_path):
     assert not host.exists("/srv/mas/apps/web/shared/public/uploads/new.png")
     assert host.read_text("/srv/mas/apps/web/shared.before-restore/public/uploads/new.png") == "new"
     assert any(a[:3] == ["chown", "-R", "-h"] and a[-1].endswith("shared/public/uploads") for a in ran)
-    assert any(a[:2] == ["chmod", "755"] and a[-1].endswith("shared/public") for a in ran)  # root's folder above
+    import stat as _stat
+    above = host.real("/srv/mas/apps/web/shared/public").stat()
+    assert _stat.S_IMODE(above.st_mode) == 0o755 and above.st_uid == 0  # root's folder above
     backups.restore("web", name)  # a second restore never deletes the first copy put aside
     asides = sorted(p.name for p in host.real("/srv/mas/apps/web").iterdir() if p.name.startswith("shared.before"))
     assert len(asides) == 2
@@ -187,3 +189,57 @@ def test_an_archive_writing_through_its_own_link_is_refused(tmp_path):
         tar.addfile(info, io.BytesIO(b"x"))
     check = backups.verify("web", bad.name)
     assert not check["ok"] and "through a link" in check["error"]
+
+
+def test_what_the_app_plants_in_its_folder_never_reaches_root(tmp_path):
+    """A FIFO does not hang the copy, a link is kept as a link (never read through), only regular files are read."""
+    import os
+    import threading
+    host, _db, backups, _ran = make(tmp_path, database=False)
+    shared = host.real("/srv/mas/apps/web/shared")
+    secret = tmp_path / "root-secret"
+    secret.write_text("root:$6$hash")
+    os.mkfifo(shared / "data" / "pipe")
+    os.symlink(secret, shared / "data" / "app.db")  # named like a database, leads to a root file
+    os.symlink(tmp_path, shared / "data" / "outside")  # a folder outside
+    done = []
+    worker = threading.Thread(target=lambda: done.append(backups.backup("web")), daemon=True)
+    worker.start()
+    worker.join(20)
+    assert done, "the copy hung"
+    assert not backups.has_database("web")
+    with tarfile.open(backups.dir("web") / done[0]) as tar:
+        members = {m.name: m for m in tar.getmembers()}
+        assert "data/data/pipe" not in members
+        assert members["data/data/app.db"].issym() and members["data/data/app.db"].linkname == str(secret)
+        assert members["data/data/outside"].issym()
+        assert not any("root-secret" in n for n in members)
+        for m in members.values():
+            if m.isfile():
+                assert b"root:" not in tar.extractfile(m).read()
+    assert backups.verify("web", done[0])["ok"]
+
+
+def test_a_hard_link_or_a_device_in_an_archive_is_refused(tmp_path):
+    _host, _db, backups, _ran = make(tmp_path, database=False)
+    folder = backups.dir("web")
+    folder.mkdir(parents=True)
+    for n, member in ((1, ("data/x", tarfile.LNKTYPE, "/etc/shadow")), (2, ("data/sda", tarfile.BLKTYPE, ""))):
+        bad = folder / f"web-2026120{n}-030000.tar.gz"
+        with tarfile.open(bad, "w:gz") as tar:
+            info = tarfile.TarInfo(member[0])
+            info.type, info.linkname = member[1], member[2]
+            tar.addfile(info)
+        assert not backups.verify("web", bad.name)["ok"]
+
+
+def test_another_users_file_hard_linked_in_is_left_out(tmp_path):
+    import os
+    host, _db, backups, _ran = make(tmp_path, database=False)
+    secret = host.real("/srv/mas/apps/web/shadow-copy")
+    secret.write_text("root:$6$hash")
+    os.link(secret, host.real("/srv/mas/apps/web/shared/data/linked"))  # nlink 2, owned by root
+    host.user_ids = lambda name: (4242, 4242)  # the app's uid
+    name = backups.backup("web")
+    with tarfile.open(backups.dir("web") / name) as tar:
+        assert "data/data/linked" not in tar.getnames()

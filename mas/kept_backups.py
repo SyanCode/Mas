@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 import tarfile
 import threading
 from datetime import datetime
@@ -34,6 +35,7 @@ class KeptBackups(StackBackups):
     checks_key = CHECKS
     label = "kept"
     errors = (BackupError, DeployError)
+    allow_devices = False
 
     def __init__(self, deployer: Deployer, keep: int = 7) -> None:
         self.deployer, self.host, self.db = deployer, deployer.host, deployer.db
@@ -60,22 +62,48 @@ class KeptBackups(StackBackups):
 
     # -- the app around the copy -----------------------------------------------------------------
 
+    @staticmethod
+    def _walk(source: Path):
+        """Every entry under source as (path inside, its lstat, the fd of its folder), through folder descriptors:
+        the app owns these files and may swap one for a link while root reads, so nothing is opened by path and
+        no link is followed (os.fwalk with follow_symlinks=False)."""
+        for top, dirs, files, dir_fd in os.fwalk(source, follow_symlinks=False):
+            rel = os.path.relpath(top, source)
+            for name in sorted(dirs) + sorted(files):
+                try:
+                    st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                except OSError:
+                    continue  # gone since listed
+                yield (name if rel == "." else f"{rel}/{name}"), st, dir_fd, name
+
+    @staticmethod
+    def _open_regular(name: str, dir_fd: int):
+        """A regular file opened without following a link nor blocking (a FIFO would hang root), or None."""
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0), dir_fd=dir_fd)
+        except OSError:
+            return None
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+        return os.fdopen(fd, "rb")
+
     def has_database(self, app_id: str) -> bool:
         """A SQLite file (or its write-ahead log) among the kept files."""
         seen = 0
-        for top, _dirs, files in os.walk(self.host.real(self.shared(app_id))):
-            for f in files:
-                seen += 1
-                if seen > SCAN_LIMIT:
-                    return True  # too many to look at: stop the app, to be safe
-                if f.endswith(("-wal", "-journal")):
-                    return True
-                try:
-                    with open(os.path.join(top, f), "rb") as fh:
-                        if fh.read(16) == SQLITE_MAGIC:
-                            return True
-                except OSError:
-                    continue
+        for path, st, dir_fd, name in self._walk(Path(self.host.real(self.shared(app_id)))):
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            seen += 1
+            if seen > SCAN_LIMIT:
+                return True  # too many to look at: stop the app, to be safe
+            if name.endswith(("-wal", "-journal")):
+                return True
+            fh = self._open_regular(name, dir_fd)
+            if fh is not None:
+                with fh:
+                    if fh.read(16) == SQLITE_MAGIC:
+                        return True
         return False
 
     def _units(self, app: dict) -> list[str]:
@@ -89,11 +117,40 @@ class KeptBackups(StackBackups):
             if res is None or not res.ok:
                 log.warning("%s %s around a backup: %s", op, unit, (res.stderr if res else "missing").strip()[-300:])
 
-    def _pack(self, source: Path, partial: Path) -> None:
-        """tar.gz of source as data/: links kept as links, owners by number (Python's tarfile: no GNU tar needed)."""
+    def _pack(self, source: Path, partial: Path, owner: int | None = None) -> None:
+        """tar.gz of source as data/: folders, regular files and links (kept as links), owners by number. Read
+        through folder descriptors (see _walk): a file swapped for a link to /etc/shadow during the copy is skipped,
+        never read. FIFOs, sockets and devices are left out."""
+        def info(name: str, st: os.stat_result, kind: bytes) -> tarfile.TarInfo:
+            t = tarfile.TarInfo(name)
+            t.type, t.mode, t.uid, t.gid = kind, stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid
+            t.mtime, t.uname, t.gname = int(st.st_mtime), "", ""
+            return t
         try:
-            with tarfile.open(partial, "w:gz", compresslevel=6) as tar:
-                tar.add(source, arcname="data", recursive=True)
+            with tarfile.open(partial, "w:gz", compresslevel=6, format=tarfile.PAX_FORMAT) as tar:
+                tar.addfile(info("data", os.lstat(source), tarfile.DIRTYPE))
+                for rel, st, dir_fd, name in self._walk(source):
+                    arc = f"data/{rel}"
+                    if stat.S_ISDIR(st.st_mode):
+                        tar.addfile(info(arc, st, tarfile.DIRTYPE))
+                    elif stat.S_ISLNK(st.st_mode):
+                        t = info(arc, st, tarfile.SYMTYPE)
+                        try:
+                            t.linkname = os.readlink(name, dir_fd=dir_fd)
+                        except OSError:
+                            continue
+                        tar.addfile(t)
+                    elif stat.S_ISREG(st.st_mode):
+                        if st.st_nlink > 1 and owner is not None and st.st_uid != owner:
+                            continue  # another user's file linked in (fs.protected_hardlinks=0): not the app's to keep
+                        fh = self._open_regular(name, dir_fd)
+                        if fh is None:
+                            continue
+                        with fh:
+                            st = os.fstat(fh.fileno())  # what is read: this very file
+                            t = info(arc, st, tarfile.REGTYPE)
+                            t.size = st.st_size
+                            tar.addfile(t, fh)
         except (OSError, tarfile.TarError) as exc:
             raise BackupError(f"copy failed: {exc}"[:500]) from None
 
@@ -114,15 +171,17 @@ class KeptBackups(StackBackups):
                 left.unlink(missing_ok=True)
             partial = target / f".{name}.partial"
             stopped = self._units(app) if self.has_database(app_id) else []
+            ids = self.host.user_ids(app_user(app_id))
+            owner = ids[0] if ids else None
             try:
                 self._control(stopped, "stop")
                 try:
-                    self._pack(source, partial)
+                    self._pack(source, partial, owner)
                 except BackupError:
                     if stopped:
                         raise
                     partial.unlink(missing_ok=True)
-                    self._pack(source, partial)  # a file changed size while read (an upload): once more
+                    self._pack(source, partial, owner)  # a file changed size while read (an upload): once more
                 os.replace(partial, target / name)
             except (BackupError, OSError):
                 partial.unlink(missing_ok=True)
@@ -177,17 +236,12 @@ class KeptBackups(StackBackups):
         served = ServiceType(app["type"]) in (ServiceType.STATIC, ServiceType.PHP)
         group = (self.deployer.web_group() or user) if served else user
         real = self.host.real(shared)
-        self.host.run(["chown", "-h", "root:root", str(real)])
-        self.host.run(["chmod", "755", str(real)])
         for d in self.deployer.persistent_dirs(app["id"]):
             kept = Path(real) / d
-            for parent in list(kept.relative_to(real).parents)[:-1]:  # public/ of public/uploads: root's, as a deploy makes it
-                folder = Path(real) / parent
-                if folder.is_dir() and not folder.is_symlink():
-                    self.host.run(["chown", "-h", "root:root", str(folder)])
-                    self.host.run(["chmod", "755", str(folder)])
-            if kept.is_dir() and not kept.is_symlink():
-                self.host.run(["chown", "-R", "-h", f"{user}:{group}", str(kept)], timeout=3600)
+            # shared/ and the folders above d back to root, opened without following a link (deploy.root_folders)
+            self.deployer.root_folders(shared, tuple(Path(d).parts[:-1]))
+            if kept.is_dir() and not kept.is_symlink():  # its parent is root's now: it cannot be swapped any more
+                self.host.run(["chown", "-R", "-h", "-P", f"{user}:{group}", str(kept)], timeout=3600)
                 self.host.run(["chmod", "750", str(kept)])
 
     def auto_backup(self, now: datetime | None = None) -> list[str]:

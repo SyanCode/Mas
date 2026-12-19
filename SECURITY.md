@@ -967,3 +967,18 @@ Found by an internal review and fixed:
     confirmation (409 first), the project another app deploys from is refused, a branch GitHub rewrote or deleted
     keeps its GitLab version under `mas-kept/`, and tags are never forced nor removed: a force push on a compromised
     GitHub account no longer erases the copy.
+  - **App variables and root (fixed December 2026, high)**: the app's variables used to be in the environment of
+    the root process that runs `runuser` for its builds and scheduled jobs. A repository suggesting
+    `PATH=bin:/usr/bin` (with its own `bin/runuser`) or `LD_PRELOAD=./x.so` ran its code as root (reproduced, then
+    fixed). Root processes now always get Mas's own `PATH` and no loader, shell or interpreter start-up variable
+    (`LD_*`, `GCONV_PATH`, `NODE_OPTIONS`, `PYTHON*`…); those the app sets are applied after the switch to its user
+    (`runuser -u mas-<app> -- env K=V …`), so the app still gets them.
+  - **Kept folders against the app's own files**: root reads them through folder descriptors without following a
+    link (`os.fwalk`, `O_NOFOLLOW`, `O_NONBLOCK`): a file swapped for a link to `/etc/shadow` during the nightly
+    copy is never read, a FIFO cannot hang Mas, a file of another user hard-linked in is left out. The folders
+    above a kept folder are opened one by one from `shared/` without following links and given back to root
+    through their descriptor, at each deploy and restore. A backup with a hard link outside itself or a device file
+    is refused before any unpacking.
+  - **GitLab mirror**: a GitHub branch named `mas-kept/…` is ignored (it would replace a kept copy); removed
+    branches go first, so `a` becoming `a/b` on GitHub no longer stops the sync. Opening a service's ports in the
+    firewall is a person's decision (403 to API tokens): the rule outlives the service.

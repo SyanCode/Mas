@@ -102,3 +102,34 @@ def test_the_dashboard_chooses_them(tmp_path):
     client.cookies.clear()
     assert client.put("/api/apps/web/persistent", json={"dirs": ["data"]},
                       headers={"Authorization": f"Bearer {token}"}).status_code == 403
+
+
+def test_a_link_planted_above_a_kept_folder_is_refused(tmp_path):
+    """An earlier kept folder (data) belongs to the app: if data/x/uploads is kept later, the app may have made
+    data/x a link to another app's folder. Root never follows it, and data goes back to root."""
+    host, deployer, ran, paths, rlog = make(tmp_path)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "uploads").mkdir()
+    os.chmod(victim, 0o700)
+    host.makedirs(f"{paths.base}/shared/data")
+    os.chmod(host.real(f"{paths.base}/shared/data"), 0o777)  # as the app could leave it
+    os.symlink(victim, host.real(f"{paths.base}/shared/data/x"))
+    with pytest.raises(DeployError, match="link"):
+        deployer.root_folders(f"{paths.base}/shared", ("data", "x"))
+    assert oct(victim.stat().st_mode & 0o777) == "0o700"  # untouched
+    assert oct(host.real(f"{paths.base}/shared/data").stat().st_mode & 0o777) == "0o755"
+
+
+def test_app_variables_never_steer_a_root_process():
+    """PATH=bin:… with a bin/runuser in the repository, or LD_PRELOAD, would run the repository's code as root."""
+    from mas.deploy import as_user
+    env = {"PATH": "bin:/usr/bin", "LD_PRELOAD": "./x.so", "NODE_OPTIONS": "--require ./x.js", "API_KEY": "k"}
+    argv, root_env = as_user(["sh", "-c", "npm run build"], "mas-web", env, "/usr/local/bin:/usr/bin:/bin")
+    assert root_env["PATH"] == "/usr/local/bin:/usr/bin:/bin" and "LD_PRELOAD" not in root_env
+    assert "NODE_OPTIONS" not in root_env and root_env["API_KEY"] == "k"
+    assert argv[:4] == ["runuser", "-u", "mas-web", "--"]
+    assert argv[4:8] == ["env", "PATH=bin:/usr/bin", "LD_PRELOAD=./x.so", "NODE_OPTIONS=--require ./x.js"]
+    assert argv[8:] == ["sh", "-c", "npm run build"]
+    argv, root_env = as_user(["git", "status"], None, env, "/usr/bin")
+    assert argv == ["git", "status"] and "LD_PRELOAD" not in root_env and root_env["PATH"] == "/usr/bin"

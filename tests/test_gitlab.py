@@ -617,6 +617,14 @@ def test_the_mirror_never_loses_what_gitlab_has(tmp_path):
     again = [h for h in git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=lab).splitlines()
              if h.startswith("mas-kept/")]
     assert len(again) == len(kept)
+    # a GitHub branch named like a kept copy never replaces it; a renamed folder of branches (a -> a/b) syncs
+    stamp = sorted(again)[0]
+    git("push", "-q", str(hub), f"main:refs/heads/{stamp}", "main:refs/heads/a", cwd=work)
+    assert mirror.sync(db.get_app("site"))
+    git("push", "-q", str(hub), ":a", "main:refs/heads/a/b", cwd=work)
+    assert mirror.sync(db.get_app("site")), mirror.get("site")
+    assert git("rev-parse", stamp, cwd=lab) == kept[stamp]
+    assert git("rev-parse", "a/b", cwd=lab)
 
 
 def test_mirroring_into_a_project_that_holds_code_asks_first(api, monkeypatch):
