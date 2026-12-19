@@ -762,11 +762,12 @@ On a server where Caddy or Apache already holds ports 80 and 443, `sudo mas fron
   itself, its file kept. Before anything moves, Apache's modules (proxy, proxy_http, proxy_wstunnel, headers, ssl)
   are enabled where the distribution ships them off (`a2enmod` on Debian, Ubuntu and openSUSE; on Arch, whose
   sites live in `/etc/httpd/conf/conf.d` and whose proxy modules are commented out, a `00-mas-modules.conf` loads
-  the missing ones), and a sample site must pass the front server's check.
+  the missing ones; on Alpine, sites go to `/etc/apache2/conf.d`, checked with `httpd -t`, and the proxy modules
+  come with `apk add apache2-proxy`), and a sample site must pass the front server's check.
   `sudo mas front off` gives nginx the web ports back (stop the front server, or move its own sites, so nginx can
   listen there). On Fedora / RHEL / Rocky the welcome server block of `nginx.conf` is commented out (the file
-  before is kept beside it). Checked on Debian 12 with Caddy 2.6 and Apache 2.4, on Rocky Linux 9 with httpd 2.4, and on Arch with
-  Apache 2.4 (modules loaded, the sample accepted, a site served through Apache).
+  before is kept beside it). Checked on Debian 12 with Caddy 2.6 and Apache 2.4, on Rocky Linux 9 with httpd 2.4, and on Arch and
+  Alpine with Apache 2.4 (modules loaded, the sample accepted, a site served through Apache).
 - the Health page watches the front server as it watches nginx: an error when it is stopped, when it no longer
   listens on 80/443, or when its configuration test fails (someone edited the Caddyfile or an Apache site by hand:
   it still runs, but its next reload or restart would take every site down).

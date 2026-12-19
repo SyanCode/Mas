@@ -132,13 +132,16 @@ class Front:
     def prepare(self, server: str, port: int) -> None:
         """Before anything moves: the modules Apache needs are on (Debian, Ubuntu and openSUSE ship them off), and a
         sample site of Mas passes the front server's own check. A refusal here leaves every site where it was."""
-        if server == "apache" and self.host.is_dir("/etc/apache2"):
-            for module in self.APACHE_MODULES:  # one by one: openSUSE's a2enmod takes a single name
-                res = self.host.run(["a2enmod", module], timeout=60)
-                if res is not None and not res.ok and module != "ssl":  # ssl: only once a certificate exists
-                    raise FrontError(f"Apache's module {module} could not be enabled (a2enmod {module}): "
-                                     + ((res.stderr or res.stdout) or "")[-400:])
-        elif server == "apache":  # Fedora / RHEL load them all; Arch ships the proxy ones commented out
+        a2enmod = server == "apache" and self.host.is_dir("/etc/apache2")
+        for module in self.APACHE_MODULES if a2enmod else ():  # one by one: openSUSE's a2enmod takes a single name
+            res = self.host.run(["a2enmod", module], timeout=60)
+            if res is None:  # no a2enmod (Alpine): as on the httpd layouts
+                a2enmod = False
+                break
+            if not res.ok and module != "ssl":  # ssl: only once a certificate exists
+                raise FrontError(f"Apache's module {module} could not be enabled (a2enmod {module}): "
+                                 + ((res.stderr or res.stdout) or "")[-400:])
+        if server == "apache" and not a2enmod:  # Fedora / RHEL load them all; Arch and Alpine ship some off
             self._load_httpd_modules()
         folder = CADDY_DIR if server == "caddy" else self._apache_dir()
         if not folder:
@@ -157,10 +160,13 @@ class Front:
         if not ok:
             hint = ("\nApache's own ssl.conf points to a certificate made at its first start: start it once "
                     "(systemctl start httpd) or run /usr/libexec/httpd-ssl-gencerts, then try again."
-                    if "localhost.crt" in detail else "")
+                    if "localhost.crt" in detail else
+                    "\nApache's proxy modules are missing: on Alpine, apk add apache2-proxy; then try again."
+                    if "ProxyPass" in detail and self.host.is_file("/etc/apache2/httpd.conf") else "")
             raise FrontError(f"{server} refuses the sites Mas would write, nothing was changed:\n{detail}{hint}")
 
-    HTTPD_MODULE_DIRS = ("/etc/httpd/modules", "/usr/lib/httpd/modules", "/usr/lib64/httpd/modules")
+    HTTPD_MODULE_DIRS = ("/etc/httpd/modules", "/usr/lib/httpd/modules", "/usr/lib64/httpd/modules",
+                         "/usr/lib/apache2")  # the last: Alpine
     MODULES_FILE = "00-mas-modules.conf"  # read before the sites of Mas (mas-*.conf) in the same folder
 
     def _load_httpd_modules(self) -> None:
@@ -195,6 +201,8 @@ class Front:
             return "/etc/httpd/conf.d"
         if self.host.is_dir("/etc/httpd/conf/conf.d"):  # Arch: IncludeOptional conf/conf.d/*.conf
             return "/etc/httpd/conf/conf.d"
+        if self.host.is_file("/etc/apache2/httpd.conf") and self.host.is_dir("/etc/apache2/conf.d"):
+            return "/etc/apache2/conf.d"  # Alpine
         return None
 
     def path(self, site_id: str) -> str:
@@ -213,7 +221,7 @@ class Front:
 
     def _test(self, server: str) -> tuple[bool, str]:
         tests = ([["caddy", "validate", "--config", CADDYFILE, "--adapter", "caddyfile"]] if server == "caddy"
-                 else [["apachectl", "configtest"], ["apache2ctl", "configtest"]])
+                 else [["apachectl", "configtest"], ["apache2ctl", "configtest"], ["httpd", "-t"]])  # Alpine: httpd only
         for argv in tests:
             res = self.host.run(argv, timeout=60)
             if res is not None:

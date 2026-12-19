@@ -279,6 +279,32 @@ def test_arch_apache_gets_its_site_folder_and_the_proxy_modules(env):  # noqa: F
     assert "proxy_wstunnel_module" in loaded and "headers_module" not in loaded  # already loaded: not twice
 
 
+def test_alpine_apache_without_a2enmod_nor_apachectl(env):  # noqa: F811
+    """Alpine: sites in /etc/apache2/conf.d, only `httpd` (checked on a real Alpine)."""
+    from mas.host import CommandResult
+    host = env["host"]
+    host.makedirs("/etc/apache2/conf.d")
+    host.write_text("/etc/apache2/httpd.conf", "IncludeOptional /etc/apache2/conf.d/*.conf\n")
+    calls = []
+    real_run = host.run
+
+    def run(argv, **kw):
+        calls.append(argv)
+        if argv[0] in ("a2enmod", "apachectl", "apache2ctl"):
+            return None  # not installed
+        if argv == ["httpd", "-M"]:
+            return CommandResult(0, "".join(f" {m}_module (shared)\n" for m in Front.APACHE_MODULES), "")
+        if argv == ["httpd", "-t"]:
+            return CommandResult(1, "", "Invalid command 'ProxyPass'")
+        return real_run(argv, **kw)
+    host.run = run
+    front = Front(host, env["db"])
+    assert front._apache_dir() == "/etc/apache2/conf.d"
+    with pytest.raises(FrontError, match="apk add apache2-proxy"):
+        front.prepare("apache", 8088)
+    assert ["httpd", "-t"] in calls and not host.exists("/etc/apache2/conf.d/00-mas-modules.conf")
+
+
 ROCKY_NGINX = """user nginx;
 events {
     worker_connections 1024;
