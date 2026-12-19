@@ -1102,7 +1102,8 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
   When one of them must keep ports 80/443, `sudo mas front caddy` (or `apache`) puts nginx behind it: see
   *Behind Caddy or Apache*.
 - Distributions other than Debian/Ubuntu are installed by the same script but tested less. On OpenRC (Alpine), apps run
-  without systemd's sandbox (read-only system, private `/tmp`…), and Mas itself is not sandboxed like `mas.service`
+  without systemd's sandbox (read-only system, private `/tmp`…; only `no_new_privs` is set, where OpenRC knows it,
+  so no setuid program gives an app more rights), and Mas itself is not sandboxed like `mas.service`
   (what it hands to `systemd-run` elsewhere, such as the dashboard update or a swap file, runs directly there). runit, s6 and WSL without systemd are
   not supported.
 - Administrator accounts are created on the server; a lost phone and lost recovery codes need

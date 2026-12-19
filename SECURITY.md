@@ -702,3 +702,6 @@ Found by an internal review and fixed:
   - **Smaller fixes**: AI providers' redirects are never followed (the key is never sent again elsewhere);
     `config.toml` keeps a section's other keys when Mas sets one and is never written over when it does not parse;
     an app named like the start of another (`shop`, `shop-api`) is no longer mistaken for it.
+  - **OpenRC apps get `no_new_privs`** where OpenRC passes it to supervise-daemon (checked on Alpine with OpenRC
+    0.64: the app runs with `NoNewPrivs: 1`): no setuid program (su, sudo, ping) gives an app more rights. An older
+    OpenRC, which would refuse the option and never start the app, does not get it.

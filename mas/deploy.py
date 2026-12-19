@@ -845,7 +845,7 @@ class Deployer:
                     app["id"], app["repo"], app_user(app["id"]), paths.current, shell_env_path(app["id"]), port,
                     self._unit_path(app_type, paths.current),
                     self._exec_start(one, app_type, paths.current, workdir, shell=True), app_log(unit), bind,
-                    memory, node)
+                    memory, node, self._openrc_no_new_privs())
             else:
                 content = templates.unit(
                     app["id"], app["repo"], app_user(app["id"]), paths.current, env_file(app["id"]),
@@ -916,6 +916,14 @@ class Deployer:
                 self._write_units(app, app_type, paths, None, rlog)  # stops and removes the others
                 self._system(rlog, ["systemctl", "daemon-reload"])
             return len(after)
+
+    def _openrc_no_new_privs(self) -> bool:
+        """OpenRC passes no_new_privs to supervise-daemon only in recent versions: an older one would refuse the
+        option and never start the app, so it is set only where the helper script knows it."""
+        for path in ("/usr/libexec/rc/sh/supervise-daemon.sh", "/lib/rc/sh/supervise-daemon.sh"):
+            if "no_new_privs" in (self.host.read_text(path) or ""):
+                return True
+        return False
 
     def _ids(self, user: str) -> tuple[int, int]:
         ids = self.host.user_ids(user)

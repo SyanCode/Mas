@@ -444,7 +444,7 @@ UNPREFIX = ("for _mas_v in $(env | sed -n 's/^_masenv_\\([A-Za-z_][A-Za-z0-9_]*\
 
 def openrc_unit(app_id: str, repo: str, user: str, current: str, env_file: str, port: int, path: str,
                 exec_start: str, log: str, bind: str = "127.0.0.1", memory_mb: int | None = None,
-                node: bool = False) -> str:
+                node: bool = False, no_new_privs: bool = False) -> str:
     """/etc/init.d script of an app instance on OpenRC: supervise-daemon runs ``exec_start`` (a shell command)
     as the app's user and restarts it when it stops. Every value is single-quoted for the shell."""
     limits = node_options = ""
@@ -452,6 +452,9 @@ def openrc_unit(app_id: str, repo: str, user: str, current: str, env_file: str, 
         limits = f'rc_cgroup_settings="memory.high {memory_mb * 9 // 10}M\nmemory.max {memory_mb}M"\n'
         if node:
             node_options = f"\tNODE_OPTIONS=--max-old-space-size={max(64, memory_mb * 3 // 4)}\n"
+    if no_new_privs:
+        # what systemd's NoNewPrivileges does: no setuid program (su, sudo, ping) gives the app more rights
+        limits += 'no_new_privs="yes"\n'
     q = sh_quote
     return fill(OPENRC_UNIT, app=app_id, repo=repo, description=q(f"Mas app {app_id} ({repo})"),
                 exec=q("PATH=$_MAS_PATH; export PATH; unset _MAS_PATH; " + UNPREFIX + f"exec {exec_start}"), owner=q(f"{user}:{user}"), current=q(current), log=q(log),

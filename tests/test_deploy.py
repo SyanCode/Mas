@@ -883,6 +883,13 @@ def test_openrc_runs_apps_under_supervise_daemon(env):
     assert "command_user='mas-web:mas-web'" in script and "directory='/srv/mas/apps/web/current'" in script
     assert "\tPORT=7100\n" in script and "memory.max 512M" in script and "--max-old-space-size=384" in script
     assert "\tPORT=7101\n" in host.read_text("/etc/init.d/mas-app-web.2")
+    assert "no_new_privs" not in script  # an OpenRC that would not know the option: never set
+
+    # a recent OpenRC (its helper passes no_new_privs on): setuid programs give the app nothing
+    host.write_text("/usr/libexec/rc/sh/supervise-daemon.sh", '${no_new_privs:+--no-new-privs} \\\n')
+    rid, ok = deploy_once(env, SHA2)
+    assert ok, deployer.log_path("web", rid).read_text()
+    assert 'no_new_privs="yes"' in host.read_text("/etc/init.d/mas-app-web")
     assert host.real("/etc/init.d/mas-app-web").stat().st_mode & 0o777 == 0o755
     # the variables are sourced by root: single-quoted, nothing can run
     assert host.read_text("/etc/mas/apps/web.env.sh") == "_masenv_API_KEY='it'\\''s $(reboot) `id`'\n"
