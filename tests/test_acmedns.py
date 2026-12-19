@@ -141,3 +141,4 @@ def test_apps_use_the_wildcard_certificate_that_covers_all_their_names(tmp_path)
     assert "ssl_certificate /etc/letsencrypt/live/mas-wildcard-example.com/fullchain.pem;" in site
     assert "server_name pr12.example.com;" in site
     assert "/live/pr12.example.com/" in templates.vhost("pr12", "pr12.example.com", "", True)
+

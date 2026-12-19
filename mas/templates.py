@@ -146,6 +146,14 @@ HTTP_SERVER = """server {
     server_tokens off;
     proxy_hide_header X-Powered-By;
     fastcgi_hide_header X-Powered-By;
+    # Text compressed the same way on every system (each distribution's nginx.conf sets gzip its own way, if at all).
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types text/css text/plain text/xml text/javascript application/javascript application/json application/xml
+               application/rss+xml application/atom+xml application/manifest+json image/svg+xml font/ttf font/otf;
 @@BODY@@}
 """
 
@@ -172,6 +180,14 @@ server {
     server_tokens off;
     proxy_hide_header X-Powered-By;
     fastcgi_hide_header X-Powered-By;
+    # Text compressed the same way on every system (each distribution's nginx.conf sets gzip its own way, if at all).
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types text/css text/plain text/xml text/javascript application/javascript application/json application/xml
+               application/rss+xml application/atom+xml application/manifest+json image/svg+xml font/ttf font/otf;
 @@BODY@@}
 """
 
