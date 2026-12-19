@@ -487,6 +487,15 @@ def test_tokens_add_records_but_never_replace_them(api):
         assert client.post("/api/dns/record", json=wild, headers=th).status_code in (400, 403)
     star = {"zone": "sxn.fr", "subdomain": "*", "type": "CNAME", "target": "attacker.example.net"}
     assert client.post("/api/dns/record", json=star, headers=th).status_code == 403
+    # a CNAME to any host gives the name to that host's owner; DKIM / DMARC decide who sends mail as the domain
+    out = {"zone": "sxn.fr", "subdomain": "login", "type": "CNAME", "target": "attacker.example.net"}
+    assert client.post("/api/dns/record", json=out, headers=th).status_code == 403
+    for sub, value in (("x._domainkey", "v=DKIM1; k=rsa; p=MIIBIjANBgkq"), ("_dmarc", "v=DMARC1; p=none"),
+                       ("_mta-sts", "v=STSv1; id=1"), ("_smtp._tls", "v=TLSRPTv1; rua=mailto:a@evil.example")):
+        txt = {"zone": "sxn.fr", "subdomain": sub, "type": "TXT", "target": value}
+        assert client.post("/api/dns/record", json=txt, headers=th).status_code == 403, sub
+    inside = {"zone": "sxn.fr", "subdomain": "docs", "type": "CNAME", "target": "www.sxn.fr"}
+    assert client.post("/api/dns/record", json=inside, headers=th).status_code == 200  # a name of the zone itself
     r = client.post("/api/dns/record", json=body, headers=th)
     assert r.status_code == 200, r.text  # a new record is fine
     r = client.post("/api/apps/web/domain", json={"zone": "sxn.fr", "subdomain": "shop", "overwrite": True}, headers=th)
@@ -521,10 +530,10 @@ def test_tokens_never_take_over_a_name_that_has_records(api):
                     headers=th)
     assert r.status_code == 403 and "this server" in r.json()["detail"]
     assert fake.records == before
-    # a new name pointed here, or a DKIM key on its own name: fine
+    # a new name pointed here: fine; a DKIM key, even on its own name, is a person's choice (mas dns set)
     assert client.post("/api/dns/record", json={"zone": "sxn.fr", "subdomain": "new", "type": "A"}, headers=th).status_code == 200
     dkim = {"zone": "sxn.fr", "subdomain": "mail._domainkey", "type": "TXT", "target": "v=DKIM1; k=rsa; p=MIIB"}
-    assert client.post("/api/dns/record", json=dkim, headers=th).status_code == 200
+    assert client.post("/api/dns/record", json=dkim, headers=th).status_code == 403
 
 
 def test_a_wildcard_certificate_from_the_dashboard(api, monkeypatch):
@@ -600,3 +609,34 @@ def test_tokens_see_every_kind_of_record_and_stay_off_zones_when_limited(api):
     r = client.post("/api/apps/web/domain", json={"zone": "sxn.fr", "subdomain": "other"},
                     headers={"Authorization": f"Bearer {limited}"})
     assert r.status_code == 403 and "limited" in r.json()["detail"]
+
+
+def test_a_person_writes_mail_records_from_the_server(tmp_path, monkeypatch):
+    """What API tokens never write (DKIM, DMARC) is written by root with `mas dns set`."""
+    from typer.testing import CliRunner
+    from mas import cli, dns as dns_mod
+    from tests.fixtures import server
+
+    class Stub:
+        label = "Stub"
+        made: list = []
+
+        def zones(self):
+            return ["sxn.fr"]
+
+        def records(self, zone, sub, types):
+            return []
+
+        def create(self, zone, sub, rtype, target):
+            self.made.append((sub, rtype, target))
+
+        def commit(self, zone):
+            pass
+
+    monkeypatch.setattr(dns_mod, "zone_index", lambda *a, **k: ({"sxn.fr": Stub()}, []))
+    root = server.build(tmp_path / "srv")
+    base = ["--fixture", str(root), "--db", str(tmp_path / "mas.db"), "dns", "set"]
+    out = CliRunner().invoke(cli.app, [*base, "sxn.fr", "mail._domainkey", "TXT", "v=DKIM1; k=rsa; p=MIIB"])
+    assert out.exit_code == 0, out.output
+    assert Stub.made == [("mail._domainkey", "TXT", "v=DKIM1; k=rsa; p=MIIB")]
+    assert CliRunner().invoke(cli.app, [*base, "other.fr", "x", "TXT", "y"]).exit_code != 0

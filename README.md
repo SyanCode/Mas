@@ -307,9 +307,10 @@ The agent then deploys with `deploy_app`.
   *Redeploy all* skip the app with the names of the missing variables.
 - **DNS**: through a connected registrar, records are added, never deleted; for an app, a name that
   points elsewhere, a CNAME, a domain used by another app or served by another nginx site is refused.
-  `set_dns_record` writes one A, AAAA, CNAME or TXT record with no app (a mail server name, SPF, DKIM,
-  DMARC, a verification) on a name that has no record yet, A/AAAA to this server's IPs only; a name that
-  already has records, and any replacement (`overwrite`), is changed in the dashboard.
+  `set_dns_record` writes one A, AAAA, CNAME or TXT record with no app (a mail server name, a verification)
+  on a name that has no record yet, A/AAAA to this server's IPs only, a CNAME to a name of a connected zone
+  only; DKIM, DMARC, MTA-STS and TLS-RPT records (who may send mail as the domain), a name that already has
+  records and any replacement (`overwrite`) are set by a person (`sudo mas dns set`).
   Without a connected registrar, `create_app` returns the records to create (like Vercel) and
   `domain_status` checks them; the certificate comes with the first deploy once the name resolves.
 - Never through MCP: secrets, deleting an app, a domain or a DNS record, adopting or replacing an
@@ -520,9 +521,11 @@ confirmation; a CNAME is never touched.
 Records with no app (a server name for the reverse DNS, SPF, DKIM, DMARC, a verification TXT):
 `GET /api/dns/records?zone=…&subdomain=…` reads the A, AAAA, CNAME and TXT records of a name and
 `POST /api/dns/record` `{zone, subdomain, type, target, overwrite}` writes one (A/AAAA without a target:
-this server's IP); also the MCP tools `dns_zones`, `dns_records` and `set_dns_record`.
+this server's IP); also the MCP tools `dns_zones`, `dns_records` and `set_dns_record`, and on the server
+`sudo mas dns set <zone> <name> <type> [value] [--overwrite]` (`@` for the zone itself), the way to write mail
+authentication records, which API tokens never write.
 
-CLI: `mas dns connect <provider>`, `mas dns ip <ipv4> [--ipv6 …]`, `mas dns zones`, `mas cert wildcard <domain>`,
+CLI: `mas dns connect <provider>`, `mas dns ip <ipv4> [--ipv6 …]`, `mas dns zones`, `mas dns set …`, `mas cert wildcard <domain>`,
 `mas domain <app> <sub.example.com> [--overwrite | --no-dns]`.
 
 ### Self-hosted Supabase
@@ -764,8 +767,9 @@ clearsessions`. Each one runs as the app's own user, in its live release, with i
 and OpenRC: nothing is written to crontabs or timer units. A job still running when its next turn comes is skipped
 (and the skip is shown); the last 30 runs keep the end of their output, with the app's variables hidden; a failure
 is sent to the site's notifications (event *Deployment failed*). *Run now* starts one at once; `mas jobs <app>`
-lists them and `--run` runs one in the terminal. Jobs are set by a person: an API token can read them but not
-change or run them.
+lists them and `--run` runs one in the terminal, and agents read them with the MCP tool `scheduled_jobs`. A job whose
+last three runs failed is an error on the Health page (so the server alerts send it once). Jobs are set by a person:
+an API token can read them but not change or run them.
 
 ### While a site deploys
 
@@ -1261,7 +1265,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Robot skills**: the robot loads written know-how when a goal needs it (22-point SEO checklist, not vibecoded, design craft, copywriting, accessibility, performance, code quality, launch checklist); the SEO audit now checks structured data, breadcrumbs, heading order, broken links, orphan pages, thin and JavaScript-only pages, clean URLs, image sizes and blocking scripts and reports the 22 points; `polish_report` finds the signs of a generated, unfinished project; presets *Not vibecoded* and *Ready to launch*; the skills also go to Claude Code (`mas skills export`, MCP `get_skill`, the robot's `install_skills`).
 - [x] **SXN Mail**: a ready-made mail server built for Mas (Postfix, Dovecot, Rspamd) with its own webmail and admin: domains with the DNS records to create, mailboxes, aliases, mailboxes shared between people who each keep their own password, an activity log; plus a read-only inspection of an existing poste.io server and its import (domains, mailboxes with their current passwords, mail with flags and UIDs, DKIM keys with their selector, redirections, Sieve filters), poste.io itself left untouched (stop it, then *Do not start at boot* on its container so a reboot does not give it the mail ports back); a read-only comparison (messages and UIDVALIDITY per folder, password hashes) and a test message through Postfix, Rspamd and Sieve check the result. Its images are built on the server from the SXNMail repository through the GitHub App: no registry, no token to create.
 - [x] **Mail filters**: spam to Junk and folders by sender, recipient or subject for docker-mailserver mailboxes, from the API and MCP (`mail_filters`, `set_mail_filters`), applied without a restart, never over a script Mas did not write.
-- [x] **DNS without an app**: read and write A, AAAA, CNAME and TXT records on any connected zone from the API and MCP (`dns_zones`, `dns_records`, `set_dns_record`), including `_dmarc` / `_domainkey` names; TXT values kept side by side, one SPF / DMARC / DKIM per name, nothing deleted.
+- [x] **DNS without an app**: read and write A, AAAA, CNAME and TXT records on any connected zone from the API and MCP (`dns_zones`, `dns_records`, `set_dns_record`), `_dmarc` / `_domainkey` names from the server (`mas dns set`); TXT values kept side by side, one SPF / DMARC / DKIM per name, nothing deleted.
 - [x] **Other systems**: OpenRC (Alpine, Gentoo, Artix) besides systemd: services detected, driven and logged, `systemctl` commands of Mas translated to `rc-service` / `rc-update`, Alpine installer with `/etc/init.d/mas`; Node, Next.js and Python apps deployed there under `supervise-daemon`; checked end to end on a real Alpine (install, deployment of two instances, nginx) and on a Fedora with systemd (install, sandboxed deployment, backup and restore); the dashboard update, swap files and the Claude Code install run there without `systemd-run`; log formats in `conf.d/00-mas-maps.conf`, read before the sites on every conf.d layout; no `[::]` listen on a server without IPv6; Podman besides Docker (its Docker-compatible socket and CLI); listening ports read from `/proc/net` when `ss` is missing; HAProxy and Traefik routes (file provider and container labels) give their apps a domain; `mas platform`, `GET /api/platform` and a *This server* card on the Health page say what works on the machine and how to get the rest.
 - [x] **Security review (December 2026)**: an API token can no longer join a server to the cluster or copy an app to one (both send secrets), change the SMTP server or a site's notification targets, upload or restore a CMS backup, change build or start commands (they run with the app's variables) or create an app outside `/api/agent/apps`; build logs hide the app's variables; restored site rules and maintenance states are checked again before reaching nginx; webhooks never reach a private address nor follow a redirect; `X-Real-IP` is believed only from the web server's own connection; the SMTP password is dropped when the server changes; Supabase Studio and previews refuse networks wider than /8; root never follows a symbolic link planted in a container's folder (game plugins, mail filters, runner configuration); read-only accounts and read tokens see the environment of ready-made services as `NAME=***`; a range request that serves the whole shared file uses up a download. The robot only takes plain app and service ids; the compliance audit, uptime checks and the SEO audit never follow a link or redirect to a private address; the SXN Mail import only reads a poste.io container. The browser audit runs Chromium as `nobody`, sandboxed when the kernel allows it, and away from private addresses.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).

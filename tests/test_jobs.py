@@ -175,3 +175,21 @@ def test_the_cli_lists_and_runs(tmp_path, monkeypatch):
     out = runner.invoke(cli.app, ["--fixture", str(root), "--db", str(db_path), "jobs", "web", "--run", "report"])
     assert out.exit_code == 0 and "done" in out.output, out.output
     assert Database(db_path).get_setting("jobs:runs:web")
+
+
+def test_a_job_failing_again_and_again_is_on_the_health_page(tmp_path):
+    from mas.health import check_jobs
+    db = Database(tmp_path / "mas.db")
+    db.create_app("web", name="web", repo="acme/web", branch="main", type="node", port=7100, mode="managed")
+    codes = iter([1, 1, 0, 1, 1, 1])
+    jobs = Jobs(db, lambda app, job, on_line, timeout: on_line("boom: no such table") or next(codes))
+    job = jobs.set_jobs("web", [{"name": "sync", "schedule": "@hourly", "command": "npm run sync"}], "admin")[0]
+    app = db.get_app("web")
+    for n in range(6):
+        jobs._run(app, job, "schedule")
+        if n == 2:
+            assert check_jobs(db) == []  # one success among the last three
+    found = check_jobs(db)
+    assert len(found) == 1 and found[0].level == "error" and "boom" in found[0].detail and found[0].target == "web"
+    jobs.set_jobs("web", [{**job, "enabled": False}], "admin")
+    assert check_jobs(db) == []  # paused: nobody expects it to run

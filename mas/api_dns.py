@@ -290,6 +290,8 @@ def register(
         return {"domain": fqdn(zone, sub), "provider": provider.label,
                 "records": [{"type": r["type"], "target": r["target"]} for r in found]}
 
+    MAIL_AUTH_LABELS = {"_domainkey", "_dmarc", "_mta-sts", "_smtp", "_tls", "_bimi"}
+
     @app.post("/api/dns/record")
     async def write_record(body: SetRecord, s=Depends(current_session)) -> dict:
         """One record on a connected zone, with no app involved (a mail server name, a DKIM key…)."""
@@ -319,6 +321,18 @@ def register(
             if rtype in ("A", "AAAA") and ipaddress.ip_address(target) not in {
                     ipaddress.ip_address(ip) for ip in ips() if ip}:
                 raise HTTPException(403, "an API token points names at this server only")
+            if rtype == "CNAME":
+                # a CNAME to any host hands the name to that host's owner (certificates, phishing, cookies of
+                # the parent domain), as an A record elsewhere would: only names of the connected zones
+                aim = target.rstrip(".").lower()
+                connected = await asyncio.to_thread(lambda: list(zones()))
+                if not any(aim == z or aim.endswith("." + z) for z in connected):
+                    raise HTTPException(403, "an API token points a CNAME at a name of a connected zone only: "
+                                             "add this one from the server (mas dns set)")
+            if any(label in MAIL_AUTH_LABELS for label in labels):
+                # a DKIM key or a DMARC policy decides who may send mail as the domain: chosen by a person
+                raise HTTPException(403, "an API token cannot write mail authentication records (DKIM, DMARC, "
+                                         "MTA-STS, TLS reports): add them from the server with mas dns set")
             await token_new_name_only(s, body.zone, body.subdomain)
         result = await asyncio.to_thread(dns_call, set_record, provider, zone, body.subdomain, rtype, target,
                                          body.overwrite)

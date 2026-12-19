@@ -1132,6 +1132,37 @@ def dns_ip(ctx: typer.Context, ipv4: Annotated[str, typer.Argument(help="Public 
     console.print(f"[green]✓[/] new records will point to {v4}" + (f" and {v6}" if v6 else ""))
 
 
+@dns_app.command("set")
+def dns_set(ctx: typer.Context, zone: Annotated[str, typer.Argument(help="a connected zone, e.g. example.com")],
+            name: Annotated[str, typer.Argument(help="the name in the zone (@ for the zone itself), e.g. mail._domainkey")],
+            rtype: Annotated[str, typer.Argument(help="A, AAAA, CNAME or TXT")],
+            target: Annotated[str, typer.Argument(help="the value (A/AAAA: empty for this server's IP)")] = "",
+            overwrite: Annotated[bool, typer.Option("--overwrite", help="replace a different value")] = False) -> None:
+    """Write one DNS record with no app: a mail server name, SPF, DKIM, DMARC, a verification TXT. Nothing deleted."""
+    from mas.dns import server_ips, zone_index
+    from mas.dnsproviders import DnsError, set_record
+
+    env: Env = ctx.obj
+    sub = "" if name in ("@", "") else name
+    rtype = rtype.strip().upper()
+    if not target and rtype in ("A", "AAAA"):
+        target = server_ips(env.db, env.config)[0 if rtype == "A" else 1] or ""
+        if not target:
+            fail("set this server's public IP first (mas dns ip)")
+    index, errors = zone_index(env.host, env.config, env.db)
+    provider = index.get(zone.strip().lower().rstrip("."))
+    if provider is None:
+        fail(f"{zone} is not in a connected DNS account" + (f" ({'; '.join(errors)})" if errors else ""))
+    try:
+        result = set_record(provider, zone.strip().lower().rstrip("."), sub, rtype, target, overwrite)
+    except DnsError as exc:
+        fail(str(exc))
+        return
+    env.db.audit(actor(), "dns-record", True, detail=f"{result['domain']} ({result['provider']}): "
+                 f"{'; '.join(result['changes'])}")
+    console.print(f"[green]✓[/] {result['domain']}: {'; '.join(result['changes'])}")
+
+
 @dns_app.command("zones")
 def dns_zones(ctx: typer.Context) -> None:
     """List the domains of every connected provider."""

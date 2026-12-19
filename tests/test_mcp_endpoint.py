@@ -168,13 +168,17 @@ def test_mcp_site_tools_and_the_github_check(env):
     db.create_app("site", name="Site", repo="acme/site", branch="main", type="static", domain="site.example.com",
                   installation_id=1)
     tools = {t["name"] for t in rpc(anon, read, "tools/list").json()["result"]["tools"]}
-    assert {"site_stats", "compliance_report", "run_compliance_audit", "site_uptime"} <= tools
+    assert {"site_stats", "compliance_report", "run_compliance_audit", "site_uptime", "scheduled_jobs"} <= tools
 
     def text(res):
         assert not res.get("isError"), res
         return res["structuredContent"] if "structuredContent" in res else json.loads(res["content"][0]["text"])
     assert text(call(anon, read, "compliance_report", {"app_id": "site"}))["audited"] is False
     assert "conversion" in text(call(anon, read, "site_stats", {"app_id": "site"}))
+    db.update_app("site", mode="managed")
+    app.state.jobs.set_jobs("site", [{"name": "sitemap", "schedule": "@daily", "command": "npm run sitemap"}], "admin")
+    jobs = text(call(anon, read, "scheduled_jobs", {"app_id": "site"}))
+    assert jobs["jobs"][0]["command"] == "npm run sitemap" and jobs["runs"] == []
 
     # an audit of a site that loads a tracker and has no legal pages, posted as a check on the commit
     comp = app.state.compliance

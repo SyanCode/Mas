@@ -929,6 +929,28 @@ def check_deploy_watch(db) -> list[Check]:
                   "Settings → Watch after a deploy, or: sudo mas deploy-watch on")]
 
 
+def check_jobs(db) -> list[Check]:
+    """A scheduled job whose last three runs failed: nightly reports, cleanups and syncs that stopped working
+    quietly. An error, so the server alerts send it once."""
+    from mas.jobs import Jobs
+    jobs = Jobs(db, None)
+    out = []
+    for app in db.list_apps():
+        if app.get("mode") != "managed":
+            continue
+        runs = [r for r in jobs.runs(app["id"]) if not r.get("skipped")]
+        for job in jobs.jobs(app["id"]):
+            mine = [r for r in runs if r.get("job") == job["id"]][-3:]
+            if job.get("enabled") and len(mine) == 3 and not any(r.get("ok") for r in mine):
+                last = (mine[-1].get("output") or "").strip().splitlines()[-1:] or [""]
+                out.append(Check("error", "apps", f"Scheduled job {job['name']} of {app['id']} keeps failing",
+                                 f"Its last 3 runs failed (exit code {mine[-1].get('exit_code')}). Last line: "
+                                 f"{last[0][:200] or '(no output)'}",
+                                 f"Open the app's page → Scheduled jobs → Recent runs, fix the command or the code, then "
+                                 f"Run now (or: sudo mas jobs {app['id']} --run '{job['name']}')", target=app["id"]))
+    return out
+
+
 PODMAN_RESTART_DROPIN = "/etc/systemd/system/podman-restart.service.d/mas.conf"
 
 
@@ -1171,7 +1193,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_renewal(host, db) + check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)
-        checks += check_stack_certificates(host, ctx.config, db) + check_podman_restart(host, db) + check_deploy_watch(db)
+        checks += check_stack_certificates(host, ctx.config, db) + check_podman_restart(host, db) + check_deploy_watch(db) + check_jobs(db)
     if dns:
         names = {n for s in sites for n in s.names} | {d for lin in lineages for d in lin.domains}
         checks += check_dns(names, public_ip or ctx.config.public_ip)

@@ -933,3 +933,14 @@ Found by an internal review and fixed:
   - **Trust in updates**: `mas self-update` and the dashboard's *Update* install what the official repository and
     PyPI serve (TLS verified), as root. Whoever controls that repository, or a maintainer account of a dependency,
     controls the next update; releases are not signed yet.
+  - **API tokens no longer write mail authentication records nor CNAMEs to other hosts**: a token could add
+    `x._domainkey` (a DKIM key: mail signed as the domain passes DKIM and DMARC), a missing `_dmarc`, or
+    `login CNAME attacker.net` (the name, its certificates and the parent's cookies handed to that host), on any
+    name without records. Tokens now point a CNAME at a name of a connected zone only, and DKIM, DMARC, MTA-STS and
+    TLS-RPT records are written by a person with `sudo mas dns set`. The MCP tool `update_app` only freezes or
+    unfreezes an app (the API always refused the domain and folder to tokens).
+  - **Known limits of the public visitor endpoints**: the site of a consent proof and of a conversion is taken
+    from the `Origin` header, which a script can set: forged proofs and goals are possible within the caps (30 a
+    day per address, 1,000 per network, 20,000 proofs per site and day), and past the daily cap the day's genuine
+    proofs are only counted. Markdown fields of the CMS keep raw HTML (editors are trusted with their site's
+    content); whether it runs depends on the site's renderer.
