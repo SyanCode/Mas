@@ -245,6 +245,10 @@ def create_app(
             await asyncio.to_thread(deployer.ensure_default_tls)
         except Exception:
             log.exception("default HTTPS server not written")
+        try:  # releases of proxied apps deployed before: nginx's group taken back once
+            await asyncio.to_thread(deployer.close_existing_releases)
+        except Exception:
+            log.exception("releases not closed")
         last_audit_prune = -1e9
         while True:
             if config.audit_days > 0 and time.monotonic() - last_audit_prune >= 86400:

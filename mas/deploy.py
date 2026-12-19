@@ -713,6 +713,32 @@ class Deployer:
         for problem in selinux.relabel(self.host, self._r(paths.releases)):  # files built or moved in elsewhere
             rlog.line(f"SELinux: {problem}")
 
+    CLOSED_KEY = "releases:closed:v2"
+
+    def close_existing_releases(self) -> int:
+        """Once, at startup: releases of apps deployed before nginx's group was kept for the apps whose files it
+        serves are closed now, without waiting for their next deploy. Returns how many apps were done."""
+        if self.db.get_setting(self.CLOSED_KEY):
+            return 0
+        done = 0
+        rlog = ReleaseLog(Path(self.db.path).parent / "logs" / "releases.log")
+        try:
+            for app in self.db.list_apps():
+                if app["mode"] != "managed" or ServiceType(app["type"]) not in PROXY_TYPES:
+                    continue
+                paths = app_paths(self.config, app["id"])
+                if not self.host.is_dir(paths.releases):
+                    continue
+                try:
+                    self._close_releases(app, ServiceType(app["type"]), paths, app_user(app["id"]), rlog)
+                    done += 1
+                except DeployError as exc:
+                    rlog.line(f"{app['id']}: {exc}")
+        finally:
+            rlog.close()
+        self.db.set_setting(self.CLOSED_KEY, "1")
+        return done
+
     def _mkdir_public(self, path: str) -> None:
         self.host.makedirs(path)
         self.host.run(["chmod", "755", self._r(path)])

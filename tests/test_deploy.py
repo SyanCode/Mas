@@ -1398,3 +1398,18 @@ def test_another_acme_server_and_its_account_key_never_in_the_log(env):
     rid, ok = deploy_once(env, SHA2)
     assert ok and not [a for a, _ in calls if "certonly" in a]
     assert "acme_server must be an https:// address" in deployer.log_path("web", rid).read_text(encoding="utf-8")
+
+
+def test_releases_deployed_before_are_closed_once_at_startup(env):
+    from mas.deploy import app_user
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host.write_text("/etc/group", "root:x:0:\nwww-data:x:33:\nmas-web:x:990:\n")
+    rid, ok = deploy_once(env, SHA1)
+    assert ok
+    db.set_setting(deployer.CLOSED_KEY, None)  # as on a server updated from an earlier version
+    host.executed.clear()
+    assert deployer.close_existing_releases() == 1
+    rel = host.real(f"/srv/mas/apps/web/releases/{SHA1}")
+    assert ["chown", "-h", f"{app_user('web')}:{app_user('web')}", str(rel)] in host.executed
+    host.executed.clear()
+    assert deployer.close_existing_releases() == 0 and host.executed == []  # once only

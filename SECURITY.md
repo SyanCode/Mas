@@ -824,7 +824,8 @@ Found by an internal review and fixed:
     adopted site, a PHP site of the shared pool, its build hooks) could read the source and build of every Node,
     Next.js and Python app, with what their builds left. Their releases are the app user's alone now (checked on
     Debian 13: `www-data` gets "Permission denied", the site still answers); the group is given only where nginx
-    serves the files, after the build for a static export.
+    serves the files, after the build for a static export. Apps deployed before are closed once when Mas
+    starts after the update, without waiting for their next deploy.
   - **App names that are routes.** A token limited to an app called `freeze`, `deploy-all` or `adopt` reached the
     routes of that name, which act on every app. These names are reserved now, and such routes are never an app's
     own for a limited token.
