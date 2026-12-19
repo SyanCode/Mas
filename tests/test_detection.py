@@ -105,3 +105,31 @@ def test_git_info_never_follows_a_user_link_to_another_repository(tmp_path):
     assert find_git_dir(host, "/home/app/site") is None  # root's repository: another owner
     os.chown(root / "root" / "secret" / ".git", 1000, 1000)
     assert find_git_dir(host, "/home/app/site") == "/root/secret/.git"  # the user's own worktree: fine
+
+
+def test_read_git_follows_no_link_out_of_the_repository(tmp_path):
+    """.git belongs to the app's user: neither a link in it nor "ref: ../.." makes root read another file."""
+    import os
+    sha = "b" * 40
+    h = _host(tmp_path, {
+        "repo/.git/HEAD": "ref: refs/heads/main\n",
+        "repo/.git/config": "",
+        "secret/sha": f"{sha}\n",
+        "secret/config": '[remote "origin"]\n  url = https://example.com/private.git\n',
+    })
+    os.makedirs(h.real("/repo/.git/refs/heads"))
+    os.symlink(h.real("/secret/sha"), h.real("/repo/.git/refs/heads/main"))
+    os.unlink(h.real("/repo/.git/config"))
+    os.symlink(h.real("/secret/config"), h.real("/repo/.git/config"))
+    info = read_git(h, "/repo")
+    assert info.commit is None and info.remote is None
+    h.write_text("/repo/.git/HEAD", "ref: ../../secret/sha\n")
+    assert read_git(h, "/repo").commit is None
+
+
+def test_legal_pages_keep_profile_values_as_text():
+    from mas import legal
+    profile = legal.clean_profile({"company": "[ACME](javascript:alert(1))", "address": "<script>x</script>"})
+    text = "".join(d["markdown"] for d in legal.generate(profile, {"services": []}, "en", "acme.com"))
+    assert "](javascript:" not in text and "<script>" not in text
+    assert r"\[ACME\]\(javascript:alert\(1\)\)" in text

@@ -36,7 +36,7 @@ def find_git_dir(host: Host, path: str) -> str | None:
         if host.is_dir(candidate):
             return candidate
         if host.is_file(candidate):  # worktree / submodule: "gitdir: <path>"
-            text = (host.read_text(candidate) or "").strip()
+            text = (host.read_text(candidate, follow=False) or "").strip()
             if text.startswith("gitdir:"):
                 target = PurePosixPath(text[len("gitdir:"):].strip())
                 target = target if target.is_absolute() else current / target
@@ -70,10 +70,12 @@ def parse_remote(config_text: str) -> str | None:
 
 
 def _resolve_ref(host: Host, git_dir: str, ref: str) -> str | None:
-    loose = (host.read_text(f"{git_dir}/{ref}") or "").strip()
+    if ".." in ref or ref.startswith("/") or not re.fullmatch(r"[\w./-]+", ref):
+        return None  # HEAD is the app's: "ref: ../../etc/x" must not reach outside .git
+    loose = (host.read_beneath(git_dir, f"{git_dir}/{ref}") or "").strip()
     if re.fullmatch(r"[0-9a-f]{40}", loose):
         return loose
-    for line in (host.read_text(f"{git_dir}/packed-refs") or "").splitlines():
+    for line in (host.read_beneath(git_dir, f"{git_dir}/packed-refs") or "").splitlines():
         sha, _, name = line.partition(" ")
         if name.strip() == ref and re.fullmatch(r"[0-9a-f]{40}", sha):
             return sha
@@ -81,7 +83,7 @@ def _resolve_ref(host: Host, git_dir: str, ref: str) -> str | None:
 
 
 def _read_commit(host: Host, git_dir: str, sha: str) -> GitCommit:
-    raw = host.read_bytes(f"{git_dir}/objects/{sha[:2]}/{sha[2:]}")
+    raw = host.read_bytes_beneath(git_dir, f"{git_dir}/objects/{sha[:2]}/{sha[2:]}")
     if raw is None:  # packed object: we only know the sha
         return GitCommit(sha=sha)
     try:
@@ -112,8 +114,9 @@ def read_git(host: Host, path: str | None) -> GitInfo | None:
     git_dir = find_git_dir(host, path)
     if git_dir is None:
         return None
-    remote = parse_remote(host.read_text(f"{git_dir}/config") or "")
-    head = (host.read_text(f"{git_dir}/HEAD") or "").strip()
+    # .git belongs to whoever owns the project (an app user): nothing below it is followed through a link.
+    remote = parse_remote(host.read_beneath(git_dir, f"{git_dir}/config") or "")
+    head = (host.read_beneath(git_dir, f"{git_dir}/HEAD") or "").strip()
     branch, sha = None, None
     if head.startswith("ref:"):
         ref = head[len("ref:"):].strip()

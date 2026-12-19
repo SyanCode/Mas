@@ -339,7 +339,7 @@ class Host:
         finally:
             os.close(dfd)
 
-    def read_beneath(self, base: str, path: str, max_bytes: int = MAX_READ_BYTES) -> str | None:
+    def read_bytes_beneath(self, base: str, path: str, max_bytes: int = MAX_READ_BYTES) -> bytes | None:
         """Read ``path`` inside ``base`` (a folder a container or an app user controls) without following any link
         below ``base``, the file itself included: a link planted there cannot make root read a file of its choosing.
         None when there is no regular file."""
@@ -357,7 +357,11 @@ class Host:
         with os.fdopen(fd, "rb") as fh:
             if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
                 return None
-            return fh.read(max_bytes).decode("utf-8", errors="replace")
+            return fh.read(max_bytes)
+
+    def read_beneath(self, base: str, path: str, max_bytes: int = MAX_READ_BYTES) -> str | None:
+        data = self.read_bytes_beneath(base, path, max_bytes)
+        return None if data is None else data.decode("utf-8", errors="replace")
 
     def listdir_beneath(self, base: str, path: str) -> list[str]:
         """The names in the folder ``path`` inside ``base``, reached without following a link; [] when there is none."""

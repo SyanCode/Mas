@@ -792,3 +792,13 @@ Found by an internal review and fixed:
     showed the double-quoted values of any file, such as another app's variables, to whoever could read the
     service, API tokens included. Files in a container's folder (DKIM key, GitLab runner `config.toml`, Dovecot
     setting) are now read through `read_beneath`: no link followed, the file itself included.
+  - **Legal pages keep the profile as text.** The legal notice, privacy and cookie pages Mas writes into a site
+    escaped HTML in the company details but not Markdown: a CMS editor could type `[ACME](javascript:…)` and
+    publish a link running script on the site (with renderers that keep every link scheme). Markdown syntax is
+    escaped too now.
+  - **Reading a project's `.git` follows no link.** The commit shown for a detected service is read as root in a
+    folder its owner controls: `HEAD`, refs, `packed-refs`, `config` and objects are read without following links,
+    and `ref: ../..` is refused.
+  - **What an API token may write in DNS.** Tokens can create new A, AAAA, CNAME and TXT names (never replace one,
+    never `_acme-challenge` or a wildcard). A new TXT can be a DKIM selector (`sel._domainkey`) or a provider's
+    domain proof: give the DNS write right only to tokens trusted with the domain's mail and verifications.

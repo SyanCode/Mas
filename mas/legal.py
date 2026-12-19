@@ -84,13 +84,23 @@ def _services(detected: dict, profile: dict) -> list[dict]:
     return services
 
 
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]()#!|~])")
+
+
+def _plain(value: str) -> str:
+    """A profile value as literal text in Markdown: HTML and Markdown syntax escaped."""
+    value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return _MD_SPECIAL.sub(r"\\\1", value)
+
+
 def generate(profile: dict, detected: dict, lang: str, host: str, today: date | None = None) -> list[dict]:
     """The three documents: [{id, title, filename, markdown, missing}]."""
     lang = lang if lang in LANGS else "en"
     today = today or date.today()
     # The pages are Markdown, and many site generators let raw HTML through: a "<script>" typed in a field
-    # (by an editor of the site) must stay text on the published page.
-    profile = {k: v.replace("<", "&lt;").replace(">", "&gt;") if isinstance(v, str) else v for k, v in profile.items()}
+    # (by an editor of the site) must stay text on the published page, and so must Markdown itself: a
+    # "[ACME](javascript:…)" would be a link running script on the site with renderers that keep any scheme.
+    profile = {k: _plain(v) if isinstance(v, str) else v for k, v in profile.items()}
     services = _services(detected, profile)
     out = []
     for doc_id, fn in (("legal", _legal), ("privacy", _privacy), ("cookies", _cookies)):
