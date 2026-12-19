@@ -419,7 +419,8 @@ Found by an internal review and fixed:
   when a new service is created under the same name, so a new image never restores and reads the old data. Forwarding
   a mail address (`add-alias`), importing poste.io mailboxes and connecting a GitLab as Mas's own are done in the
   dashboard, never with an API token. The Minecraft plugin list never follows a link the server put in its folder.
-  Known and kept: a write token can create the GitLab runner service, which reaches the Docker socket by design.
+  The GitLab runner service, which reaches the Docker socket, is created and registered in the dashboard only (no
+  API token).
 - Review of the deploys, webhooks and AI paths (December 2026):
   - nginx no longer follows a link in a release to a file of another user (`disable_symlinks if_not_owner`): a
     repository cannot serve another app's code or `config.php` through a symlink.
@@ -737,3 +738,8 @@ Found by an internal review and fixed:
     base64url token, checked), so nothing from the environment reaches the provider's API unchecked; the values of
     a run are noted in `/run/mas/acme-dns.json` (root, mode 0600) so that two challenges of one name never
     overwrite each other.
+  - **A GitLab Runner is put on the server by a person.** The runner holds the Docker socket of the server (root
+    here) and runs the CI jobs of the project it is registered to. An API token could create one and register it
+    with a `glrt-` token of its holder's own GitLab project, then run anything on the server through a pipeline.
+    Creating a GitLab Runner service and its "Register on GitLab" action are now refused to API tokens (MCP
+    included): they are done in the dashboard.

@@ -765,3 +765,17 @@ def test_a_token_cannot_forward_mail_import_mailboxes_or_connect_gitlab(env):
     for action in ("add-alias", "import-poste", "connect", "add-mailbox"):
         r = client.post(f"/api/apps/box/stack/actions/{action}", json={"values": {}}, headers=t)
         assert r.status_code == 403 and "dashboard" in r.json()["detail"], action
+
+
+def test_a_token_cannot_put_a_gitlab_runner_on_the_server(env):
+    """A runner holds the Docker socket (root on the server) and runs the jobs of the project it is registered to:
+    with a glrt- token of their own project, a token's holder would run anything here."""
+    client, host, db, deployer, h = env
+    r = client.post("/api/stacks", json={"template": "custom", "id": "box", "options": {"image": "nginx:alpine"}}, headers=h)
+    assert r.status_code == 200, r.text
+    t = _token(client, db)
+    r = client.post("/api/stacks", json={"template": "gitlab-runner", "id": "runner", "options": {}}, headers=t)
+    assert r.status_code == 403 and "dashboard" in r.json()["detail"]
+    assert db.get_app("runner") is None
+    r = client.post("/api/apps/box/stack/actions/register", json={"values": {"token": "glrt-" + "a" * 20}}, headers=t)
+    assert r.status_code == 403 and "dashboard" in r.json()["detail"]

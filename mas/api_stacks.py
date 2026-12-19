@@ -38,7 +38,11 @@ class ActionBody(BaseModel):
 # Actions that hand over mail or a connection of Mas: forwarding an address elsewhere (password-reset mails),
 # importing mailboxes from another server, connecting a GitLab as the one Mas uses, creating a mailbox (its password
 # reads hostmaster@ or admin@: certificate validation, password resets). A person does them.
-PERSON_ACTIONS = {"add-alias", "import-poste", "connect", "add-mailbox"}
+PERSON_ACTIONS = {"add-alias", "import-poste", "connect", "add-mailbox",
+                  "register"}  # a GitLab Runner registered with a glrt- token of any GitLab project
+# A GitLab Runner holds the Docker socket of this server (root here) and runs the CI jobs of whoever owns the project it
+# is registered to: a person puts one on this server, never an API token.
+PERSON_TEMPLATES = {"gitlab-runner"}
 
 def register(app: FastAPI, *, db: Database, current_session: Callable, manager: StackManager,
              backups: StackBackups) -> None:
@@ -63,6 +67,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, manager: 
     async def create(body: CreateStack, s=Depends(current_session)) -> dict:
         # The backups of a removed service of the same name stay on disk: a new service (perhaps another image)
         # must not be able to restore them and read the old data. They are kept aside, out of its reach.
+        if body.template in PERSON_TEMPLATES and s.token_id is not None:
+            raise HTTPException(403, f"{body.template} is created in the dashboard, not with an API token")
         if db.get_app(body.id.strip()) is None:
             await asyncio.to_thread(backups.retire, body.id.strip())
         return await asyncio.to_thread(call, manager.create, body.template, body.id.strip(), body.options,
