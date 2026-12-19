@@ -28,13 +28,21 @@ def find_git_dir(host: Host, path: str) -> str | None:
     current = PurePosixPath(path)
     for _ in range(MAX_PARENT_LEVELS + 1):
         candidate = str(current / ".git")
+        # Root reads it: a link, or a "gitdir:" line, written by an app's user must not lead to another
+        # owner's repository (root's own included). The repository belongs to whoever owns the .git entry.
+        if host.is_symlink(candidate):
+            return None
+        owner = host.owner_uid(candidate)
         if host.is_dir(candidate):
             return candidate
         if host.is_file(candidate):  # worktree / submodule: "gitdir: <path>"
             text = (host.read_text(candidate) or "").strip()
             if text.startswith("gitdir:"):
                 target = PurePosixPath(text[len("gitdir:"):].strip())
-                return str(target if target.is_absolute() else current / target)
+                target = target if target.is_absolute() else current / target
+                if host.is_symlink(str(target)) or host.owner_uid(str(target)) != owner:
+                    return None
+                return str(target)
         if current.parent == current:
             break
         current = current.parent

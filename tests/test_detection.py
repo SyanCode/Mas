@@ -81,3 +81,27 @@ def test_a_repository_that_only_builds_pages_is_static():
     assert classify(files | {"server.js"}, {}, scripts={}) == T.NODE  # npm start runs node server.js
     assert classify(files, {"next": "15"}, scripts={}) == T.NEXTJS
     assert classify(files, {}) == T.NODE  # scripts unknown (a running folder): as before
+
+
+def test_git_info_never_follows_a_user_link_to_another_repository(tmp_path):
+    import os
+
+    import pytest as _pytest
+
+    from mas.gitinfo import find_git_dir
+    from mas.host import Host
+
+    root = tmp_path / "srv" / "root"
+    (root / "root" / "secret" / ".git").mkdir(parents=True)
+    (root / "home" / "app" / "site").mkdir(parents=True)
+    (root / "home" / "app" / "linked").mkdir(parents=True)
+    host = Host(root)
+    (root / "home" / "app" / "linked" / ".git").symlink_to(root / "root" / "secret" / ".git")
+    assert find_git_dir(host, "/home/app/linked") is None
+    if os.geteuid() != 0:
+        _pytest.skip("changing owners needs root")
+    (root / "home" / "app" / "site" / ".git").write_text("gitdir: /root/secret/.git\n")
+    os.chown(root / "home" / "app" / "site" / ".git", 1000, 1000)
+    assert find_git_dir(host, "/home/app/site") is None  # root's repository: another owner
+    os.chown(root / "root" / "secret" / ".git", 1000, 1000)
+    assert find_git_dir(host, "/home/app/site") == "/root/secret/.git"  # the user's own worktree: fine

@@ -637,3 +637,5 @@ Found by an internal review and fixed:
     each name once, checks the address and connects to that address. A redirect, a WebSocket or a name that
     changes address (DNS rebinding) can no longer reach this server's services or the cloud metadata; QUIC,
     WebRTC and service workers are off during the audit.
+  - **Git details of a service** (branch, commit, remote) are read only from the `.git` of the folder's owner: a
+    `.git` link, or a `gitdir:` line pointing to another owner's repository (root's included), is ignored.
