@@ -7,6 +7,7 @@ dashboard names its fix (``action``, ``target``), which mas.healthfix applies.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -630,6 +631,54 @@ def check_firewall(host: Host) -> list[Check]:
                   fix, action="firewall-open-web", target=firewall)]
 
 
+# Services that should never answer the internet. ``True``: no password by default (anyone reads and writes it all).
+DATA_PORTS = {5432: ("PostgreSQL", False), 3306: ("MySQL / MariaDB", False), 6379: ("Redis", True),
+              27017: ("MongoDB", True), 9200: ("Elasticsearch", True), 11211: ("Memcached", True),
+              5984: ("CouchDB", False), 8086: ("InfluxDB", False), 2375: ("the Docker API", True),
+              2379: ("etcd", True)}
+
+
+def _public_address(address: str) -> bool:
+    """Listening on every address, or on one reachable from the internet (not loopback, private or link-local)."""
+    if address in ("0.0.0.0", "::", "*", ""):
+        return True
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return ip.is_global
+
+
+def check_exposed_data(sockets: list[ListeningSocket]) -> list[Check]:
+    """A database, a cache or the Docker API that listens on a public address: the most common way data leaks. Ports
+    published by Docker (docker-proxy) go around ufw and firewalld, which then give a false sense of safety."""
+    found: dict[int, list[str]] = {}
+    for s in sockets:
+        if s.port in DATA_PORTS and _public_address(s.address):
+            found.setdefault(s.port, []).append(s.process or "?")
+    out = []
+    for port, procs in sorted(found.items()):
+        name, open_by_default = DATA_PORTS[port]
+        docker = any(p.startswith("docker-proxy") for p in procs)
+        detail = (f"{name} listens on port {port} of every address, not only 127.0.0.1"
+                  + (", through a port published by Docker, which ufw and firewalld do not filter" if docker else
+                     " (a firewall rule may still block it, but one change is enough to open it)")
+                  + (": with no password by default, anyone who reaches it reads and changes everything"
+                     + (" and starts containers as root" if port == 2375 else "") if open_by_default else
+                     ": its passwords are then guessed from the whole internet") + ".")
+        fix = (f"publish it on the loopback only: \"127.0.0.1:{port}:{port}\" in the ports of its compose file"
+               if docker else {
+                   5432: "listen_addresses = 'localhost' in postgresql.conf, then restart PostgreSQL",
+                   3306: "bind-address = 127.0.0.1 in the [mysqld] section, then restart the server",
+                   6379: "bind 127.0.0.1 -::1 and protected-mode yes in redis.conf, then restart Redis",
+                   27017: "net.bindIp: 127.0.0.1 in mongod.conf, then restart MongoDB",
+                   2375: "remove -H tcp://0.0.0.0:2375 from dockerd (use the unix socket, or TLS on 2376)",
+               }.get(port, f"make it listen on 127.0.0.1 only (port {port})"))
+        out.append(Check("error" if open_by_default else "warning", "security",
+                         f"{name[0].upper()}{name[1:]} is reachable from the internet", detail, fix))
+    return out
+
+
 def _kernel_key(release: str) -> list:
     return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", release)]
 
@@ -925,6 +974,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     checks += check_platform(host) + check_firewall(host) + check_updates(host) + check_clock(host)
     checks += check_logrotate(host)
     checks += check_ssh(host, sockets) + check_disk(host) + check_restore_copies(host, ctx.config)
+    checks += check_exposed_data(sockets)
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_renewal(host, db) + check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)

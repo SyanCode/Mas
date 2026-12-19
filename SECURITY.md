@@ -749,3 +749,8 @@ Found by an internal review and fixed:
     archive folder only (a wildcard certificate that covers the name is mounted at that name), nothing when there is
     no certificate yet (Docker would make an empty folder where certbot must create it). Renewals still reach the
     container. A service written before shows a warning on the Health page until it is deployed again.
+  - **Databases open to the internet are reported.** The Health page now flags PostgreSQL, MySQL / MariaDB, Redis,
+    MongoDB, Elasticsearch, Memcached, CouchDB, InfluxDB, etcd and the Docker API (2375) when they listen on every
+    address or on a public one (loopback and private networks are fine), on any system. It says when the port is
+    published by Docker, which ufw and firewalld do not filter, and how to bind it to 127.0.0.1. Those with no
+    password by default (Redis, MongoDB, the Docker API…) are errors.
