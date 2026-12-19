@@ -446,7 +446,7 @@ when the server changes. Unset, the file stays empty and Caddy is back to its ow
 Debian 12: a certificate from step-ca; with Pebble the account binding and the challenges pass, but Caddy 2.6 cannot
 read the date-form `Retry-After` of recent Pebble versions (newer Caddy versions can).
 
-**Wildcard certificate.** `mas cert wildcard example.com` gets `*.example.com` and `example.com` through the DNS-01
+**Wildcard certificate.** Settings → Domains → Wildcard certificates (or `mas cert wildcard example.com`) gets `*.example.com` and `example.com` through the DNS-01
 challenge, with the DNS provider connected in Mas (`mas dns connect`). Every app whose names it covers (one label
 under the domain, such as the previews `pr12.example.com`) then serves it at its next deploy instead of asking Let's
 Encrypt for a certificate of its own: a preview has HTTPS at once, and the limit of 50 certificates a week per domain

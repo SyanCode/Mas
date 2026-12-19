@@ -51,6 +51,10 @@ class SetRecord(BaseModel):
     overwrite: bool = False
 
 
+class Wildcard(BaseModel):
+    domain: str = Field(max_length=253)
+
+
 class LinkDomain(BaseModel):
     zone: str | None = Field(default=None, max_length=253)  # a connected zone; None = manual domain
     subdomain: str = Field(default="", max_length=200)
@@ -152,6 +156,44 @@ def register(
         db.set_setting(IPV6_KEY, ipv6)
         db.audit(s.username, "dns-settings", True, detail=f"ipv4={ipv4} ipv6={ipv6}")
         return {"ipv4": ipv4, "ipv6": ipv6}
+
+    wild_jobs: dict[str, dict] = {}  # domain -> the last request of a wildcard certificate (state, detail)
+
+    @app.get("/api/dns/wildcard")
+    async def wildcard_list(_=Depends(current_session)) -> dict:
+        from mas.acmedns import listing
+        return {"certificates": await asyncio.to_thread(listing, host), "jobs": wild_jobs}
+
+    @app.post("/api/dns/wildcard")
+    async def wildcard_request(body: Wildcard, s=Depends(current_session)) -> dict:
+        """*.domain through DNS-01 with the connected provider: certbot runs in the background (a minute or two)."""
+        import threading
+
+        from mas.acme import AcmeError
+        from mas.acmedns import AcmeDnsError, certbot_argv, issue, zone_of
+        domain = body.domain.strip().lower().removeprefix("*.")
+        try:
+            certbot_argv(host, config, domain)
+        except (AcmeDnsError, AcmeError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        index = await asyncio.to_thread(zones)
+        if zone_of(domain, list(index)) is None:
+            raise HTTPException(404, f"{domain} is not in a connected DNS account")
+        if wild_jobs.get(domain, {}).get("state") == "running":
+            raise HTTPException(409, f"*.{domain} is already being requested")
+        wild_jobs[domain] = {"state": "running", "detail": "", "at": int(time.time())}
+
+        def run() -> None:
+            try:
+                ok, out = issue(host, config, domain)
+            except Exception as exc:  # noqa: BLE001 - reported on the page, never lost in a thread
+                ok, out = False, str(exc)
+            wild_jobs[domain] = {"state": "ok" if ok else "failed", "detail": "" if ok else out[-600:],
+                                 "at": int(time.time())}
+            db.audit(s.username, "cert-wildcard", ok, detail=f"*.{domain}")
+
+        threading.Thread(target=run, name=f"mas-wildcard-{domain}", daemon=True).start()
+        return {"ok": True, "domain": domain, "wait": int(config.acme_dns_wait) * 2 + 30}
 
     @app.get("/api/dns/zones")
     async def dns_zones(_=Depends(current_session)) -> list[dict]:

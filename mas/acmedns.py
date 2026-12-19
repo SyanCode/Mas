@@ -149,3 +149,24 @@ def covering(host: Host, names: list[str]) -> str | None:
         if all(n == domain or (n.count(".") == domain.count(".") + 1 and n.endswith("." + domain)) for n in names):
             return folder
     return None
+
+
+def issue(host: Host, config: Config, domain: str) -> tuple[bool, str]:
+    """Run certbot for ``*.domain`` (as a unit of PID 1 on systemd: inside mas.service most of /etc is read-only)."""
+    argv = certbot_argv(host, config, domain)
+    if host.run(["systemctl", "is-system-running"]) is not None:
+        argv = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit",
+                f"mas-certbot-wildcard-{int(time.time())}", *argv]
+    result = host.run(argv, timeout=max(0, int(config.acme_dns_wait)) * 4 + 600)
+    out = ((result.stdout or "") + (result.stderr or "")).strip() if result else "certbot not found"
+    return bool(result and result.returncode == 0), out[-2000:]
+
+
+def listing(host: Host) -> list[dict]:
+    """The wildcard certificates of Mas, with their names and end of validity."""
+    from mas.health import _read_cert  # cryptography, loaded only here
+    out = []
+    for domain, folder in sorted(wildcards(host).items()):
+        expires, names = _read_cert(host, f"/etc/letsencrypt/live/{folder}/fullchain.pem")
+        out.append({"domain": domain, "names": names, "expires": expires.isoformat() if expires else None})
+    return out

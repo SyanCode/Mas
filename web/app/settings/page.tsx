@@ -188,6 +188,8 @@ function DomainsCard() {
           </div>
         )}
 
+        {status && status.providers.length > 0 && <WildcardCerts />}
+
         <div className="space-y-2">
           <div className="font-medium">{t("Connect a registrar")}</div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -232,6 +234,74 @@ function DomainsCard() {
         )}
       </div>
     </Card>
+  );
+}
+
+type WildcardJob = { state: "running" | "ok" | "failed"; detail: string; at: number };
+type WildcardInfo = { certificates: { domain: string; names: string[]; expires: string | null }[]; jobs: Record<string, WildcardJob> };
+
+function WildcardCerts() {
+  const t = useT();
+  const [info, setInfo] = useState<WildcardInfo | null>(null);
+  const [zones, setZones] = useState<string[]>([]);
+  const [domain, setDomain] = useState("");
+  const [error, setError] = useState("");
+
+  const load = () => api<WildcardInfo>("/dns/wildcard").then(setInfo).catch((e: ApiError) => setError(e.detail));
+  useEffect(() => {
+    load();
+    api<{ zone: string }[]>("/dns/zones").then((z) => {
+      setZones(z.map((x) => x.zone));
+      setDomain((d) => d || z[0]?.zone || "");
+    }).catch(() => {});
+  }, []);
+  const running = Object.values(info?.jobs ?? {}).some((j) => j.state === "running");
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(load, 3000);
+    return () => clearInterval(id);
+  }, [running]);
+
+  async function request(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    try {
+      await api("/dns/wildcard", { method: "POST", body: { domain } });
+      load();
+    } catch (err) {
+      setError((err as ApiError).detail);
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="font-medium">{t("Wildcard certificates")}</div>
+      <p className="text-xs text-zinc-500">
+        {t("One certificate for a domain and every name one level under it (previews included): new sites get HTTPS at once, outside the weekly limit of Let's Encrypt. Obtained through your registrar (DNS-01) and renewed by itself.")}
+      </p>
+      <ErrorText>{error}</ErrorText>
+      {info?.certificates.map((c) => (
+        <div key={c.domain} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 px-3 py-2 dark:border-white/[0.08]">
+          <span className="mono">*.{c.domain}</span>
+          <span className="text-xs text-zinc-500">{c.expires ? t("valid until {date}", { date: new Date(c.expires).toLocaleDateString() }) : t("unreadable")}</span>
+        </div>
+      ))}
+      {Object.entries(info?.jobs ?? {}).filter(([, j]) => j.state !== "ok").map(([d, j]) => (
+        <div key={d} className="text-xs">
+          {j.state === "running"
+            ? <span className="flex items-center gap-2 text-zinc-500"><Spinner />{t("Asking for *.{domain}: the TXT record must reach your registrar's name servers first (a minute or two).", { domain: d })}</span>
+            : <span className="text-rose-500">{t("*.{domain} was not obtained:", { domain: d })} <code className="whitespace-pre-wrap">{j.detail}</code></span>}
+        </div>
+      ))}
+      {zones.length > 0 && (
+        <form onSubmit={request} className="flex flex-wrap gap-2">
+          <Select value={domain} onChange={(e) => setDomain(e.target.value)} className="max-w-[17rem]">
+            {zones.map((z) => <option key={z} value={z}>*.{z}</option>)}
+          </Select>
+          <Button type="submit" disabled={running || !domain}>{running ? <Spinner /> : null}{t("Get the certificate")}</Button>
+        </form>
+      )}
+    </div>
   );
 }
 

@@ -1110,13 +1110,13 @@ def cert_wildcard(
     Every app whose names it covers (previews pr12.DOMAIN included) uses it at its next deploy instead of asking
     Let's Encrypt for a certificate of its own."""
     from mas.acme import AcmeError
-    from mas.acmedns import AcmeDnsError, certbot_argv, zone_of
+    from mas.acmedns import AcmeDnsError, certbot_argv, issue, zone_of
     from mas.dns import zone_index
 
     env: Env = ctx.obj
     domain = domain.strip().lower().removeprefix("*.")
     try:
-        argv = certbot_argv(env.host, env.config, domain)
+        certbot_argv(env.host, env.config, domain)
     except (AcmeDnsError, AcmeError) as exc:
         fail(str(exc))
         return
@@ -1125,9 +1125,7 @@ def cert_wildcard(
         fail(f"no DNS provider connected in Mas hosts {domain} (mas dns connect <provider>)"
              + (f": {'; '.join(errors)}" if errors else ""))
     console.print(f"certbot: *.{domain} and {domain} through DNS-01 (about {env.config.acme_dns_wait * 2 + 30} s)")
-    result = env.host.run(argv, timeout=env.config.acme_dns_wait * 4 + 600)
-    out = ((result.stdout or "") + (result.stderr or "")).strip() if result else "certbot not found"
-    ok = bool(result and result.returncode == 0)
+    ok, out = issue(env.host, env.config, domain)
     env.db.audit(actor(), "cert-wildcard", ok, detail=f"*.{domain}")
     if not ok:
         fail(f"certbot failed:\n{out[-2000:]}")

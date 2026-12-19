@@ -525,3 +525,39 @@ def test_tokens_never_take_over_a_name_that_has_records(api):
     assert client.post("/api/dns/record", json={"zone": "sxn.fr", "subdomain": "new", "type": "A"}, headers=th).status_code == 200
     dkim = {"zone": "sxn.fr", "subdomain": "mail._domainkey", "type": "TXT", "target": "v=DKIM1; k=rsa; p=MIIB"}
     assert client.post("/api/dns/record", json=dkim, headers=th).status_code == 200
+
+
+def test_a_wildcard_certificate_from_the_dashboard(api, monkeypatch):
+    import threading
+    client, db, fake, queued, h = api
+    connect(client, h)
+    release, calls = threading.Event(), []
+
+    def issue(host, config, domain):
+        calls.append(domain)
+        release.wait(10)
+        return (domain == "example.com", "certbot: refused")
+    monkeypatch.setattr("mas.acmedns.issue", issue)
+
+    assert client.post("/api/dns/wildcard", json={"domain": "other.net"}, headers=h).status_code == 404
+    assert client.post("/api/dns/wildcard", json={"domain": "bad domain"}, headers=h).status_code == 400
+    r = client.post("/api/dns/wildcard", json={"domain": "*.Example.com"}, headers=h)
+    assert r.status_code == 200 and r.json()["domain"] == "example.com"
+    # a second request while certbot runs would race on the same TXT records
+    assert client.post("/api/dns/wildcard", json={"domain": "example.com"}, headers=h).status_code == 409
+    assert client.get("/api/dns/wildcard").json()["jobs"]["example.com"]["state"] == "running"
+    release.set()
+    for _ in range(100):
+        if client.get("/api/dns/wildcard").json()["jobs"]["example.com"]["state"] != "running":
+            break
+        threading.Event().wait(0.05)
+    assert client.get("/api/dns/wildcard").json()["jobs"]["example.com"]["state"] == "ok"
+    assert calls == ["example.com"]
+    client.post("/api/dns/wildcard", json={"domain": "sxn.fr"}, headers=h)
+    for _ in range(100):
+        job = client.get("/api/dns/wildcard").json()["jobs"].get("sxn.fr", {})
+        if job.get("state") not in (None, "running"):
+            break
+        threading.Event().wait(0.05)
+    assert job == {"state": "failed", "detail": "certbot: refused", "at": job["at"]}
+    assert not auth.api_token_allowed("/api/dns/wildcard")  # certbot as root, records for a whole domain

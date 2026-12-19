@@ -171,9 +171,10 @@ def test_write_token_cannot_purge_supabase_nor_open_its_studio(env):
 def test_write_token_cannot_move_dns_grant_editors_or_copy_variables_to_previews(env):
     client, db, uid = env
     h = make(db, uid, "write")
-    for path in ("/api/dns/settings", "/api/apps/site/cms/editors"):
+    for path in ("/api/dns/settings", "/api/dns/wildcard", "/api/apps/site/cms/editors"):
         assert not auth.api_token_allowed(path)
     assert client.put("/api/dns/settings", headers=h, json={"ipv4": "203.0.113.66", "ipv6": ""}).status_code == 403
+    assert client.post("/api/dns/wildcard", headers=h, json={"domain": "example.com"}).status_code == 403
     db.create_app("site", name="site", repo="acme/site", branch="main", type="static", mode="managed",
                   domain="site.example.com")
     assert client.put("/api/apps/site/cms/editors", headers=h, json={"user_ids": []}).status_code == 403
