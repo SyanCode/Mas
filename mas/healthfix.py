@@ -273,6 +273,8 @@ class HealthFixer:
         elif target == "ufw":  # ufw writes /etc/ufw, which mas.service cannot: through systemd-run
             steps = [["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", port]
                      for port in ("80/tcp", "443/tcp")]
+        elif target == "iptables":
+            return self._iptables_open([(80, "tcp"), (443, "tcp")])
         else:
             raise FixError("unknown firewall")
         outputs = []
@@ -297,6 +299,8 @@ class HealthFixer:
         elif firewall == "ufw":  # ufw writes /etc/ufw, which mas.service cannot: through systemd-run
             steps = [["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", f"{p}/{proto}"]
                      for p, proto in closed]
+        elif firewall == "iptables":
+            return self._iptables_open(closed)
         else:
             raise FixError("unknown firewall")
         outputs = []
@@ -308,6 +312,50 @@ class HealthFixer:
         return {"ok": True, "output": "\n".join(o for o in outputs if o)
                 or "open: " + ", ".join(f"{p}/{proto}" for p, proto in closed)}
 
+    def _iptables_open(self, ports: list[tuple[int, str]]) -> dict:
+        """An ACCEPT rule per port at the top of INPUT (IPv4, and IPv6 when ip6tables is there), then the rules
+        saved where this system reloads them at boot."""
+        from mas.platform import _binary
+        outputs: list[str] = []
+        tools = ["iptables"] + (["ip6tables"] if _binary(self.host, "ip6tables") else [])
+        for tool in tools:
+            for port, proto in ports:
+                check = self.host.run([tool, "-C", "INPUT", "-p", proto, "--dport", str(port), "-j", "ACCEPT"], timeout=30)
+                if check is not None and check.ok:
+                    continue  # already there
+                ok, out = self._run([tool, "-I", "INPUT", "-p", proto, "--dport", str(port), "-j", "ACCEPT"], timeout=30)
+                outputs.append(out)
+                if not ok:
+                    return {"ok": False, "output": "\n".join(o for o in outputs if o) or f"{tool} refused the rule"}
+        saved = self._iptables_save()
+        opened = ", ".join(f"{p}/{proto}" for p, proto in ports)
+        return {"ok": True, "output": "\n".join(o for o in outputs if o) or f"open: {opened}" + (
+            f"; saved ({saved})" if saved else "; not saved: this system has no iptables rules file Mas knows "
+            "(install iptables-persistent / iptables-services), so they go away at the next reboot")}
+
+    def _iptables_save(self) -> str | None:
+        """Keep the rules after a reboot, the way this system reloads them. Through systemd-run: /etc is read-only
+        for mas.service. Returns where, or None."""
+        from mas.platform import _binary
+        wrap = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect"]
+        if _binary(self.host, "netfilter-persistent"):  # Debian, Ubuntu: iptables-persistent
+            ok, _ = self._run([*wrap, "netfilter-persistent", "save"], timeout=60)
+            return "netfilter-persistent" if ok else None
+        if self.host.init_system == "openrc" and self.host.exists("/etc/init.d/iptables"):  # Alpine
+            ok, _ = self._run(["rc-service", "iptables", "save"], timeout=60)
+            if ok and self.host.exists("/etc/init.d/ip6tables"):
+                self._run(["rc-service", "ip6tables", "save"], timeout=60)
+            return "rc-service iptables save" if ok else None
+        for v4, v6 in (("/etc/sysconfig/iptables", "/etc/sysconfig/ip6tables"),  # RHEL: iptables-services
+                       ("/etc/iptables/rules.v4", "/etc/iptables/rules.v6")):
+            if self.host.exists(v4):
+                script = f"iptables-save > {v4}.mas-new && mv {v4}.mas-new {v4}"
+                if self.host.exists(v6) and _binary(self.host, "ip6tables-save"):
+                    script += f" && ip6tables-save > {v6}.mas-new && mv {v6}.mas-new {v6}"
+                ok, _ = self._run([*wrap, "sh", "-c", script], timeout=60)
+                return v4 if ok else None
+        return None
+
     def _firewall_open_http3(self, target: str) -> dict:
         if target == "firewalld":
             from mas.health import firewalld_zone
@@ -316,6 +364,8 @@ class HealthFixer:
                      ["firewall-cmd", "--reload"]]
         elif target == "ufw":
             steps = [["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", "443/udp"]]
+        elif target == "iptables":
+            return self._iptables_open([(443, "udp")])
         else:
             raise FixError("unknown firewall")
         outputs = []

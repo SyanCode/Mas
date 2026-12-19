@@ -643,8 +643,17 @@ def test_a_service_whose_ports_the_firewall_blocks_is_reported_and_opened(env):
     status = ("Status: active\n\nTo                         Action      From\n--                         ------      ----\n"
               "80,443/tcp                 ALLOW       Anywhere\n8081/tcp                   ALLOW       Anywhere\n")
     host._commands = {"ufw status": {"output": status}, "systemd-run *": {"output": "Rule added"}, **host._commands}
-    checks = {c["target"]: c for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
-              if c.get("action") and c["action"]["id"] == "firewall-open-ports"}
+
+    def reported():
+        return {c["target"]: c for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+                if c.get("action") and c["action"]["id"] == "firewall-open-ports"}
+    # Docker publishes ports with NAT rules ahead of the firewall: by default nothing is blocked
+    assert reported() == {}
+    host.write_text("/etc/docker/daemon.json", '{"iptables": true}')
+    assert reported() == {}
+    # told not to touch iptables, Docker serves them through docker-proxy, which the firewall filters
+    host.write_text("/etc/docker/daemon.json", '{"iptables": false, "log-driver": "journald"}')
+    checks = reported()
     assert set(checks) == {"mc", "bed"}
     assert "25565/tcp" in checks["mc"]["detail"] and checks["bed"]["fix"] == "sudo ufw allow 19132/udp"
     r = fix(client, h, "firewall-open-ports", "bed")
@@ -652,3 +661,82 @@ def test_a_service_whose_ports_the_firewall_blocks_is_reported_and_opened(env):
     assert ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", "19132/udp"] in host.executed
     assert not any("8081" in " ".join(a) for a in host.executed)  # already open: not touched
     assert fix(client, h, "firewall-open-ports", "nope").status_code != 200
+
+
+IPTABLES_RHEL = """-P INPUT ACCEPT
+-P FORWARD ACCEPT
+-P OUTPUT ACCEPT
+-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A INPUT -p icmp -j ACCEPT
+-A INPUT -i lo -j ACCEPT
+-A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
+-A INPUT -j REJECT --reject-with icmp-host-prohibited
+"""
+
+
+def test_iptables_rules_are_read_in_order():
+    from mas.health import iptables_allows
+    assert iptables_allows("-P INPUT ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT\n") is None  # lets all in
+    assert iptables_allows("-P INPUT ACCEPT\n-A INPUT -m conntrack --ctstate INVALID -j DROP\n") is None
+    allows = iptables_allows(IPTABLES_RHEL)  # the RHEL / CentOS default: a final REJECT
+    assert allows(22, "tcp") and not allows(80, "tcp") and not allows(22, "udp")
+    allows = iptables_allows(IPTABLES_RHEL.replace(
+        "-A INPUT -j REJECT", "-A INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT\n"
+        "-A INPUT -p udp -m udp --dport 19000:19200 -j ACCEPT\n-A INPUT -j REJECT"))
+    assert allows(80, "tcp") and allows(443, "tcp") and allows(19132, "udp") and not allows(19132, "tcp")
+    # a DROP policy, rules in a chain of their own, and rules for some addresses only (not counted)
+    allows = iptables_allows("-P INPUT DROP\n-N web\n-A INPUT -s 10.0.0.0/8 -j ACCEPT\n-A INPUT -j web\n"
+                             "-A web -p tcp --dport 443 -j ACCEPT\n-A web -p tcp ! --dport 80 -j ACCEPT\n")
+    assert allows(443, "tcp") and not allows(80, "tcp") and not allows(8080, "tcp")
+    # a REJECT placed after the ACCEPT does not undo it; one placed before wins
+    allows = iptables_allows("-P INPUT ACCEPT\n-A INPUT -p tcp --dport 80 -j DROP\n-A INPUT -p tcp --dport 80 -j ACCEPT\n")
+    assert not allows(80, "tcp") and allows(443, "tcp")
+
+
+def test_an_iptables_firewall_that_blocks_the_web_ports_is_reported_and_opened(env):
+    client, host, db, h = env
+    host.write_text("/usr/sbin/iptables", "")
+    host.write_text("/usr/sbin/ip6tables", "")
+    host.write_text("/usr/sbin/netfilter-persistent", "")
+    host._commands = {"iptables -S": {"output": IPTABLES_RHEL},
+                      "iptables -C *": {"output": "Bad rule", "returncode": 1},
+                      "ip6tables -C *": {"output": "Bad rule", "returncode": 1},
+                      "iptables -I *": {"output": ""}, "ip6tables -I *": {"output": ""},
+                      "systemd-run *": {"output": "run-parts: executing /usr/share/netfilter-persistent/plugins.d"},
+                      **host._commands}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    fw = next(c for c in checks if c["title"].startswith("The firewall blocks"))
+    assert fw["title"] == "The firewall blocks the web ports 80 and 443" and fw["target"] == "iptables"
+    r = fix(client, h, "firewall-open-web", "iptables")
+    assert r.status_code == 200 and r.json()["ok"], r.json()
+    for tool in ("iptables", "ip6tables"):
+        for port in ("80", "443"):
+            assert [tool, "-I", "INPUT", "-p", "tcp", "--dport", port, "-j", "ACCEPT"] in host.executed
+    assert ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "netfilter-persistent", "save"] in host.executed
+    assert "netfilter-persistent" in r.json()["output"]
+    # once the rules are there, nothing is reported and the fix is refused
+    host._commands["iptables -S"] = {"output": IPTABLES_RHEL.replace(
+        "-P OUTPUT ACCEPT\n", "-P OUTPUT ACCEPT\n-A INPUT -p tcp -m tcp --dport 443 -j ACCEPT\n"
+        "-A INPUT -p tcp -m tcp --dport 80 -j ACCEPT\n")}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    assert not any(c["title"].startswith("The firewall blocks") for c in checks)
+    assert fix(client, h, "firewall-open-web", "iptables").status_code != 200
+
+
+def test_iptables_rules_are_saved_where_the_system_reloads_them(tmp_path):
+    from mas.healthfix import HealthFixer
+    host = FixtureHost(tmp_path / "root")
+    host.write_text("/usr/sbin/iptables", "")
+    host._commands = {"iptables -C *": {"output": "", "returncode": 0}, "systemd-run *": {"output": ""}}
+    fixer = HealthFixer(host, Config(), tmp_path / "backups", None, None)
+    # RHEL with iptables-services: the rules file, replaced whole
+    host.write_text("/etc/sysconfig/iptables", "*filter\n")
+    r = fixer._iptables_open([(443, "udp")])
+    assert r["ok"] and "/etc/sysconfig/iptables" in r["output"]
+    assert not any(a[:2] == ["iptables", "-I"] for a in host.executed)  # the rule was already there
+    script = next(a for a in host.executed if a[0] == "systemd-run")[-1]
+    assert script == "iptables-save > /etc/sysconfig/iptables.mas-new && mv /etc/sysconfig/iptables.mas-new /etc/sysconfig/iptables"
+    # nowhere Mas knows: open now, and said plainly that a reboot drops it
+    host.remove("/etc/sysconfig/iptables")
+    r = fixer._iptables_open([(443, "udp")])
+    assert r["ok"] and "next reboot" in r["output"]

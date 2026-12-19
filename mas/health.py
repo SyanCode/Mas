@@ -726,6 +726,11 @@ def web_ports_closed(host: Host) -> tuple[str, list[str]] | None:
         if status is None or not status.ok or "Status: active" not in status.stdout:
             return None
         closed = [p for p in ("80", "443") if not _ufw_allows(status.stdout, p)]
+    elif firewall == "iptables":
+        rules = firewall_rules(host)
+        if rules is None:
+            return None
+        closed = [p for p in ("80", "443") if not rules[1](int(p), "tcp")]
     else:
         return None
     return (firewall, closed) if closed else None
@@ -740,6 +745,8 @@ def check_firewall(host: Host) -> list[Check]:
         zone = firewalld_zone(host)
         flag = f" --zone={zone}" if zone else ""
         fix = (f"sudo firewall-cmd --permanent{flag} --add-service=http --add-service=https && sudo firewall-cmd --reload")
+    elif firewall == "iptables":
+        fix = "sudo iptables -I INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT   # then save the rules"
     else:
         fix = "sudo ufw allow 80/tcp && sudo ufw allow 443/tcp"
     return [Check("error", "platform", f"The firewall blocks the web port{'s' if len(closed) > 1 else ''} "
@@ -776,7 +783,82 @@ def quic_port_closed(host: Host) -> str | None:
         if status is None or not status.ok or "Status: active" not in status.stdout:
             return None
         return None if _ufw_allows(status.stdout, "443", "udp") else firewall
+    if firewall == "iptables":
+        rules = firewall_rules(host)
+        return None if rules is None or rules[1](443, "udp") else firewall
     return None
+
+
+def iptables_allows(rules: str):
+    """allows(port, proto) for the INPUT chain listed by `iptables -S`, or None when it lets everything in (an
+    ACCEPT policy and no final DROP / REJECT). Read in order, following jumps to user chains: a rule accepting
+    the port from anywhere before a rule dropping everything opens it."""
+    chains: dict[str, list[list[str]]] = {}
+    policy: dict[str, str] = {}
+    for line in rules.splitlines():
+        words = line.split()
+        if len(words) >= 3 and words[0] == "-P":
+            policy[words[1]] = words[2]
+        elif len(words) >= 2 and words[0] in ("-A", "-N"):
+            chains.setdefault(words[1], [])
+            if words[0] == "-A":
+                chains[words[1]].append(words[2:])
+
+    def value(rule: list[str], *flags: str) -> str | None:
+        for i, w in enumerate(rule[:-1]):
+            if w in flags:
+                return rule[i + 1]
+        return None
+
+    def ports_of(rule: list[str]) -> list[tuple[int, int]] | None:
+        spec = value(rule, "--dport", "--destination-port", "--dports", "--destination-ports")
+        if spec is None:
+            return None
+        out = []
+        for item in spec.split(","):
+            low, _, high = item.partition(":")
+            if low.isdigit():
+                out.append((int(low), int(high) if high.isdigit() else int(low)))
+        return out
+
+    def verdict(chain: str, port: int, proto: str, depth: int = 0) -> str | None:
+        """ACCEPT / DROP decided in chain for a new connection from anywhere, or None (falls through)."""
+        for rule in chains.get(chain, []):
+            if "!" in rule or value(rule, "-s", "--source", "-i", "--in-interface") is not None:
+                continue  # conditions this check does not weigh: a rule for some addresses or interfaces only
+            if value(rule, "--state", "--ctstate") is not None and "NEW" not in (value(rule, "--state", "--ctstate") or ""):
+                continue  # ESTABLISHED,RELATED: not a new visitor
+            given = value(rule, "-p", "--protocol")
+            if given not in (None, "all", proto):
+                continue
+            ports = ports_of(rule)
+            if ports is not None and not any(lo <= port <= hi for lo, hi in ports):
+                continue
+            target = value(rule, "-j", "--jump", "-g", "--goto")
+            if target in ("ACCEPT",):
+                return "ACCEPT"
+            if target in ("DROP", "REJECT"):
+                return "DROP"
+            if target in chains and depth < 5:
+                found = verdict(target, port, proto, depth + 1)
+                if found:
+                    return found
+        return None
+
+    def drops(chain: str, depth: int = 0) -> bool:
+        """A rule reachable from chain that drops new connections (a state rule without NEW does not)."""
+        for rule in chains.get(chain, []):
+            state = value(rule, "--state", "--ctstate")
+            if state is not None and "NEW" not in state:
+                continue
+            target = value(rule, "-j", "--jump", "-g", "--goto")
+            if target in ("DROP", "REJECT") or (target in chains and depth < 5 and drops(target, depth + 1)):
+                return True
+        return False
+
+    if policy.get("INPUT", "ACCEPT") == "ACCEPT" and not drops("INPUT"):
+        return None
+    return lambda port, proto: (verdict("INPUT", port, proto) or policy.get("INPUT", "ACCEPT")) == "ACCEPT"
 
 
 def firewall_rules(host: Host):
@@ -810,6 +892,12 @@ def firewall_rules(host: Host):
         if status is None or not status.ok or "Status: active" not in status.stdout:
             return None
         return firewall, lambda port, proto: _ufw_allows(status.stdout, str(port), proto)
+    if firewall == "iptables":
+        listing = host.run(["iptables", "-S"], timeout=10)
+        if listing is None or not listing.ok:
+            return None
+        allowed = iptables_allows(listing.stdout)
+        return None if allowed is None else (firewall, allowed)
     return None
 
 
@@ -840,10 +928,24 @@ def stack_published_ports(app: dict) -> list[tuple[int, str]]:
     return sorted(set(out))
 
 
+def container_ports_skip_firewall(host: Host) -> bool:
+    """True when the container engine publishes ports itself, past the host firewall. Docker and Podman forward a
+    published port with NAT rules ahead of the INPUT chain that ufw, firewalld and iptables INPUT rules filter (and
+    Docker adds a firewalld policy that lets it through): the firewall does not block them. Only Docker told not to
+    touch iptables ("iptables": false in daemon.json) serves them through docker-proxy, which the firewall filters."""
+    import json as _json
+    try:
+        config = _json.loads(host.read_text("/etc/docker/daemon.json") or "{}")
+    except ValueError:
+        return True
+    return not (isinstance(config, dict) and config.get("iptables") is False)
+
+
 def stack_ports_closed(host: Host, db) -> list[tuple[dict, list[tuple[int, str]], str]]:
-    """(service, its published ports the firewall blocks, firewall) for every deployed ready-made service."""
+    """(service, its published ports the firewall blocks, firewall) for every deployed ready-made service. Empty
+    while the container engine publishes ports past the firewall (the usual case: see container_ports_skip_firewall)."""
     stacks = [a for a in db.list_apps() if a.get("mode") == "stack" and a.get("current_release")]
-    if not stacks:
+    if not stacks or container_ports_skip_firewall(host):
         return []
     rules = firewall_rules(host)
     if rules is None:
@@ -866,6 +968,9 @@ def check_stack_firewall(host: Host, db) -> list[Check]:
             flag = f" --zone={zone}" if zone else ""
             fix = (f"sudo firewall-cmd --permanent{flag} " + " ".join(f"--add-port={p}/{proto}" for p, proto in closed)
                    + " && sudo firewall-cmd --reload")
+        elif firewall == "iptables":
+            fix = " && ".join(f"sudo iptables -I INPUT -p {proto} --dport {p} -j ACCEPT" for p, proto in closed) \
+                + "   # then save the rules"
         else:
             fix = " && ".join(f"sudo ufw allow {p}/{proto}" for p, proto in closed)
         checks.append(Check(
@@ -884,6 +989,8 @@ def check_http3_firewall(host: Host) -> list[Check]:
         zone = firewalld_zone(host)
         flag = f" --zone={zone}" if zone else ""
         fix = f"sudo firewall-cmd --permanent{flag} --add-port=443/udp && sudo firewall-cmd --reload"
+    elif firewall == "iptables":
+        fix = "sudo iptables -I INPUT -p udp --dport 443 -j ACCEPT   # then save the rules"
     else:
         fix = "sudo ufw allow 443/udp"
     return [Check("info", "platform", "HTTP/3 is blocked by the firewall",

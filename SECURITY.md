@@ -982,3 +982,10 @@ Found by an internal review and fixed:
   - **GitLab mirror**: a GitHub branch named `mas-kept/…` is ignored (it would replace a kept copy); removed
     branches go first, so `a` becoming `a/b` on GitHub no longer stops the sync. Opening a service's ports in the
     firewall is a person's decision (403 to API tokens): the rule outlives the service.
+  - **Firewall, iptables**: plain iptables rules are read (`iptables -S`, in order, following user chains; rules
+    limited to some addresses or interfaces are not counted) and a port is opened with one `ACCEPT` rule for that
+    port and protocol at the top of `INPUT` (IPv4 and IPv6), never by changing the policy. The rules are saved
+    through the system's own way (`netfilter-persistent save`, `rc-service iptables save`, or `iptables-save` into a
+    new file moved over `/etc/sysconfig/iptables` / `/etc/iptables/rules.v4`). Ports a container engine publishes
+    are not reported as blocked: Docker and Podman forward them ahead of the host firewall (bind a service to
+    `127.0.0.1` to keep it private).
