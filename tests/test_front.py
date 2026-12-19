@@ -72,6 +72,46 @@ def test_an_app_deploys_behind_caddy(env):  # noqa: F811
     assert not host.exists("/etc/caddy/mas/web.caddy")
 
 
+def test_behind_caddy_the_acme_server_of_the_config_is_the_one_caddy_asks(env):  # noqa: F811
+    import os
+    from dataclasses import replace
+    host, db, config = env["host"], env["db"], env["deployer"].config
+    host.write_text(CADDYFILE, "{\n}\n")
+    host._commands = {"caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile": {"output": "Valid"}, **host._commands}
+    # nothing set: Caddy's own default, no file
+    front = Front(host, db, config)
+    front.configure("caddy", 8088)
+    assert "import" not in host.read_text(front.site("web", ["web.example.com"])).split("{", 1)[1]
+    assert not host.exists("/etc/caddy/mas-acme.conf")
+    # another CA with an account binding: every site imports a file only root and Caddy's group read
+    front.config = replace(config, acme_server="https://ca.example.net/acme/directory", acme_eab_kid="kid-1",
+                           acme_eab_hmac_key="c2VjcmV0LWhtYWM", letsencrypt_email="ops@example.com")
+    host.executed.clear()
+    site = host.read_text(front.site("web", ["web.example.com"]))
+    assert "web.example.com {\n    import /etc/caddy/mas-acme.conf\n" in site and "c2VjcmV0" not in site
+    tls = host.read_text("/etc/caddy/mas-acme.conf")
+    assert "issuer acme {\n        dir https://ca.example.net/acme/directory\n        eab kid-1 c2VjcmV0LWhtYWM\n" in tls
+    assert "email ops@example.com" in tls
+    assert os.stat(host.real("/etc/caddy/mas-acme.conf")).st_mode & 0o007 == 0
+    assert ["systemctl", "reload", "caddy"] in host.executed
+    # the server changes, the sites do not: Caddy still reloads to use it
+    front.config = replace(front.config, acme_server="https://other.example.net/dir", acme_eab_kid="",
+                           acme_eab_hmac_key="")
+    host.executed.clear()
+    front.site("web", ["web.example.com"])
+    assert "dir https://other.example.net/dir" in host.read_text("/etc/caddy/mas-acme.conf")
+    assert "eab" not in host.read_text("/etc/caddy/mas-acme.conf")
+    assert ["systemctl", "reload", "caddy"] in host.executed
+    # unset: the file stays (sites import it) but says nothing, Caddy's default again
+    front.config = replace(front.config, acme_server="")
+    front.site("web", ["web.example.com"])
+    assert "tls" not in host.read_text("/etc/caddy/mas-acme.conf").split("\n", 1)[1]
+    # a value that would break out of the Caddyfile is refused
+    front.config = replace(front.config, acme_server="https://ca.example.net/x}\nimport /etc/shadow")
+    with pytest.raises(FrontError, match="acme_server"):
+        front.site("web", ["web.example.com"])
+
+
 def test_switching_refuses_foreign_sites_then_moves_every_site(env):  # noqa: F811
     host, db, deployer = env["host"], env["db"], env["deployer"]
     host.write_text(CADDYFILE, "{\n}\n")

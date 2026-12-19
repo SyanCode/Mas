@@ -370,7 +370,7 @@ def create_app(
     deployer = Deployer(host, config, db, github_client, find_service=scanner.get,
                         on_change=lambda: scanner.refresh())
     from mas.front import Front
-    deployer.front = Front(host, db)  # nginx behind Caddy or Apache, when set (mas front)
+    deployer.front = Front(host, db, config)  # nginx behind Caddy or Apache, when set (mas front)
     supabase = SupabaseManager(host, config, db, deployer)
     appdb = AppDatabases(host, config, db, supabase, deployer, github_client)
     stacks = StackManager(host, config, db, deployer, opener=ovh_opener)

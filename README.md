@@ -427,6 +427,12 @@ that server too (`certbot renew --dry-run` alone would ask Let's Encrypt's test 
 (a certificate obtained, then the Health page's renewal test passing) and with Pebble, the test server of Let's
 Encrypt, with External Account Binding required (obtained, renewed, test-renewed).
 
+Behind Caddy (`mas front caddy`) Caddy asks that server itself: each site of Mas imports `/etc/caddy/mas-acme.conf`,
+a `tls { issuer acme { dir …; eab …; email … } }` block readable by root and Caddy's group only, and Caddy reloads
+when the server changes. Unset, the file stays empty and Caddy is back to its own default. Checked with Caddy 2.6 on
+Debian 12: a certificate from step-ca; with Pebble the account binding and the challenges pass, but Caddy 2.6 cannot
+read the date-form `Retry-After` of recent Pebble versions (newer Caddy versions can).
+
 **What your app receives.** Mas assigns each instance a loopback port and writes it into the unit as
 `Environment="PORT=<port>"` (plus `HOST`, `HOSTNAME`, `NODE_ENV=production`). Extra instances
 (`mas-app-<app>.2.service`, …) each get their own port. Listen on `process.env.PORT`, bound to
@@ -767,7 +773,8 @@ On a server where Caddy or Apache already holds ports 80 and 443, `sudo mas fron
 
 - every site of Mas (apps, services of the catalog, previews, Supabase) gets a small site on the front server sending
   its names to nginx, which now listens on `127.0.0.1:8088` only, without TLS; the dashboard goes straight to Mas;
-- HTTPS is the front server's: Caddy gets its certificates by itself, Apache through certbot's apache plugin;
+- HTTPS is the front server's: Caddy gets its certificates by itself (from the `acme_server` of `config.toml` when
+  one is set), Apache through certbot's apache plugin;
 - everything Mas does in nginx keeps working (maintenance, redirects, sitemaps, sleep and wake-up, statistics with the
   real visitor address from `X-Forwarded-For`), and the apps get the visitor's scheme in `X-Forwarded-Proto`;
 - Mas writes only its own files (`/etc/caddy/mas/*.caddy`, imported once from the Caddyfile, or `mas-*.conf` in

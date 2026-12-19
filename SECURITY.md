@@ -715,3 +715,7 @@ Found by an internal review and fixed:
   - **Another ACME server** (`acme_server` in `config.toml`) must be an `https://` address; its External Account
     Binding HMAC key is written to `/etc/mas/acme.ini` (0600) and handed to certbot with `--config`, so it never
     appears on a command line, in `ps` or in a deploy log.
+  - **Behind Caddy, the ACME server and its HMAC key** go to `/etc/caddy/mas-acme.conf`, written without following a
+    link, owned by root, mode 0640 for Caddy's group (0600 without a `caddy` user), and imported by the sites of Mas:
+    the key is never in a site file. `acme_server` may not hold spaces, quotes, braces or `#`, so it cannot open a
+    new Caddyfile directive (for example an `import` of another file).

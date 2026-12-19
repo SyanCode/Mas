@@ -58,12 +58,13 @@ def _cloudflare() -> list[str]:
     return [str(n) for n in CLOUDFLARE]
 
 
-def caddy_site(names: list[str], port: int) -> str:
+def caddy_site(names: list[str], port: int, tls: str | None = None) -> str:
     """X-Real-IP is the address of the connection, whatever the visitor sent (the dashboard goes straight to Mas,
     which reads it); CF-Connecting-IP is dropped unless the connection comes from Cloudflare (nginx may read it)."""
     return (f"# Written by Mas: {names[0]} → its nginx. Changes are overwritten.\n"
             f"{', '.join(names)} {{\n"
-            f"    @not_cloudflare not remote_ip {' '.join(_cloudflare())}\n"
+            + (f"    import {tls}\n" if tls else "")
+            + f"    @not_cloudflare not remote_ip {' '.join(_cloudflare())}\n"
             "    request_header @not_cloudflare -CF-Connecting-IP\n"
             f"    reverse_proxy 127.0.0.1:{port} {{\n"
             "        header_up X-Real-IP {remote_host}\n"
@@ -93,8 +94,8 @@ def apache_site(names: list[str], port: int, cert: str | None) -> str:
 
 
 class Front:
-    def __init__(self, host: Host, db) -> None:
-        self.host, self.db = host, db
+    def __init__(self, host: Host, db, config=None) -> None:
+        self.host, self.db, self.config = host, db, config  # config: the ACME server Caddy asks (mas.acme)
 
     # -- settings --------------------------------------------------------------------------------------
 
@@ -270,8 +271,23 @@ class Front:
             raise FrontError("invalid site name")
         target = cfg.get("target") if site_id == "dashboard" else None
         port = int(target or cfg["port"])
-        content = caddy_site(names, port) if cfg["server"] == "caddy" else apache_site(names, port, cert)
+        tls, tls_changed = None, False
+        if cfg["server"] == "caddy":
+            if self.config is not None:
+                from mas.acme import AcmeError, caddy_tls
+                try:
+                    tls, tls_changed = caddy_tls(self.host, self.config)
+                except AcmeError as exc:
+                    raise FrontError(f"config.toml: {exc}") from None
+            content = caddy_site(names, port, tls)
+        else:
+            content = apache_site(names, port, cert)
         path = self.path(site_id)
+        if tls_changed and self.host.read_text(path) == content:  # the ACME server changed, this site did not
+            ok, detail = self._test("caddy")
+            if not ok:
+                raise FrontError(f"caddy refused the ACME settings of config.toml:\n{detail}")
+            self._reload("caddy")
         self._apply(cfg["server"], path, content)
         return path
 
