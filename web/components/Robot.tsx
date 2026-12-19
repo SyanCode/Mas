@@ -149,7 +149,7 @@ export function RobotPanel({ apps, goal, onGoalUsed }: { apps: App[]; goal?: { t
               <p className="mono break-words text-xs">{run.pending.detail}</p>
 {run.pending?.changes && <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-black/5 p-2 font-mono text-[11px] dark:bg-white/5">{run.pending.changes}</pre>}
               <div className="flex flex-wrap gap-2">
-                <Button variant="primary" disabled={!!busy} onClick={() => act("decision", { approve: true })}><Check className="size-3.5" />{t("Allow")}</Button>
+                <Button variant="primary" disabled={!!busy} onClick={() => act("decision", { approve: true, nonce: run.pending?.nonce })}><Check className="size-3.5" />{t("Allow")}</Button>
                 <Button variant="danger" disabled={!!busy} onClick={() => act("decision", { approve: false })}><X className="size-3.5" />{t("Refuse")}</Button>
               </div>
             </div>

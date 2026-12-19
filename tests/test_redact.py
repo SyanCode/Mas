@@ -34,3 +34,11 @@ def test_every_ai_request_has_its_secrets_hidden():
     out = repr(hide_secrets(msgs))
     assert "hunter22" not in out and "sk_live_abcdefghijk1" not in out and "AKIAABCDEFGHIJKLMNOP" not in out
     assert msgs[0]["content"].endswith("hunter22@db/x")  # the caller's list is not changed
+
+
+def test_short_password_names_and_connection_strings():
+    from mas.redact import MARKER, hide
+    assert "hunter22" not in hide("DB_PASS=hunter22") and MARKER in hide("DB_PASS=hunter22")
+    assert "hunter22" not in hide("'pass' => 'hunter22',")
+    assert "hunter22" not in hide("Server=db;User Id=sa;Password=hunter22;Database=app")
+    assert hide("passport_number = 'not a secret here'").endswith("here'")  # "passport" is no password

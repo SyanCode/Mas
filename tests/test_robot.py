@@ -171,7 +171,9 @@ def test_ask_mode_waits_for_a_click(env):
                 break
         assert run["pending"]["tool"] == "repo_commit" and "a.txt" in run["pending"]["detail"]
         assert gh.commits == []  # nothing happened yet
-        assert robot.decide(run_id, approve)
+        if approve:  # an approval without the request the person saw is refused
+            assert not robot.decide(run_id, True) and not robot.decide(run_id, True, "0" * 16)
+        assert robot.decide(run_id, approve, run["pending"]["nonce"])
         return await finish(robot, run_id, db)
     run = asyncio.run(go(False))
     assert run["status"] == "done" and gh.commits == []
@@ -261,7 +263,7 @@ def test_a_repeated_approved_call_is_not_asked_again(env):
         for _ in range(300):
             await asyncio.sleep(0.01)
             if db.get_robot_run(run_id)["status"] == "waiting":
-                robot.decide(run_id, True)
+                robot.decide(run_id, True, db.get_robot_run(run_id)["pending"]["nonce"])
                 break
         return await finish(robot, run_id, db)
     run = asyncio.run(go())
@@ -340,7 +342,15 @@ def test_a_server_run_reads_the_checks_fixes_and_restarts(env):
         [{"type": "text", "text": "Renewed the certificate and restarted the API.\nRESULT: done"}])
 
     async def go():
-        return await finish(robot, robot.start("Certificate expires soon. Renew it.", "", "auto", uid), db)
+        run_id = robot.start("Certificate expires soon. Renew it.", "", "auto", uid)
+        for _ in range(300):  # a restart waits for a person even in auto mode (visitors cut off for a moment)
+            await asyncio.sleep(0.01)
+            run = db.get_robot_run(run_id)
+            if run["status"] == "waiting":
+                assert run["pending"]["tool"] == "restart_service" and "a person confirms" in run["pending"]["detail"]
+                robot.decide(run_id, True, run["pending"]["nonce"])
+                break
+        return await finish(robot, run_id, db)
     run = asyncio.run(go())
     assert run["status"] == "done" and run["summary"].endswith("RESULT: done")
     assert ("POST", "/api/health/fix") in mas.calls and ("POST", "/api/services/api.example.com/actions/restart") in mas.calls
@@ -529,7 +539,14 @@ def test_the_robot_never_writes_what_the_build_runs():
     assert shown == "--- app/page.tsx\n- Hello\n+ Bonjour"
     shown = changes_of("repo_commit", {"files": {"a.md": "one\ntwo", "old.md": None}})
     assert "+++ a.md\n+ one\n+ two" in shown and "old.md (deleted)" in shown
-    assert len(changes_of("repo_commit", {"files": {f"f{i}.md": "x" * 1500 for i in range(10)}})) < 6100
+    # what a person approves is shown whole; a change too large to show is sent back to be split
+    from mas.robot import review_problem
+    assert "f9.md" in changes_of("repo_commit", {"files": {f"f{i}.md": "x" * 1500 for i in range(10)}})
+    assert "too large" in review_problem("repo_commit", {"files": {f"f{i}.md": "x" * 9000 for i in range(10)}})
+    # one file under two names, a name that reads as another file: never put before a person
+    assert "two entries" in review_problem("repo_commit", {"files": {"a.css": "ok", "./a.css": "x"}})
+    assert "invisible" in review_problem("repo_commit", {"files": {"x\u202egnp.js": "x"}})
+    assert "⟨U+200B⟩" in changes_of("repo_commit", {"files": {"a.md": "pay\u200bpal"}})
 
 
 def test_auto_run_still_asks_before_committing_code(env):
@@ -564,7 +581,12 @@ def test_held_in_auto_and_cut_previews():
     assert held_in_auto("apply_health_fix", {"action": "nginx-systemd"}) and held_in_auto("apply_health_fix", {"action": "?"})
     assert held_in_auto("apply_health_fix", {"action": "swap-create"}) is None
     preview = changes_of("repo_commit", {"files": {"a.md": "ok\n" * 800 + "<script src=//evil>"}})
-    assert "evil" not in preview and "more characters not shown" in preview
+    assert "evil" in preview  # nothing hidden after a long harmless start
+    # markup or remote content in a text or style file: held for a person in auto mode
+    assert held_in_auto("repo_commit", {"files": {"posts/a.md": "hi <script>x()</script>"}})
+    assert held_in_auto("repo_edit", {"edits": [{"path": "s.css", "find": "a", "replace": "@import url(//x.example/a.css)"}]})
+    assert held_in_auto("repo_commit", {"files": {"posts/a.md": "# Hello\n\nplain text, a [link](/about)"}}) is None
+    assert held_in_auto("rollback_app", {"app_id": "shop", "release_id": 3})
     for name in ("wp-config.php", "config/database.yml", "appsettings.Production.json"):
         with pytest.raises(ValueError):
             safe_path(name)
@@ -586,3 +608,17 @@ def test_secrets_are_hidden_from_the_model_and_the_history_and_never_committed_b
     assert "S3cr3tP@ss" not in sent and "secret hidden by Mas" in sent
     assert "S3cr3tP@ss" not in json.dumps(run["steps"])
     assert gh.commits == [] and "would replace the real value" in json.dumps(pool.opener.seen[2]["messages"])
+
+
+def test_a_file_read_with_secrets_hidden_is_never_rewritten_whole(env):
+    robot, db, pool, gh, mas, uid = env
+    gh.read_file = lambda inst, repo, path, ref: (b'{"title": "Shop", "apiKey": "live-k3y-1234567"}', "s")
+    pool.opener = script(
+        [tool("repo_read", app_id="shop", path="data/site.json")],
+        [tool("repo_commit", app_id="shop", message="m", files={"data/site.json": '{"title": "My shop", "apiKey": ""}'})],
+        [{"type": "text", "text": "done"}])
+
+    async def go():
+        return await finish(robot, robot.start("Rename the shop", "shop", "auto", uid), db)
+    asyncio.run(go())
+    assert gh.commits == [] and "rewriting it whole would drop" in json.dumps(pool.opener.seen[2]["messages"])

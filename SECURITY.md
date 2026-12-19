@@ -869,3 +869,12 @@ Found by an internal review and fixed:
     holds only MX, NS, SRV or CAA records counts as taken for an API token, the `www` of an apex is added by a
     token only where it has no record, and a token limited to some apps writes no DNS record on the registrar's
     zones when it links a domain.
+  - **Robot approvals.** An approval is bound to the exact call the person saw (a click meant for a call that timed
+    out cannot approve the next one). What is approved is shown whole: a change too large to show is sent back to be
+    split, two names of one file and names with invisible or direction characters are refused, and such characters
+    are made visible in the content. In auto mode, rolling back a release, restarting a service, and Markdown,
+    XML or style files that bring markup or remote content in (script, frame, handler, `@import`) wait for a
+    person. Release logs, uptime incidents, DNS records and failed service output reach the model marked as data.
+    A file whose read had secrets hidden is changed by line, never rewritten whole (which would drop them);
+    `…_PASS` names and `Password=` in connection strings are hidden too. A refused call is not asked again, and an
+    answer runs at most 10 tool calls.

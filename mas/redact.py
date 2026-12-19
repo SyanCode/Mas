@@ -22,12 +22,14 @@ _TOKENS = re.compile(
     re.S)
 # scheme://user:password@host: the password only
 _URL = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s:/@'\"]+:)([^\s@'\"/]{3,})(@)", re.I)
-_NAME = r"[\w.-]*(?:passw(?:or)?d|pwd|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key|auth[_-]?key|salt)[\w.-]*"
+_NAME = r"[\w.-]*(?:passw(?:or)?d|pass\b|pwd|secret|token|api[_-]?key|apikey|private[_-]?key|access[_-]?key|auth[_-]?key|salt)[\w.-]*"
 # NAME = "value", NAME: 'value', "NAME": "value", define('NAME', 'value'), NAME=value (env style)
 _ASSIGN = re.compile(
     r"""((?:["']?""" + _NAME + r"""["']?\s*(?:=>|[:=])\s*|define\(\s*["']""" + _NAME + r"""["']\s*,\s*)(["']))"""
     r"""([^"'\n]{4,})(\2)""",
     re.I)
+# Password=value; in a connection string (unquoted, up to the next ; or space)
+_CONN = re.compile(r"((?:^|[;\s\"'])(?:password|pwd)\s*=\s*)([^;\"'\s]{3,})", re.I)
 _ENV = re.compile(r"(^\s*(?:export\s+)?" + _NAME + r"\s*=\s*)([^\s\"'#][^\s#]{3,})", re.I | re.M)
 
 
@@ -37,6 +39,8 @@ def hide(text: str) -> str:
     text = _TOKENS.sub(MARKER, text)
     text = _URL.sub(lambda m: m.group(1) + MARKER + m.group(3), text)
     text = _ASSIGN.sub(lambda m: m.group(1) + (m.group(3) if _harmless(m.group(3)) else MARKER) + m.group(4), text)
+    text = _CONN.sub(lambda m: m.group(1) + (m.group(2) if _harmless(m.group(2)) or m.group(2) == MARKER
+                                             else MARKER), text)
     return _ENV.sub(lambda m: m.group(1) + (m.group(2) if _harmless(m.group(2)) else MARKER), text)
 
 

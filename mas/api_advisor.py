@@ -69,6 +69,7 @@ class RunBody(BaseModel):
 
 class DecisionBody(BaseModel):
     approve: bool
+    nonce: str | None = Field(default=None, max_length=64)  # the request the person saw (pending.nonce)
 
 
 class RefineAnswer(BaseModel):
@@ -302,7 +303,7 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, advisor: 
 
     @app.post("/api/robot/runs/{run_id}/decision")
     async def robot_decide(run_id: int, body: DecisionBody, s=Depends(current_session)) -> dict:
-        if not robot.decide(run_id, body.approve):
+        if not robot.decide(run_id, body.approve, body.nonce):
             raise HTTPException(409, "nothing is waiting for an answer")
         db.audit(s.username, "robot-approve" if body.approve else "robot-refuse", True, detail=str(run_id))
         return {"ok": True}
