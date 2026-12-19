@@ -726,7 +726,7 @@ def web_ports_closed(host: Host) -> tuple[str, list[str]] | None:
         if status is None or not status.ok or "Status: active" not in status.stdout:
             return None
         closed = [p for p in ("80", "443") if not _ufw_allows(status.stdout, p)]
-    elif firewall == "iptables":
+    elif firewall in ("iptables", "nftables"):
         rules = firewall_rules(host)
         if rules is None:
             return None
@@ -747,13 +747,15 @@ def check_firewall(host: Host) -> list[Check]:
         fix = (f"sudo firewall-cmd --permanent{flag} --add-service=http --add-service=https && sudo firewall-cmd --reload")
     elif firewall == "iptables":
         fix = "sudo iptables -I INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT   # then save the rules"
+    elif firewall == "nftables":  # its rules are the person's own file: said, never rewritten
+        fix = NFT_FIX.format(ports=", ".join(closed))
     else:
         fix = "sudo ufw allow 80/tcp && sudo ufw allow 443/tcp"
     return [Check("error", "platform", f"The firewall blocks the web port{'s' if len(closed) > 1 else ''} "
                   f"{' and '.join(closed)}",
                   f"{firewall} is on and does not let visitors reach port {' and '.join(closed)}: the sites, and "
                   "Let's Encrypt's checks for new certificates, cannot get through.",
-                  fix, action="firewall-open-web", target=firewall)]
+                  fix, action=None if firewall == "nftables" else "firewall-open-web", target=firewall)]
 
 
 def quic_port_closed(host: Host) -> str | None:
@@ -783,7 +785,7 @@ def quic_port_closed(host: Host) -> str | None:
         if status is None or not status.ok or "Status: active" not in status.stdout:
             return None
         return None if _ufw_allows(status.stdout, "443", "udp") else firewall
-    if firewall == "iptables":
+    if firewall in ("iptables", "nftables"):
         rules = firewall_rules(host)
         return None if rules is None or rules[1](443, "udp") else firewall
     return None
@@ -861,6 +863,177 @@ def iptables_allows(rules: str):
     return lambda port, proto: (verdict("INPUT", port, proto) or policy.get("INPUT", "ACCEPT")) == "ACCEPT"
 
 
+class _Unsure(Exception):
+    """A rule this check cannot weigh decides: say nothing rather than something wrong."""
+
+
+def nft_allows(ruleset: dict, skip_iptables: bool = False):
+    """allows(port, proto) for the input hooks of an `nft -j list ruleset` (ip and inet tables, iptables-nft
+    included), or None when nothing there drops new connections. Rules for some addresses or interfaces are not
+    counted; a rule this check cannot read that accepts makes it answer "allowed" (nothing is reported)."""
+    items = ruleset.get("nftables") if isinstance(ruleset, dict) else None
+    if not isinstance(items, list):
+        return None
+    chains: dict[tuple, dict] = {}
+    rules: dict[tuple, list] = {}
+    sets: dict[tuple, list] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("chain"), dict):
+            c = item["chain"]
+            chains[(c.get("family"), c.get("table"), c.get("name"))] = c
+        elif isinstance(item.get("rule"), dict):
+            r = item["rule"]
+            rules.setdefault((r.get("family"), r.get("table"), r.get("chain")), []).append(r.get("expr") or [])
+        elif isinstance(item.get("set"), dict):
+            st = item["set"]
+            sets[(st.get("family"), st.get("table"), st.get("name"))] = st.get("elem") or []
+    # the INPUT chain iptables-nft writes (table filter): read with `iptables -S` instead, which knows its matches
+    bases = [k for k, c in chains.items() if c.get("hook") == "input" and k[0] in ("ip", "inet")
+             and not (skip_iptables and k == ("ip", "filter", "INPUT"))]
+    if not bases:
+        return None
+
+    def values(right, key) -> list | None:
+        if isinstance(right, str) and right.startswith("@"):
+            return sets.get((key[0], key[1], right[1:]))
+        if isinstance(right, dict) and "set" in right:
+            return right["set"] if isinstance(right["set"], list) else [right["set"]]
+        return [right]
+
+    def holds(found: list | None, wanted) -> bool:
+        if found is None:
+            raise _Unsure
+        for v in found:
+            if isinstance(v, dict) and "range" in v and isinstance(wanted, int):
+                lo, hi = v["range"]
+                if isinstance(lo, int) and isinstance(hi, int) and lo <= wanted <= hi:
+                    return True
+            elif isinstance(v, dict) and "elem" in v:
+                if holds([v["elem"].get("val")], wanted):
+                    return True
+            elif v == wanted:
+                return True
+        return False
+
+    def matches(expr: list, key, port: int, proto: str) -> bool | None:
+        """True / False for a new connection to port/proto from anywhere; None: a condition not understood."""
+        for e in expr:
+            if not isinstance(e, dict):
+                return None
+            if "xt" in e and (e["xt"] or {}).get("name") == "comment":
+                continue
+            if "match" not in e:
+                if "xt" in e:
+                    return None
+                continue
+            m = e["match"]
+            left, right, op = m.get("left") or {}, m.get("right"), m.get("op", "==")
+            negate = op == "!="
+            if op not in ("==", "!=", "in"):
+                return None
+            if "payload" in left:
+                pl = left["payload"]
+                if pl.get("field") == "dport" and pl.get("protocol") in ("tcp", "udp", "th"):
+                    hit = holds(values(right, key), port) and pl["protocol"] in (proto, "th")
+                elif pl.get("field") in ("saddr", "daddr") or pl.get("protocol") in ("ip", "ip6", "icmp", "icmpv6"):
+                    return False  # some addresses only, or another protocol: not a visitor's new connection
+                else:
+                    return None
+            elif "meta" in left:
+                k = left["meta"].get("key")
+                if k == "l4proto":
+                    hit = holds(values(right, key), proto)
+                elif k == "nfproto":
+                    hit = holds(values(right, key), "ipv4")
+                elif k in ("iif", "iifname", "iiftype"):
+                    return False  # some interfaces only (lo, a private network)
+                else:
+                    return None
+            elif "ct" in left and left["ct"].get("key") == "state":
+                states = values(right, key) or []
+                flat = [x for v in states for x in (v if isinstance(v, list) else [v])]
+                hit = "new" in flat
+            else:
+                return None
+            if hit == negate:
+                return False
+        return True
+
+    def verdict(key, port: int, proto: str, depth: int = 0) -> str | None:
+        for expr in rules.get(key, []):
+            stmt = next((e for e in expr if isinstance(e, dict) and set(e) & {"accept", "drop", "reject", "jump",
+                                                                            "goto", "return"}), None)
+            if stmt is None:
+                continue  # counter, log...: no decision
+            found = matches(expr, key, port, proto)
+            if found is False:
+                continue
+            if found is None:
+                if "drop" in stmt or "reject" in stmt:
+                    continue  # a drop not understood: not counted
+                raise _Unsure
+            if "accept" in stmt:
+                return "accept"
+            if "drop" in stmt or "reject" in stmt:
+                return "drop"
+            if "return" in stmt:
+                return None
+            target = (stmt.get("jump") or stmt.get("goto") or {}).get("target")
+            sub = verdict((key[0], key[1], target), port, proto, depth + 1) if target and depth < 8 else None
+            if sub is not None:
+                return sub
+            if "goto" in stmt:
+                return None
+        return None
+
+    def drops_anything() -> bool:
+        if any((chains[k].get("policy") or "accept") != "accept" for k in bases):
+            return True
+        return any(isinstance(e, dict) and ("drop" in e or "reject" in e)
+                   for k, exprs in rules.items() if k[0] in ("ip", "inet")
+                   and not (skip_iptables and k[1] == "filter" and k[0] == "ip") for expr in exprs for e in expr)
+
+    if not drops_anything():
+        return None
+
+    def allowed(port: int, proto: str) -> bool:
+        try:
+            for k in bases:
+                if (verdict(k, port, proto) or chains[k].get("policy") or "accept") == "drop":
+                    return False
+        except _Unsure:
+            return True
+        return True
+    return allowed
+
+
+def nft_ruleset_allows(host: Host):
+    """allows(port, proto) for this server's nftables ruleset, with the rules iptables-nft wrote read through
+    `iptables -S`; None when nothing there drops new connections (or nothing is readable)."""
+    from mas.platform import _binary
+    listing = host.run(["nft", "-j", "list", "ruleset"], timeout=10)
+    if listing is None or not listing.ok:
+        return None
+    try:
+        ruleset = json.loads(listing.stdout)
+    except ValueError:
+        return None
+    legacy = None
+    if _binary(host, "iptables"):
+        rules = host.run(["iptables", "-S"], timeout=10)
+        legacy = iptables_allows(rules.stdout) if rules is not None and rules.ok else None
+    native = nft_allows(ruleset, skip_iptables=_binary(host, "iptables") is not None)
+    if native is None and legacy is None:
+        return None
+    return lambda port, proto: all(f(port, proto) for f in (native, legacy) if f is not None)
+
+
+NFT_FIX = ("add the rule to the input chain of /etc/nftables.conf (or the file your rules come from), for example "
+           "`tcp dport {{ {ports} }} accept`, then `sudo nft -f /etc/nftables.conf`")
+
+
 def firewall_rules(host: Host):
     """(firewall, allows(port, proto)) for an active firewalld or ufw, None otherwise (nothing to open)."""
     from mas.platform import _firewall
@@ -897,6 +1070,9 @@ def firewall_rules(host: Host):
         if listing is None or not listing.ok:
             return None
         allowed = iptables_allows(listing.stdout)
+        return None if allowed is None else (firewall, allowed)
+    if firewall == "nftables":
+        allowed = nft_ruleset_allows(host)
         return None if allowed is None else (firewall, allowed)
     return None
 
@@ -971,13 +1147,16 @@ def check_stack_firewall(host: Host, db) -> list[Check]:
         elif firewall == "iptables":
             fix = " && ".join(f"sudo iptables -I INPUT -p {proto} --dport {p} -j ACCEPT" for p, proto in closed) \
                 + "   # then save the rules"
+        elif firewall == "nftables":
+            fix = "; ".join(NFT_FIX.format(ports=", ".join(str(p) for p, pr in closed if pr == proto))
+                            .replace("tcp dport", f"{proto} dport") for proto in sorted({pr for _, pr in closed}))
         else:
             fix = " && ".join(f"sudo ufw allow {p}/{proto}" for p, proto in closed)
         checks.append(Check(
             "warning", "apps", f"{app['id']} cannot be reached from outside: the firewall blocks it",
             f"{firewall} is on and does not let in port{'s' if len(closed) > 1 else ''} {listed}, which this service "
             "publishes: players or clients outside the server cannot reach it.",
-            fix, action="firewall-open-ports", target=app["id"]))
+            fix, action=None if firewall == "nftables" else "firewall-open-ports", target=app["id"]))
     return checks
 
 
@@ -991,12 +1170,14 @@ def check_http3_firewall(host: Host) -> list[Check]:
         fix = f"sudo firewall-cmd --permanent{flag} --add-port=443/udp && sudo firewall-cmd --reload"
     elif firewall == "iptables":
         fix = "sudo iptables -I INPUT -p udp --dport 443 -j ACCEPT   # then save the rules"
+    elif firewall == "nftables":
+        fix = NFT_FIX.format(ports="443").replace("tcp dport", "udp dport")
     else:
         fix = "sudo ufw allow 443/udp"
     return [Check("info", "platform", "HTTP/3 is blocked by the firewall",
                   f"nginx serves HTTP/3 (QUIC, faster on phones and lossy networks), but {firewall} does not let UDP "
                   "port 443 in: browsers stay on HTTP/2. Nothing is broken.",
-                  fix, action="firewall-open-http3", target=firewall)]
+                  fix, action=None if firewall == "nftables" else "firewall-open-http3", target=firewall)]
 
 
 # Services that should never answer the internet. ``True``: no password by default (anyone reads and writes it all).

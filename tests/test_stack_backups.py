@@ -258,3 +258,26 @@ def test_owners_are_kept_by_number(env):
     if os.geteuid() == 0:
         st = os.stat(level)
         assert (st.st_uid, st.st_gid) == (4242, 4243)
+
+
+def test_a_restore_reads_the_archive_whole_before_stopping_anything(env, tmp_path):
+    """An archive with a link then an entry through it would make tar, as root, write wherever the link points."""
+    import io
+    import tarfile
+    client, host, db, backups, calls, state, h = env
+    target = tmp_path / "outside"
+    target.mkdir()
+    backups.dir("mc").mkdir(parents=True, exist_ok=True)
+    evil = backups.dir("mc") / "mc-20200101-000000.tar.gz"
+    with tarfile.open(evil, "w:gz") as tar:
+        link = tarfile.TarInfo("data/out")
+        link.type, link.linkname = tarfile.SYMTYPE, str(target)
+        tar.addfile(link)
+        info = tarfile.TarInfo("data/out/planted")
+        info.size = 2
+        tar.addfile(info, io.BytesIO(b"hi"))
+    calls.clear()
+    with pytest.raises(BackupError, match="cannot be restored"):
+        backups.restore("mc", evil.name)
+    assert calls == [] and not (target / "planted").exists()  # never stopped, nothing written
+    assert host.read_text("/srv/mas/stacks/mc/data/world/level.dat") == "day 1"

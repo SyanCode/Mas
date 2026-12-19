@@ -1028,3 +1028,6 @@ Found by an internal review and fixed:
     language (`---js`): gray-matter runs it at build time.
   - **GitLab connection**: a failed token creation no longer echoes the new token in its error, the audit log
     or the history.
+  - **Restoring a service's backup** reads the whole archive first, as *Verify* does: one with an entry outside
+    `data/`, a link to go through or a device never reaches `tar` as root, and the service is not stopped for it.
+  - **nftables** rules are only read (`nft -j list ruleset`), never written: they are the person's own file.

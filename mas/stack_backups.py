@@ -212,6 +212,11 @@ class StackBackups:
         archive = self.dir(app_id) / name
         if not NAME_RE.fullmatch(name) or not name.startswith(f"{app_id}-") or not archive.is_file():
             raise BackupError("unknown backup")
+        # Read whole first, as Verify does: a damaged archive, or one with an entry outside data/, a link to go
+        # through or a device, never reaches tar as root, and the service is not stopped for nothing.
+        checked = self.verify(app_id, name)
+        if not checked["ok"]:
+            raise BackupError(f"{name} cannot be restored: {checked['error']}")
         folder = self.stacks.dir(app_id)
         data, aside = f"{folder}/data", f"{folder}/data.before-restore"
         with self._locks.setdefault(app_id, threading.Lock()):

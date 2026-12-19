@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 import server
@@ -740,3 +742,35 @@ def test_iptables_rules_are_saved_where_the_system_reloads_them(tmp_path):
     host.remove("/etc/sysconfig/iptables")
     r = fixer._iptables_open([(443, "udp")])
     assert r["ok"] and "next reboot" in r["output"]
+
+
+NFT = Path(__file__).parent / "fixtures" / "nft"  # `nft -j list ruleset` of real rulesets (nft 1.0.9)
+
+
+def test_nftables_rulesets_are_read():
+    from mas.health import nft_allows
+    assert nft_allows(json.loads((NFT / "debian-default.json").read_text())) is None  # lets all in
+    # policy drop, sets, a range, a jump, ct state, lo and a private network (not counted)
+    allows = nft_allows(json.loads((NFT / "drop-policy.json").read_text()))
+    assert allows(22, "tcp") and allows(80, "tcp") and allows(443, "tcp") and allows(19132, "udp")
+    assert allows(25565, "udp") and not allows(443, "udp") and not allows(8080, "tcp") and not allows(5432, "tcp")
+    # what iptables-nft wrote holds matches nft's JSON cannot show: never reported from it (iptables -S reads it)
+    iptables_nft = json.loads((NFT / "iptables-nft.json").read_text())
+    assert nft_allows(iptables_nft, skip_iptables=True) is None
+    assert nft_allows(iptables_nft)(8080, "tcp")  # not understood: "allowed", nothing said
+
+
+def test_an_nftables_firewall_is_reported_with_what_to_add(env):
+    client, host, db, h = env
+    host.write_text("/usr/sbin/nft", "")
+    host.write_text("/etc/nftables.conf", "")
+    ruleset = json.loads((NFT / "drop-policy.json").read_text())
+    for item in ruleset["nftables"]:  # the web ports out of the set
+        if "set" in item:
+            item["set"]["elem"] = [8443]
+    host._commands = {"nft -j list ruleset": {"output": json.dumps(ruleset)}, **host._commands}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    fw = next(c for c in checks if c["title"].startswith("The firewall blocks"))
+    assert fw["title"] == "The firewall blocks the web ports 80 and 443" and fw["target"] == "nftables"
+    assert "tcp dport { 80, 443 } accept" in fw["fix"] and fw["action"] is None  # the person's own file
+    assert fix(client, h, "firewall-open-web", "nftables").status_code != 200
