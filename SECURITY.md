@@ -786,3 +786,9 @@ Found by an internal review and fixed:
     revoke every API token of the account now (counted in the output and the audit log).
   - **`/api/github/database` checks the repository, branch and folder** like the other GitHub routes, so a viewer
     cannot steer Mas's GitHub token to other API paths (`../`, `?`).
+  - **A container could make Mas read a root-only file through its own data folder.** The mail service's DKIM row
+    read `config/opendkim/keys/<domain>/*.txt` in the container's folder as root, following links: a link planted
+    there (by the container, or by an image run earlier under the same service name and deleted without purge)
+    showed the double-quoted values of any file, such as another app's variables, to whoever could read the
+    service, API tokens included. Files in a container's folder (DKIM key, GitLab runner `config.toml`, Dovecot
+    setting) are now read through `read_beneath`: no link followed, the file itself included.

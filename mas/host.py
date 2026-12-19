@@ -339,6 +339,38 @@ class Host:
         finally:
             os.close(dfd)
 
+    def read_beneath(self, base: str, path: str, max_bytes: int = MAX_READ_BYTES) -> str | None:
+        """Read ``path`` inside ``base`` (a folder a container or an app user controls) without following any link
+        below ``base``, the file itself included: a link planted there cannot make root read a file of its choosing.
+        None when there is no regular file."""
+        try:
+            parts = self._beneath(base, path)
+            dfd = self._open_dirs(base, parts[:-1], create=False)
+        except OSError:
+            return None
+        try:
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        except OSError:
+            return None
+        finally:
+            os.close(dfd)
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return None
+            return fh.read(max_bytes).decode("utf-8", errors="replace")
+
+    def listdir_beneath(self, base: str, path: str) -> list[str]:
+        """The names in the folder ``path`` inside ``base``, reached without following a link; [] when there is none."""
+        try:
+            parts = self._beneath(base, path)
+            dfd = self._open_dirs(base, parts, create=False)
+        except OSError:
+            return []
+        try:
+            return sorted(os.listdir(dfd))
+        finally:
+            os.close(dfd)
+
     def backup_beneath(self, base: str, path: str) -> str | None:
         """Like ``backup``, in a folder someone else can change: the file is read and its copy written without
         following any link below ``base`` (a link swapped in meanwhile is neither read nor written through). The copy

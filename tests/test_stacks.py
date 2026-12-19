@@ -216,6 +216,21 @@ def test_mail_server_setup(env, tmp_path):
     assert records[("TXT", "mail._domainkey.example.com")] == "v=DKIM1; k=rsa; p=ABC"
     assert any(r.get("secret") for r in info["rows"] if r["label"] == "Password")
 
+    # The container owns that folder: a link it plants (to an app's variables) must not be read by root and shown.
+    import os
+    keys = "/srv/mas/stacks/mail/data/config/opendkim/keys"
+    host.write_text("/etc/mas/apps/shop.env", 'DATABASE_URL="postgres://u:S3cret@db/x"\n')
+    os.unlink(host.real(f"{keys}/example.com/mail.txt"))
+    os.symlink(host.real("/etc/mas/apps/shop.env"), host.real(f"{keys}/example.com/mail.txt"))
+    leaked = [r for r in client.get("/api/apps/mail/stack").json()["dns"] if "S3cret" in str(r.get("value"))]
+    assert leaked == []
+    os.unlink(host.real(f"{keys}/example.com/mail.txt"))
+    os.rmdir(host.real(f"{keys}/example.com"))
+    os.makedirs(host.real("/etc/mas/apps/fake"), exist_ok=True)
+    host.write_text("/etc/mas/apps/fake/mail.txt", '"S3cret"')
+    os.symlink(host.real("/etc/mas/apps/fake"), host.real(f"{keys}/example.com"))  # the folder itself a link
+    assert "S3cret" not in str(client.get("/api/apps/mail/stack").json()["dns"])
+
     r = client.post("/api/apps/mail/stack/actions/add-mailbox", json={"values": {"name": "Sales"}}, headers=h)
     assert r.status_code == 200 and r.json()["output"].startswith("sales@example.com created")
     assert calls[-2][:4] == ["setup", "email", "add", "sales@example.com"]

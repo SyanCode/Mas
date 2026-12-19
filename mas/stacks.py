@@ -517,9 +517,10 @@ def _mail_info(ctx: Ctx, host: Host, ip: str | None) -> dict:
     domain, hostname = ctx.options["mail_domain"], ctx.domain
     dkim = None
     folder = f"{ctx.files}/config/opendkim/keys/{domain}"
-    for name in sorted(host.listdir(folder)) if host.is_dir(folder) else []:
+    # The folder is the container's: a link it plants there must not make root read another file (an app's .env).
+    for name in host.listdir_beneath(ctx.files, folder):
         if name.endswith(".txt"):
-            dkim = dkim_record(host.read_text(f"{folder}/{name}") or "")
+            dkim = dkim_record(host.read_beneath(ctx.files, f"{folder}/{name}") or "")
             break
     return {
         "rows": [
@@ -683,7 +684,7 @@ def _runner_register(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> 
     mgr.exec(app, "runner", ["gitlab-runner", "register", "--non-interactive", "--url", cfg["url"], "--token", token,
                              "--executor", "docker", "--docker-image", image, "--description", f"mas {app['id']}"])
     path = f"{ctx.files}/config/config.toml"
-    text = mgr.host.read_text(path) or ""
+    text = mgr.host.read_beneath(ctx.files, path) or ""  # the container's folder: no link followed
     jobs = max(1, min(int(ctx.options.get("concurrent") or 1), 8))
     text = re.sub(r"(?m)^concurrent\s*=\s*\d+", f"concurrent = {jobs}", text) if "concurrent" in text else f"concurrent = {jobs}\n" + text
     try:
@@ -695,7 +696,7 @@ def _runner_register(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> 
 
 
 def _runner_after(mgr: "StackManager", app: dict, ctx: Ctx, rlog: ReleaseLog) -> None:
-    if "[[runners]]" in (mgr.host.read_text(f"{ctx.files}/config/config.toml") or ""):
+    if "[[runners]]" in (mgr.host.read_beneath(ctx.files, f"{ctx.files}/config/config.toml") or ""):
         return  # registered already
     try:
         rlog.line(_runner_register(mgr, app, ctx, {}))
@@ -1197,7 +1198,7 @@ class StackManager:
         nobody can read their mail. docker-mailserver adds config/dovecot.cf to Dovecot's configuration: Mas writes
         it then, and takes it back when IPv6 returns, never touching one the administrator wrote."""
         path = f"{ctx.data}/config/dovecot.cf"
-        current = self.host.read_text(path)
+        current = self.host.read_beneath(ctx.data, path)
         if current is not None and not current.startswith(self.DOVECOT_MARK):
             return  # the administrator's own
         try:
@@ -1456,6 +1457,9 @@ class _NoFiles:
 
     def exists(self, path: str) -> bool:
         return False
+
+    def listdir_beneath(self, base: str, path: str) -> list[str]:
+        return []
 
 
 if __name__ == "__main__":  # python -m mas.stacks > web/lib/stackTexts.ts
