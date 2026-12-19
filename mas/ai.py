@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+from mas import redact
 from mas.config import Config
 from mas.db import Database
 from mas.envcrypt import EnvError, load_fernet
@@ -290,6 +291,24 @@ ADAPTERS = {"anthropic": call_anthropic, "openai": call_openai, "openai_compat":
 # -- the pool ----------------------------------------------------------------------------------------
 
 
+def hide_secrets(messages: list[dict]) -> list[dict]:
+    """The messages with the secrets of their user-side texts hidden (mas.redact); the model's own turns are kept."""
+    def block(b):
+        if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+            return {**b, "text": redact.hide(b["text"])}
+        if isinstance(b, dict) and b.get("type") == "tool_result":
+            c = b.get("content")
+            return {**b, "content": redact.hide(c) if isinstance(c, str) else [block(x) for x in c] if isinstance(c, list) else c}
+        return b
+    out = []
+    for m in messages:
+        if m.get("role") == "user":
+            c = m.get("content")
+            m = {**m, "content": redact.hide(c) if isinstance(c, str) else [block(b) for b in c] if isinstance(c, list) else c}
+        out.append(m)
+    return out
+
+
 class AiPool:
     def __init__(self, host: Host, config: Config, db: Database) -> None:
         self.host, self.config, self.db = host, config, db
@@ -424,6 +443,7 @@ class AiPool:
         spent = self.over_budget()
         if spent:
             raise BudgetReached(spent)
+        messages = hide_secrets(messages)  # what Mas sends (snapshots, logs, files) never carries a password or key
         tried: list[str] = []
         for acct in self.usable():
             try:

@@ -23,3 +23,14 @@ def test_ordinary_text_is_left_alone():
     for text in ("password = os.environ['X']", "const token = process.env.TOKEN", "<p>Reset your password here</p>",
                  '"forgotPassword": "Forgot your password?"', "color: red; font-size: 12px", "DB_PASSWORD=${DB_PASSWORD}"):
         assert hide(text) == text, text
+
+
+def test_every_ai_request_has_its_secrets_hidden():
+    from mas.ai import hide_secrets
+    msgs = [{"role": "user", "content": "log: postgres://app:hunter22@db/x"},
+            {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": "STRIPE=sk_live_abcdefghijk1"},
+                                         {"type": "text", "text": "AKIAABCDEFGHIJKLMNOP"}]}]
+    out = repr(hide_secrets(msgs))
+    assert "hunter22" not in out and "sk_live_abcdefghijk1" not in out and "AKIAABCDEFGHIJKLMNOP" not in out
+    assert msgs[0]["content"].endswith("hunter22@db/x")  # the caller's list is not changed

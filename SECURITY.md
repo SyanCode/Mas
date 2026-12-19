@@ -591,3 +591,5 @@ Found by an internal review and fixed:
     file with a password, a database URL, an API key in build output. They are now hidden (`mas/redact.py`: known
     token formats, private keys, passwords in URLs, values of names such as `PASSWORD` or `API_KEY`) before the text
     leaves Mas or is stored, and a commit carrying the placeholder back is refused, so no file loses its value.
+    The same hiding now applies to every request Mas sends to an AI provider (advisor snapshots, Claude fixes,
+    questions), in `AiPool.ask`.
