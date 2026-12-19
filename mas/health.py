@@ -671,6 +671,14 @@ def auto_updates(host: Host, family: str) -> bool | None:
         conf = "\n".join(host.read_text(p) or "" for p in AUTO_DNF_CONFS)
         applies = re.search(r"(?m)^\s*apply_updates\s*=\s*(yes|true|1|on)\s*$", conf) is not None
         return applies and (enabled("dnf5-automatic.timer") or enabled("dnf-automatic.timer"))
+    if family == "suse":
+        r = host.run(["systemctl", "is-enabled", "os-update.timer"], timeout=10)
+        if r is None:
+            return None
+        return r.stdout.strip() == "enabled"
+    if family == "alpine":
+        daily = [f for d in ("daily", "weekly") for f in host.glob(f"/etc/periodic/{d}/*")]
+        return any("apk upgrade" in (host.read_text(f, 65536) or "") for f in daily)
     return None
 
 
@@ -685,14 +693,20 @@ def check_updates(host: Host) -> list[Check]:
                          f"{why}: security fixes of the kernel only apply once it restarts. The sites are down for "
                          "the minute it takes; Mas and the apps start again by themselves.",
                          "sudo reboot   # at a quiet hour"))
-    if detect_init(host) != "systemd":
-        return out
     family = family_of(parse_os_release(host.read_text("/etc/os-release") or host.read_text("/usr/lib/os-release") or ""))
+    if detect_init(host) != ("openrc" if family == "alpine" else "systemd"):
+        return out
     if auto_updates(host, family) is False:
-        tool = "unattended-upgrades" if family == "debian" else "dnf-automatic"
-        fix = ("sudo apt-get install unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades"
-               if family == "debian" else
-               "sudo dnf install dnf-automatic && sudo systemctl enable --now dnf-automatic-install.timer")
+        tool, fix = {
+            "debian": ("unattended-upgrades",
+                       "sudo apt-get install unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades"),
+            "rhel": ("dnf-automatic",
+                     "sudo dnf install dnf-automatic && sudo systemctl enable --now dnf-automatic-install.timer"),
+            "suse": ("os-update", "sudo zypper install os-update, set UPDATE_CMD=security and REBOOT_CMD=none in "
+                                  "/etc/os-update.conf, then sudo systemctl enable --now os-update.timer"),
+            "alpine": ("a nightly apk upgrade", "a script in /etc/periodic/daily running apk update && apk upgrade, "
+                                                "with crond started"),
+        }[family]
         out.append(Check("warning", "platform", "Security updates are not installed automatically",
                          f"Without {tool}, a fixed security hole (OpenSSL, nginx, the kernel…) stays open until "
                          "someone updates the server by hand.", fix, action="updates-auto", target=family))

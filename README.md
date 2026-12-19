@@ -965,7 +965,9 @@ script), then checks again. The risky ones (deleting a certificate, restarting n
 a person decides on the Health page. The fixes cover certificates and their renewal, nginx under systemd, a swap file on a small
 server, `/etc/localtime` left as a folder by Docker, apps to deploy again after a security update, a firewall
 (firewalld, ufw) that blocks ports 80 or 443, and security updates that are not automatic (unattended-upgrades on
-Debian and Ubuntu, dnf-automatic on Fedora, RHEL and Amazon Linux), and a clock no time service keeps on time
+Debian and Ubuntu, dnf-automatic on Fedora, RHEL and Amazon Linux, os-update with security patches only and no restart
+of its own on openSUSE, a nightly `apk upgrade` run by crond on Alpine; Arch, a rolling release, is left to its
+owner), and a clock no time service keeps on time
 (two-factor codes and certificates depend on it). Health also says when the server runs an older
 kernel than the one installed (a restart is needed); it never restarts the server itself.
 

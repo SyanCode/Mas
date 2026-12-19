@@ -2365,7 +2365,6 @@
   "Open ports 80 and 443": "Abrir los puertos 80 y 443",
   "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https services of the default zone, kept after a reboot; ufw: allow 80/tcp and 443/tcp). Nothing else is opened.": "Mas deja pasar HTTP y HTTPS por el cortafuegos (firewalld: los servicios http y https de la zona por defecto, conservados tras un reinicio; ufw: allow 80/tcp y 443/tcp). No se abre nada más.",
   "Install security updates automatically": "Instalar las actualizaciones de seguridad automáticamente",
-  "Debian and Ubuntu: unattended-upgrades is installed and turned on (security updates only, every day). Fedora, RHEL and Amazon Linux: dnf-automatic is installed, set to apply security updates, and its timer turned on. The server is never restarted by it.": "Debian y Ubuntu: se instala y activa unattended-upgrades (solo actualizaciones de seguridad, cada día). Fedora, RHEL y Amazon Linux: se instala dnf-automatic, configurado para aplicar las actualizaciones de seguridad, y se activa su temporizador. Nunca reinicia el servidor.",
   "Keep the clock on time": "Mantener el reloj en hora",
   "Runs timedatectl set-ntp true: the time service of the system (systemd-timesyncd or chrony) starts now and at every boot.": "Ejecuta timedatectl set-ntp true: el servicio de hora del sistema (systemd-timesyncd o chrony) arranca ahora y en cada inicio.",
   "It is this site's table: use it": "Es la tabla de este sitio: usarla",
@@ -2433,5 +2432,6 @@
   "Adds a certbot hook that reloads nginx (or Apache) after each renewal, so the new certificate is served at once.": "Añade un hook de certbot que recarga nginx (o Apache) tras cada renovación: el nuevo certificado se sirve de inmediato.",
   "Runs systemctl enable --now on the renewal timer of certbot.": "Ejecuta systemctl enable --now sobre el temporizador de renovación de certbot.",
   "Rotate the logs every day": "Rotar los registros cada día",
-  "Starts what runs logrotate every day (logrotate.timer, or crond on OpenRC), now and at boot.": "Inicia lo que ejecuta logrotate cada día (logrotate.timer, o crond en OpenRC), ahora y al arrancar."
+  "Starts what runs logrotate every day (logrotate.timer, or crond on OpenRC), now and at boot.": "Inicia lo que ejecuta logrotate cada día (logrotate.timer, o crond en OpenRC), ahora y al arrancar.",
+  "Debian and Ubuntu: unattended-upgrades is installed and turned on (security updates only, every day). Fedora, RHEL and Amazon Linux: dnf-automatic is installed, set to apply security updates, and its timer turned on. openSUSE: os-update, security patches only. Alpine: apk upgrade every night (the stable branch only gets fixes). The server is never restarted by it.": "Debian y Ubuntu: se instala y activa unattended-upgrades (solo actualizaciones de seguridad, cada día). Fedora, RHEL y Amazon Linux: se instala dnf-automatic, configurado para aplicar las actualizaciones de seguridad, y se activa su temporizador. openSUSE: os-update, solo parches de seguridad. Alpine: apk upgrade cada noche (la rama estable solo recibe correcciones). Nunca reinicia el servidor."
 }

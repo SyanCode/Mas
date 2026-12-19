@@ -70,7 +70,9 @@ ACTIONS: dict[str, dict] = {
     "updates-auto": {"label": "Install security updates automatically", "danger": False,
                      "confirm": "Debian and Ubuntu: unattended-upgrades is installed and turned on (security updates "
                                 "only, every day). Fedora, RHEL and Amazon Linux: dnf-automatic is installed, set to "
-                                "apply security updates, and its timer turned on. The server is never restarted by it."},
+                                "apply security updates, and its timer turned on. openSUSE: os-update, security patches "
+                                "only. Alpine: apk upgrade every night (the stable branch only gets fixes). The "
+                                "server is never restarted by it."},
     "clock-ntp": {"label": "Keep the clock on time", "danger": False,
                   "confirm": "Runs timedatectl set-ntp true: the time service of the system (systemd-timesyncd or "
                              "chrony) starts now and at every boot."},
@@ -165,6 +167,29 @@ sed -i -e '/^[[:space:]]*apply_updates[[:space:]]*=/d' -e '/^[[:space:]]*upgrade
 sed -i 's/^\\[commands\\]$/[commands]\\nupgrade_type = security\\napply_updates = yes/' "$conf"
 systemctl enable --now "$timer"
 echo "$timer: $(systemctl is-enabled "$timer")"
+""",
+    # openSUSE: os-update, security patches only, never a restart of its own (the Health page says when one is due)
+    "suse": """set -e
+zypper --non-interactive --quiet install -y os-update >/dev/null
+touch /etc/os-update.conf
+sed -i -e '/^UPDATE_CMD=/d' -e '/^REBOOT_CMD=/d' /etc/os-update.conf
+cmd=security; grep -qi tumbleweed /etc/os-release && cmd=auto  # Tumbleweed has no patches: it updates as a whole
+printf 'UPDATE_CMD=%s\\nREBOOT_CMD=none\\n' "$cmd" >> /etc/os-update.conf
+systemctl enable --now os-update.timer
+echo "os-update.timer: $(systemctl is-enabled os-update.timer)"
+""",
+    # Alpine: the stable branch only gets fixes; crond's daily folder upgrades every night
+    "alpine": """set -e
+[ -e /etc/init.d/crond ] || apk add --quiet --no-progress busybox-openrc
+cat > /etc/periodic/daily/mas-apk-upgrade <<'SH'
+#!/bin/sh
+# Written by Mas: the fixes of this Alpine branch, every night (the Health page says when a restart is due).
+apk update --quiet && apk upgrade --quiet --no-progress
+SH
+chmod 755 /etc/periodic/daily/mas-apk-upgrade
+rc-update add crond default >/dev/null
+rc-service crond status >/dev/null 2>&1 || rc-service crond start
+echo "apk upgrade runs every night"
 """,
 }
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._*-]{0,252}$")

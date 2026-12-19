@@ -338,6 +338,16 @@ def test_restart_needed_and_automatic_security_updates(env):
     host.write_text("/etc/dnf/dnf5-plugins/automatic.conf", "[commands]\nupgrade_type = security\napply_updates = yes\n")
     assert auto_updates(host, "rhel") is True
     assert auto_updates(host, "arch") is None
+    # openSUSE: os-update.timer; Alpine: a nightly apk upgrade in crond's daily folder
+    assert auto_updates(host, "suse") is False  # disabled, as every timer above
+    host._commands = {"systemctl is-enabled os-update.timer": {"output": "enabled\n"}, **host._commands}
+    assert auto_updates(host, "suse") is True
+    assert auto_updates(host, "alpine") is False
+    host.write_text("/etc/periodic/daily/mas-apk-upgrade", "#!/bin/sh\napk update --quiet && apk upgrade --quiet\n")
+    assert auto_updates(host, "alpine") is True
+    from mas.healthfix import AUTO_UPDATES_SCRIPTS
+    assert "UPDATE_CMD=%s\\nREBOOT_CMD=none" in AUTO_UPDATES_SCRIPTS["suse"]  # never a restart of its own
+    assert "rc-update add crond default" in AUTO_UPDATES_SCRIPTS["alpine"]
 
 
 def test_a_clock_nothing_keeps_on_time(env):
