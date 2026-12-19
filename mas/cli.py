@@ -915,6 +915,19 @@ def rollback(ctx: typer.Context, app_id: Annotated[str, typer.Argument()],
         fail(f"rollback #{rid} failed")
 
 
+@app.command("deploy-watch")
+def deploy_watch(ctx: typer.Context, state: Annotated[str, typer.Argument(help="on or off")] = "") -> None:
+    """Show or set the watch after each deploy: an app that crashes in a loop or stops answering in the ten minutes
+    after going live is rolled back to the previous release on its own (on by default)."""
+    env: Env = ctx.obj
+    if state not in ("", "on", "off"):
+        fail("on or off")
+    if state:
+        env.db.set_setting("deploy:watch:off", "1" if state == "off" else None)
+        env.db.audit(actor(), "deploy-watch", True, detail=state)
+    console.print("on" if env.db.get_setting("deploy:watch:off") != "1" else "off")
+
+
 # -- Router port forwarding ---------------------------------------------------------
 
 ROUTER_REPLACEMENT_SETTING = "replacement_router_snapshot"

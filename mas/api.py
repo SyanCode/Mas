@@ -332,6 +332,10 @@ def create_app(
                 await asyncio.to_thread(offsite.verify_tick)  # once a week: the last copy is read back
             except Exception:
                 log.exception("Mas backup failed")
+            try:  # the apps deployed in the last minutes: back to the previous release if they crash in a loop
+                await asyncio.to_thread(deployer.watch_tick)
+            except Exception:
+                log.exception("deploy watch failed")
             try:  # GDPR audit of the sites changed since the last one
                 await asyncio.to_thread(compliance.tick)
             except Exception:
@@ -443,6 +447,8 @@ def create_app(
     deployer.after_release.append(post_deploy_status)
     uptime = Uptime(db, notifier=notifier)
     cms.notifier = notifier
+    deployer.on_watch = lambda a, note: notifier.notify(a["id"], "deploy_failed", "Rolled back on its own", note,
+                                                        level="alert")
     cluster = Cluster(host, config, db, deployer, opener=cluster_opener) if cluster_opener else \
         Cluster(host, config, db, deployer)
     resources = Resources(host, config, db, deployer, cluster)

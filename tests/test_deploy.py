@@ -1442,3 +1442,79 @@ def test_a_deploy_on_an_almost_full_disk_is_refused(env, monkeypatch):
     assert not ok
     assert "only 300 MB free" in env["db"].get_release(rid)["error"]
     assert not any(c[0][:2] == ["git", "clone"] for c in env["calls"])  # nothing was written
+
+
+def _watched_deploy(env):
+    """SHA1 then SHA2 live; SHA2 is watched, SHA1 is where a rollback goes."""
+    env["host"]._init = "systemd"
+    restarts = {"n": 0, "state": "active"}
+    env["host"]._commands = {"systemctl show *": {"output": ""}, **env["host"]._commands}
+    real_run = env["host"].run
+
+    def run(argv, *a, **k):
+        if argv[:2] == ["systemctl", "show"]:
+            from mas.host import CommandResult
+            return CommandResult(0, f"NRestarts={restarts['n']}\nActiveState={restarts['state']}\n", "")
+        return real_run(argv, *a, **k)
+
+    env["host"].run = run
+    env["deployer"]._start_worker = lambda: None  # the rollback runs when the test says so
+    first, _ = deploy_once(env, SHA1)
+    second, ok = deploy_once(env, SHA2)
+    assert ok
+    assert "watching it for 10 minutes" in env["deployer"].log_path("web", second).read_text()
+    return first, second, restarts
+
+
+def test_an_app_crashing_in_a_loop_after_going_live_is_rolled_back(env):
+    db, deployer = env["db"], env["deployer"]
+    first, second, restarts = _watched_deploy(env)
+    told = []
+    deployer.on_watch = lambda app, note: told.append(note)
+    assert deployer.watch_tick() == []  # it holds
+    restarts["n"] = 3
+    assert deployer.watch_tick() == ["web"]
+    rollback = db.list_releases("web", 1)[0]
+    assert rollback["trigger"] == "rollback" and rollback["actor"] == "watchdog"
+    assert deployer.run(rollback["id"])
+    assert db.get_app("web")["current_release"] == rollback["id"]
+    assert rollback["path"] == db.get_release(first)["path"]
+    assert "restarted 3 times" in db.get_release(second)["error"] and told
+    assert deployer.watch_tick() == []  # watched once only
+
+
+def test_an_app_that_stops_answering_is_rolled_back_and_one_that_holds_is_not(env):
+    db, deployer = env["db"], env["deployer"]
+    _watched_deploy(env)
+    env["health"]["ok"] = False
+    assert deployer.watch_tick() == [] and deployer.watch_tick() == []
+    assert deployer.watch_tick() == ["web"]  # three checks in a row
+
+    env["health"]["ok"] = True
+    db.set_setting("deploy:watch", None)
+    _watched_deploy(env)
+    import time
+    assert deployer.watch_tick(now=time.time() + 601) == []  # ten minutes held: no longer watched
+    assert deployer._watched() == {}
+
+
+def test_a_newer_release_cancels_the_automatic_rollback(env):
+    db, deployer = env["db"], env["deployer"]
+    _, second, restarts = _watched_deploy(env)
+    restarts["n"] = 5
+    assert deployer.watch_tick() == ["web"]
+    rollback = db.list_releases("web", 1)[0]["id"]
+    third, ok = deploy_once(env, SHA3)  # someone pushed a fix meanwhile
+    assert ok
+    assert not deployer.run(rollback)
+    assert db.get_app("web")["current_release"] == third
+    assert "not needed anymore" in db.get_release(rollback)["error"]
+
+
+def test_the_watch_can_be_turned_off(env):
+    env["db"].set_setting("deploy:watch:off", "1")
+    env["host"]._init = "systemd"
+    deploy_once(env, SHA1)
+    rid, ok = deploy_once(env, SHA2)
+    assert ok and env["deployer"]._watched() == {}
+    assert "watching" not in env["deployer"].log_path("web", rid).read_text()

@@ -408,6 +408,9 @@ Every push to the branch then deploys automatically:
    already serves the domain)
 6. `certbot certonly --nginx` if the domain has no certificate yet, then HTTPS vhost
 7. HTTP health check; **if it fails, the previous release is put back automatically**
+8. For the next ten minutes Mas keeps watching a Node, Next.js or Python app: if systemd restarts it three times,
+   its service fails, or it stops answering three checks in a row, the previous release comes back on its own and
+   the site's notifications say so (`mas deploy-watch off` turns this off)
 
 The last 5 good releases are kept; **Rollback** puts any of them back in one click (`mas rollback <app>`). A failed
 build never takes the place of one, its folder is removed at once, and a deploy is refused while less than 1 GB is
@@ -876,6 +879,7 @@ $ sudo mas apps                    # apps, live release, last deploy
 $ sudo mas deploy <app>            # deploy now, logs printed live
 $ sudo mas releases <app>
 $ sudo mas rollback <app> [release]
+$ sudo mas deploy-watch [on|off]   # roll back on its own an app that crashes in the minutes after a deploy
 $ sudo mas github status
 ```
 

@@ -509,6 +509,8 @@ class Deployer:
         self.find_service = find_service
         self.health_check = health_check
         self.on_change = on_change
+        self._watch_rollbacks: dict[int, int] = {}  # automatic rollback → the release it undoes
+        self.on_watch: Callable[[dict, str], None] | None = None  # (app, what happened) after an automatic rollback
         self.data_dir = Path(db.path).parent
         self.queue: queue.Queue[int] = queue.Queue()
         self._lock = threading.Lock()
@@ -1687,10 +1689,94 @@ class Deployer:
             phpfpm.apply(self.host, app["id"], None)
         if app["domain"] and self._ensure_certificate(app, rlog):  # retry if it failed while preparing
             self._install_vhost(app, app_type, paths, rlog)
+        previous = next((r for r in self.db.list_releases(app["id"], 20)
+                         if r["status"] == "live" and r["id"] != release["id"] and r["path"]), None)
         self._mark_live(app, release["id"], rel)
         self._prune(app, paths, rlog)
+        if app_type in PROXY_TYPES and not export and previous:
+            self._watch(app, release["id"], previous["id"], rlog)
+
+    # -- the minutes after a deploy ------------------------------------------------------
+
+    WATCH_SECONDS = 600  # an app that passed its health check can still crash at its first real request or job
+    WATCH_RESTARTS = 3   # systemd restarted it this many times since it went live
+    WATCH_FAILS = 3      # or it did not answer at this many checks in a row (about one a minute)
+
+    def _watched(self) -> dict:
+        try:
+            return json.loads(self.db.get_setting("deploy:watch") or "{}") or {}
+        except ValueError:
+            return {}
+
+    def _restarts(self, app: dict) -> tuple[int, bool] | None:
+        """(restarts of its units since they were started, one of them failed), or None without systemd."""
+        if self.host.init_system != "systemd":
+            return None
+        total, failed = 0, False
+        for unit, _ in app_instances(app):
+            res = self.host.run(["systemctl", "show", unit, "--no-pager", "-pNRestarts", "-pActiveState"], timeout=15)
+            if res is None or not res.ok:
+                return None
+            props = dict(line.split("=", 1) for line in res.stdout.splitlines() if "=" in line)
+            total += int(props.get("NRestarts") or 0) if (props.get("NRestarts") or "0").isdigit() else 0
+            failed = failed or props.get("ActiveState") == "failed"
+        return total, failed
+
+    def _watch(self, app: dict, release_id: int, previous_id: int, rlog: ReleaseLog) -> None:
+        if self.db.get_setting("deploy:watch:off") == "1":
+            return
+        seen = self._restarts(app)
+        watched = self._watched()
+        watched[app["id"]] = {"release": release_id, "previous": previous_id, "until": time.time() + self.WATCH_SECONDS,
+                              "restarts": seen[0] if seen else None, "fails": 0}
+        self.db.set_setting("deploy:watch", json.dumps(watched))
+        rlog.line(f"watching it for {self.WATCH_SECONDS // 60} minutes: if it keeps crashing or stops answering, "
+                  f"release #{previous_id} comes back on its own")
+
+    def watch_tick(self, now: float | None = None) -> list[str]:
+        """Roll back the apps deployed in the last minutes that crash in a loop or stopped answering. Returns them."""
+        now = now or time.time()
+        watched, rolled = self._watched(), []
+        if not watched:
+            return []
+        for app_id, w in list(watched.items()):
+            app = self.db.get_app(app_id)
+            busy = any(r["status"] in ("queued", "building") for r in self.db.list_releases(app_id, 5)) if app else False
+            if app is None or busy or app.get("current_release") != w["release"] or now > w["until"]:
+                del watched[app_id]  # deployed again (or about to be), rolled back by hand, or it held
+                continue
+            seen = self._restarts(app)
+            ok, detail = self.health_check(f"http://{app.get('bind') or '127.0.0.1'}:{app['port']}/", None, 5) \
+                if app.get("port") else (True, "")
+            w["fails"] = 0 if ok else w["fails"] + 1
+            why = None
+            if seen and seen[1]:
+                why = "its service failed"
+            elif seen and w["restarts"] is not None and seen[0] - w["restarts"] >= self.WATCH_RESTARTS:
+                why = f"it crashed and restarted {seen[0] - w['restarts']} times"
+            elif w["fails"] >= self.WATCH_FAILS:
+                why = f"it stopped answering ({detail})"
+            if why is None:
+                continue
+            del watched[app_id]
+            note = f"{why} after going live: rolled back to #{w['previous']} on its own"
+            self.db.update_release(w["release"], error=note[:500])
+            try:
+                rid = self.enqueue(app_id, "rollback", "watchdog", rollback_to=w["previous"])
+                self._watch_rollbacks[rid] = w["release"]
+                self.db.audit("watchdog", "auto-rollback", True, service_id=app_id, detail=note)
+                rolled.append(app_id)
+                if self.on_watch:
+                    self.on_watch(app, note)
+            except DeployError as exc:
+                self.db.audit("watchdog", "auto-rollback", False, service_id=app_id, detail=f"{why}; {exc}"[:500])
+        self.db.set_setting("deploy:watch", json.dumps(watched))
+        return rolled
 
     def _rollback(self, app: dict, release: dict, rlog: ReleaseLog) -> None:
+        undoes = self._watch_rollbacks.pop(release["id"], None)
+        if undoes is not None and app.get("current_release") != undoes:  # a newer release went live in between
+            raise DeployError("another release went live meanwhile: the automatic rollback is not needed anymore")
         target = release["path"]
         rlog.step(release["message"] or f"Rollback of {app['id']}")
         if app["mode"] == "adopted":
