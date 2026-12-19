@@ -171,7 +171,8 @@ class StackBackups:
                 if running:
                     self.stacks.compose(app, ["start"], timeout=600)
             from mas.rotation import to_prune
-            for old in [target / n for n in to_prune([p.name for p in target.glob(f"{app_id}-*.tar.gz")], self.keep)]:
+            good = {n for n, c in (self.checks().get(app_id) or {}).items() if c.get("ok")}
+            for old in [target / n for n in to_prune([p.name for p in target.glob(f"{app_id}-*.tar.gz")], self.keep, good)]:
                 old.unlink(missing_ok=True)
             return name
 

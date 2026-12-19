@@ -45,3 +45,12 @@ def test_concurrent_rescans_share_one_scan(monkeypatch):
     for t in threads:
         t.join()
     assert len(calls) <= 2
+
+
+def test_the_newest_whole_backup_is_never_pruned():
+    """Damaged copies piling up (a disk that corrupts files) must not push out the last one that reads back."""
+    from mas.rotation import to_prune
+    names = [f"mc-2026010{d}-030000.tar.gz" for d in range(1, 10)]
+    assert "mc-20260101-030000.tar.gz" in to_prune(names, 3)
+    gone = to_prune(names, 3, good={"mc-20260101-030000.tar.gz", "mc-20260102-030000.tar.gz"})
+    assert "mc-20260102-030000.tar.gz" not in gone and "mc-20260101-030000.tar.gz" in gone

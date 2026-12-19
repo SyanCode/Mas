@@ -19,8 +19,9 @@ def _stamp(name: str) -> re.Match | None:
     return found[-1] if found else None
 
 
-def to_prune(names: list[str], keep: int) -> list[str]:
-    """The names to delete among backup names stamped ``YYYYmmdd-HHMMSS`` (any order)."""
+def to_prune(names: list[str], keep: int, good: set[str] | None = None) -> list[str]:
+    """The names to delete among backup names stamped ``YYYYmmdd-HHMMSS`` (any order). ``good``: those a read-back
+    check found whole; the newest of them is always kept, however many damaged ones came after it."""
     if keep <= 0:
         return []
     stamped = sorted((n for n in names if _stamp(n)), key=lambda n: _stamp(n).group(0), reverse=True)
@@ -32,4 +33,8 @@ def to_prune(names: list[str], keep: int) -> list[str]:
             days.append(day)
             if len(days) <= keep:
                 kept.add(name)
+    if good:
+        whole = next((n for n in stamped if n in good), None)
+        if whole is not None:
+            kept.add(whole)
     return [n for n in stamped if n not in kept]
