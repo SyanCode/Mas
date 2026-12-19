@@ -27,7 +27,7 @@ export function PasswordForm() {
     try {
       await api("/account/password", { method: "POST", body: { current, new: next } });
       setCurrent(""); setNext(""); setConfirm("");
-      setMsg(t("Password changed. Other sessions were signed out."));
+      setMsg(t("Password changed. Other sessions and the API tokens of your account were signed out."));
     } catch (err) {
       setError((err as ApiError).detail);
     }

@@ -225,6 +225,27 @@ def app_backends(app: dict) -> list[str]:
     return json.loads(app.get("backends") or "[]")
 
 
+def _local_backend(name: str) -> str | None:
+    """The loopback, link-local, unspecified or multicast address a backend name leads to, if any."""
+    import ipaddress
+    import socket
+    try:
+        addresses = [name] if re.fullmatch(r"[0-9.]+|[0-9A-Fa-f:]+", name) else \
+            [i[4][0] for i in socket.getaddrinfo(name, None, type=socket.SOCK_STREAM)]
+    except OSError:
+        return None  # not resolvable here: nginx refuses it at the reload
+    for raw in addresses:
+        try:
+            ip = ipaddress.ip_address(raw.split("%", 1)[0])
+        except ValueError:
+            continue
+        if ip.version == 6 and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            return str(ip)
+    return None
+
+
 def validate_backends(backends: list[str]) -> list[str]:
     out = []
     for b in backends:
@@ -234,6 +255,10 @@ def validate_backends(backends: list[str]) -> list[str]:
         m = BACKEND_RE.fullmatch(b)
         if not m or not 0 < int(m.group(1)) < 65536:
             raise DeployError(f"backend {b!r}: use host:port, e.g. 10.0.0.12:3000")
+        if (bad := _local_backend(b.rsplit(":", 1)[0].strip("[]"))):
+            # this server's own services (Mas, databases) or the cloud metadata would answer on the app's domain;
+            # more instances on this server are the "instances" setting, not a backend
+            raise DeployError(f"backend {b!r}: {bad} is this server or a link-local address, not another server")
         out.append(b)
     if len(out) > MAX_INSTANCES:
         raise DeployError(f"at most {MAX_INSTANCES} backends")
@@ -1461,6 +1486,11 @@ class Deployer:
         path = app["path"]
         if not path or not self.host.exists(f"{path}/.git"):
             raise DeployError(f"{path} is not a git checkout")
+        real = self.host.real(path)
+        if os.path.realpath(real) != os.path.normpath(str(real)):
+            # A link in the path (its user swapped the folder): the owner and the checkout would be another site's,
+            # reset to this repository and built with that site's rights.
+            raise DeployError(f"{path} goes through a symbolic link: point the app at the real folder instead")
         app_type = ServiceType(app["type"])
         uid = self.host.owner_uid(path)
         owner = next((u.name for u in load_users(self.host).values() if u.uid == uid), "root")

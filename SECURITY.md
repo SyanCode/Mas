@@ -644,3 +644,21 @@ Found by an internal review and fixed:
     text rendered as HTML, a compromised dependency writing one) is refused by the browser. The cookie banner
     preview passes its settings in an attribute instead of an inline script. Checked with Chromium on every
     page of the dashboard: no page broken, an injected script blocked.
+  - **Sign-in limits can no longer lock everyone out**: a flood of failed sign-ins from many addresses makes the limiter
+    forget the oldest addresses instead of refusing every new one (the administrator included); a provider-sized
+    network (IPv4 /24, IPv6 /48) has its own limit. Attempts are counted before the password is checked, so
+    parallel requests cannot all slip past the limit.
+  - **The second factor has an attempt limit on signed-in routes too** (replace the authenticator, new recovery
+    codes, turn 2FA off, create an API token): a stolen session and password cannot try the six digits until one
+    fits.
+  - **A password change revokes the account's API tokens**, and turning 2FA off (or an administrator resetting it)
+    signs out the other sessions and revokes the tokens: a token minted by whoever knew the old secrets does not
+    outlive them.
+  - **X-Real-IP trust is no longer cached for accepted connections**: a local user reusing the port of nginx's
+    closed connection could have set its own address.
+  - **API tokens can no longer**: point an app at other backends (its visitors would reach the server named there),
+    adopt a service (it picks the branch built with the folder owner's rights), or change an app's type, folder or
+    domain (a server app turned static would publish its build, where frameworks inline private variables).
+    Backends can never be this server, a link-local or the metadata address.
+  - **An adopted app whose folder became a symbolic link is not deployed**: its user could have pointed it at another
+    site's checkout, reset and built with that site's rights.

@@ -691,7 +691,13 @@ class Database:
 
     def delete_user_by_id(self, user_id: int) -> bool:
         with self.tx() as c:
+            # what is keyed by the id outside the foreign keys: a later account given the same id starts clean
+            c.execute("DELETE FROM settings WHERE key = ?", (f"signin:known:{user_id}",))
             return c.execute("DELETE FROM users WHERE id = ?", (user_id,)).rowcount > 0
+
+    def delete_user_api_tokens(self, user_id: int) -> int:
+        with self.tx() as c:
+            return c.execute("DELETE FROM api_tokens WHERE user_id = ?", (user_id,)).rowcount
 
     # -- invites -----------------------------------------------------------
 

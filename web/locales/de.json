@@ -2426,5 +2426,6 @@
   "In automatic mode the robot commits texts, styles and pictures and deploys alone; a change of code or markup, and a fix that cuts something off, still waits for your click (the robot reads pages and logs that others write). Mas checks nginx, health-checks each release and rolls back by itself.": "Im automatischen Modus committet der Roboter Texte, Stile und Bilder selbst und stellt bereit; eine Änderung an Code oder Markup und eine Korrektur, die etwas abschaltet, warten weiterhin auf Ihren Klick (der Roboter liest Seiten und Logs, die andere schreiben). Mas prüft nginx, kontrolliert jede Version und kehrt von selbst zurück.",
   "Make a new recovery key? The next copies use it; the copies already sent still open only with the current key, so keep that one too.": "Einen neuen Wiederherstellungsschlüssel erstellen? Die nächsten Kopien verwenden ihn; die bereits gesendeten öffnen sich nur mit dem aktuellen Schlüssel, bewahren Sie diesen ebenfalls auf.",
   "New recovery key made: write it down.": "Neuer Wiederherstellungsschlüssel erstellt: notieren Sie ihn.",
-  "Replace the key": "Schlüssel ersetzen"
+  "Replace the key": "Schlüssel ersetzen",
+  "Password changed. Other sessions and the API tokens of your account were signed out.": "Passwort geändert. Andere Sitzungen und die API-Tokens deines Kontos wurden abgemeldet."
 }

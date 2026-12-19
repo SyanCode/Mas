@@ -86,10 +86,11 @@ class ProxyTrust:
         # A connection already gone (the client reset it right after sending) proves nothing: its header is not
         # trusted, or a local user could send X-Real-IP and vanish before the lookup.
         ok = uid is not None and uid in self.web_uids()
-        with self._lock:
-            if len(self._seen) > 4096:
-                self._seen.clear()
-            self._seen[key] = (now, ok)
+        if not ok:  # only refusals are remembered: a local user could reuse the port of nginx's closed connection
+            with self._lock:
+                if len(self._seen) > 4096:
+                    self._seen.clear()
+                self._seen[key] = (now, ok)
         return ok
 
     def client_ip(self, peer_ip: str | None, peer_port: int | None, real_ip: str | None) -> str:

@@ -287,6 +287,16 @@ class RateLimiter:
                 self._hits[key] = self._hits.pop(key)  # most recently seen last
             hits.append(now)
 
+    def undo(self, key: str) -> None:
+        """Take back the last hit: an attempt counted before it was checked turned out right."""
+        key = limit_key(key)
+        with self._lock:
+            hits = self._hits.get(key)
+            if hits:
+                hits.pop()
+                if not hits:
+                    self._hits.pop(key, None)
+
     def reset(self, key: str) -> None:
         key = limit_key(key)
         with self._lock:

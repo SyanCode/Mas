@@ -311,3 +311,36 @@ def test_wrong_passwords_from_elsewhere_do_not_lock_out_a_known_device(env):
     for _ in range(5):  # and a known device still has its own limit
         client.post("/api/login", json={"username": "admin", "password": "x"}, headers=again)
     assert client.post("/api/login", json={"username": "admin", "password": PASSWORD}, headers=again).status_code == 429
+
+
+def test_a_flood_of_addresses_never_locks_the_administrator_out(env):
+    """A full table of failed addresses forgets the oldest instead of refusing every new one."""
+    client, *_ = env
+    limiter = auth.RateLimiter(max_hits=10, window_seconds=900, evict=True)
+    limiter.MAX_KEYS = 50
+    for i in range(200):
+        limiter.hit(f"2001:db8:{i:x}::1")
+    assert not limiter.blocked("198.51.100.7")
+    assert client.post("/api/login", json={"username": "admin", "password": PASSWORD}).status_code == 200
+
+
+def test_the_second_factor_has_a_budget_on_signed_in_routes(env):
+    client, db, uid, _ = env
+    secret = auth.new_totp_secret()
+    db.update_user(uid, totp_secret=secret)
+    csrf = login(client, pyotp.TOTP(secret).now())
+    h = {"X-CSRF-Token": csrf}
+    codes = [client.post("/api/account/totp/disable", json={"password": PASSWORD, "code": "000000"},
+                         headers=h).status_code for _ in range(6)]
+    assert codes[:5] == [403] * 5 and codes[5] == 429  # a stolen session and password cannot try every code
+    assert db.get_user_by_id(uid)["totp_secret"] == secret
+
+
+def test_a_password_change_revokes_the_api_tokens(env):
+    client, db, uid, _ = env
+    h = {"X-CSRF-Token": login(client)}
+    token = client.post("/api/tokens", json={"name": "ci", "password": PASSWORD}, headers=h).json()["token"]
+    assert TestClient(client.app).get("/api/services", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    r = client.post("/api/account/password", json={"current": PASSWORD, "new": "another long passphrase"}, headers=h)
+    assert r.status_code == 200 and r.json()["tokens_revoked"] == 1
+    assert TestClient(client.app).get("/api/services", headers={"Authorization": f"Bearer {token}"}).status_code == 401

@@ -382,6 +382,16 @@ def test_adopted_app_updates_in_place(env):
     assert not deployer.run(rid)
     assert "uncommitted changes" in db.get_release(rid)["error"]
 
+    # the user swaps the folder for a link to another site's checkout: never reset nor built there
+    import shutil
+    real = host.real("/home/alice/apps/web")
+    shutil.copytree(real, host.real("/home/alice/apps/other"))
+    shutil.rmtree(real)
+    real.symlink_to(host.real("/home/alice/apps/other"))
+    rid = db.create_release("webapp", "push", "github:alice", SHA2)
+    assert not deployer.run(rid)
+    assert "symbolic link" in db.get_release(rid)["error"]
+
 
 # -- API: webhook & apps ----------------------------------------------------------------
 
@@ -1263,3 +1273,11 @@ def test_a_replayed_or_late_push_never_rolls_an_app_back(api):
     db.create_app("web-staging", name="s", repo="acme/web", branch="staging", type="nextjs", port=7101)
     staging = {**old, "ref": "refs/heads/staging", "after": "c" * 40}
     assert send(staging, "d-4").json()["deployed"] == ["web-staging"]
+
+
+def test_backends_are_other_servers_never_this_one():
+    from mas.deploy import validate_backends
+    for bad in ("127.0.0.1:5432", "localhost:7070", "169.254.169.254:80", "[::1]:3000", "0.0.0.0:80"):
+        with pytest.raises(DeployError, match="not another server"):
+            validate_backends([bad])
+    assert validate_backends(["10.0.0.12:3000", "[2001:db8::5]:3000"]) == ["10.0.0.12:3000", "[2001:db8::5]:3000"]

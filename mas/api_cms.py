@@ -191,6 +191,8 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     def reset_totp(user_id: int, s=Depends(current_session)) -> dict:
         user = editor(user_id)
         db.update_user(user_id, totp_secret=None, totp_pending=None, totp_last_step=0)
+        db.delete_user_sessions(user_id)  # signed in again, with the new authenticator
+        db.delete_user_api_tokens(user_id)
         db.audit(s.username, "editor-2fa-reset", True, detail=user["username"])
         return {"ok": True}
 

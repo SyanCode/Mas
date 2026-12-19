@@ -590,6 +590,8 @@ def register(
 
     @app.post("/api/apps/adopt")
     async def adopt(body: AdoptService, s=Depends(current_session)) -> dict:
+        if s.token_id is not None:  # it picks the branch built with the folder owner's rights
+            raise HTTPException(403, "adopt a service in the dashboard (not with an API token)")
         plan = await adoption_plan(body)
         svc, repo, installation = plan["service"], plan["repo"], plan["installation"]
         app_id, branch, git_root = plan["app_id"], plan["branch"], plan["path"]
@@ -605,7 +607,10 @@ def register(
         return app_payload(find_app(app_id), db, s) | {"releases": db.list_releases(app_id, 30)}
 
     # branch: any branch of the repository (a contributor's, a bot's) would run with the production variables.
-    TOKEN_LOCKED_FIELDS = {"build_command", "start_command", "repo", "installation_id", "source", "branch"}
+    # type, root_dir and domain too: a server app turned "static" from its build folder would publish its bundles,
+    # where frameworks inline private variables at build time
+    TOKEN_LOCKED_FIELDS = {"build_command", "start_command", "repo", "installation_id", "source", "branch",
+                           "type", "root_dir", "domain"}
 
     @app.patch("/api/apps/{app_id}")
     def patch_app(app_id: str, body: PatchApp, s=Depends(current_session)) -> dict:
@@ -694,6 +699,10 @@ def register(
         current = find_app(app_id)
         if current["mode"] != "managed" or ServiceType(current["type"]) not in PROXY_TYPES or not current["port"]:
             raise HTTPException(400, "load balancing applies to Node.js, Next.js and Python apps deployed by Mas")
+        wanted = [b.strip() for b in body.backends if b.strip()]
+        if s.token_id is not None and wanted != json.loads(current.get("backends") or "[]"):
+            # the domain's visitors (their cookies, their passwords) would go to the server named here
+            raise HTTPException(403, "backends: change them in the dashboard (not with an API token)")
         try:
             backends = validate_backends(body.backends)
         except DeployError as exc:

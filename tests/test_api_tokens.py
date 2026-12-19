@@ -148,6 +148,18 @@ def test_write_token_cannot_change_commands_or_create_apps_with_variables(env):
     assert r.status_code == 403 and "/api/agent/apps" in r.json()["detail"]
 
 
+def test_write_token_cannot_reroute_an_app_nor_adopt_a_service(env):
+    client, db, uid = env
+    h = make(db, uid, "write")
+    db.create_app("node", name="node", repo="acme/node", branch="main", type="node", mode="managed",
+                  domain="node.example.com", port=7300)
+    r = client.put("/api/apps/node/scaling", headers=h, json={"instances": 1, "backends": ["203.0.113.9:443"]})
+    assert r.status_code == 403  # the domain's visitors would reach the server named there
+    for field, value in (("type", "static"), ("root_dir", "build"), ("domain", "x.example.com")):
+        assert client.patch("/api/apps/node", headers=h, json={field: value}).status_code == 403
+    assert client.post("/api/apps/adopt", headers=h, json={"service_id": "x", "branch": "evil"}).status_code == 403
+
+
 def test_write_token_cannot_purge_supabase_nor_open_its_studio(env):
     client, db, uid = env
     h = make(db, uid, "write")
@@ -282,6 +294,7 @@ TOKEN_WRITABLE = {
 
 # Open by path, refused to tokens inside the handler (the route also serves the dashboard): checked below.
 TOKEN_REFUSED_IN_HANDLER = {
+    "POST /api/apps/adopt",
     "POST /api/apps",
     "POST /api/projects",
     "PUT /api/projects/{project_id}",

@@ -216,10 +216,13 @@ def create_app(
     config = config or load_config(host)
     db = db or Database(config.db_path)
     scanner = Scanner(host, config, db)
-    ip_limiter = auth.RateLimiter(max_hits=10, window_seconds=15 * 60)
-    user_limiter = auth.RateLimiter(max_hits=5, window_seconds=15 * 60)
+    # evict: a flood of fresh addresses makes room by forgetting the oldest ones, never shuts the door on everyone
+    # (the administrator included); the network limit below still bounds a flood from one provider block.
+    ip_limiter = auth.RateLimiter(max_hits=10, window_seconds=15 * 60, evict=True)
+    login_net_limiter = auth.RateLimiter(max_hits=60, window_seconds=15 * 60, evict=True)
+    user_limiter = auth.RateLimiter(max_hits=5, window_seconds=15 * 60, evict=True)
     signup_limiter = auth.RateLimiter(max_hits=5, window_seconds=3600)
-    token_limiter = auth.RateLimiter(max_hits=20, window_seconds=15 * 60)  # wrong API tokens, per IP
+    token_limiter = auth.RateLimiter(max_hits=20, window_seconds=15 * 60, evict=True)  # wrong API tokens, per IP
     session_ttl = config.session_hours * 3600
     # "__Host-" cookies are only accepted over HTTPS, for this exact host, path "/":
     # a sibling sub-domain cannot plant or overwrite the session.
@@ -704,16 +707,26 @@ def create_app(
         known = db.get_user(username)
         known = bool(known) and known_device(db, known["id"], ip, agent)
         user_key = f"{username}|{device_key(ip, agent)}" if known else username
-        if ip_limiter.blocked(ip) or user_limiter.blocked(user_key):
+        net = auth.network_key(ip)
+        if ip_limiter.blocked(ip) or user_limiter.blocked(user_key) or login_net_limiter.blocked(net):
             raise HTTPException(429, "too many attempts, retry in 15 minutes")
+        # Counted before the password is checked (it takes a while): parallel requests cannot all pass the check
+        # above before the first wrong one is counted. A right one takes its count back.
+        ip_limiter.hit(ip)
+        user_limiter.hit(user_key)
+        login_net_limiter.hit(net)
         try:
             user = auth.authenticate(db, username, body.password, body.otp)
         except auth.AuthError as exc:
-            if exc.code != "otp_required":
-                ip_limiter.hit(ip)
-                user_limiter.hit(user_key)
+            if exc.code == "otp_required":  # the password was right: the code comes next
+                ip_limiter.undo(ip)
+                user_limiter.undo(user_key)
+                login_net_limiter.undo(net)
+            else:
                 db.audit(username or "?", "login", False, detail=f"{exc.code} from {ip}")
             raise HTTPException(401, exc.code) from None
+        ip_limiter.undo(ip)
+        login_net_limiter.undo(net)
         user_limiter.reset(user_key)
         new = auth.create_session(db, user["id"], session_ttl, ip, agent)
         announce = functools.partial(sign_in_alert, user["id"], username, user["role"], ip, agent)
@@ -978,11 +991,24 @@ def create_app(
         key = f"session-password:{s.user_id}"
         if user_limiter.blocked(key):
             raise HTTPException(429, "too many attempts, retry in 15 minutes")
+        user_limiter.hit(key)  # before the check: parallel guesses are all counted
         user = db.get_user_by_id(s.user_id)
         if not auth.verify_password(user["password_hash"], password):
-            user_limiter.hit(key)
             raise HTTPException(403, "wrong password")
+        user_limiter.undo(key)
         return user
+
+    def require_code(s: SessionInfo, user: dict, code: str | None) -> bool:
+        """The second factor on a signed-in route, with the same budget as the sign-in form: a stolen session and
+        password cannot try the six digits until one fits."""
+        key = f"session-otp:{s.user_id}"
+        if user_limiter.blocked(key):
+            raise HTTPException(429, "too many attempts, retry in 15 minutes")
+        user_limiter.hit(key)
+        if not auth.verify_totp(db, user, code or ""):
+            return False
+        user_limiter.undo(key)
+        return True
 
     @app.post("/api/account/password")
     def change_password(body: PasswordBody, s: SessionInfo = Depends(any_session)) -> dict:
@@ -991,8 +1017,10 @@ def create_app(
             raise HTTPException(400, problem)
         db.update_user(user["id"], password_hash=auth.hash_password(body.new))
         db.delete_user_sessions(user["id"], keep=s.token_hash)
-        db.audit(s.username, "password-change", True)
-        return {"ok": True}
+        # A token minted by whoever knew the old password must not outlive it.
+        revoked = db.delete_user_api_tokens(user["id"])
+        db.audit(s.username, "password-change", True, detail=f"{revoked} API token(s) revoked" if revoked else None)
+        return {"ok": True, "tokens_revoked": revoked}
 
     # -- signed-in devices: every open session of the account, to sign one out (a lost laptop) ----------
 
@@ -1237,7 +1265,7 @@ def create_app(
     def totp_setup(body: PasswordOnly, s: SessionInfo = Depends(any_session)) -> dict:
         user = require_password(s, body.password)
         # Replacing the authenticator needs the current one: password + session are not enough.
-        if user["totp_secret"] and not auth.verify_totp(db, user, body.code or ""):
+        if user["totp_secret"] and not require_code(s, user, body.code):
             raise HTTPException(403, "enter the current code of your authenticator app")
         secret = auth.new_totp_secret()
         db.update_user(user["id"], totp_pending=secret)
@@ -1266,7 +1294,7 @@ def create_app(
     def recovery_regenerate(body: DisableTotpBody, s: SessionInfo = Depends(any_session)) -> dict:
         """New set of recovery codes (the old ones stop working). Needs the password and a current code."""
         user = require_password(s, body.password)
-        if not user["totp_secret"] or not auth.verify_totp(db, user, body.code):
+        if not user["totp_secret"] or not require_code(s, user, body.code):
             raise HTTPException(403, "wrong code")
         db.audit(s.username, "recovery-codes", True)
         return {"recovery_codes": auth.store_recovery_codes(db, user["id"])}
@@ -1274,10 +1302,12 @@ def create_app(
     @app.post("/api/account/totp/disable")
     def totp_disable(body: DisableTotpBody, s: SessionInfo = Depends(any_session)) -> dict:
         user = require_password(s, body.password)
-        if not user["totp_secret"] or not auth.verify_totp(db, user, body.code):
+        if not user["totp_secret"] or not require_code(s, user, body.code):
             raise HTTPException(403, "wrong code")
         db.update_user(user["id"], totp_secret=None, totp_pending=None, totp_last_step=0)
-        db.audit(s.username, "2fa-disable", True)
+        db.delete_user_sessions(user["id"], keep=s.token_hash)  # what relied on the second factor goes too
+        revoked = db.delete_user_api_tokens(user["id"])
+        db.audit(s.username, "2fa-disable", True, detail=f"{revoked} API token(s) revoked" if revoked else None)
         return {"ok": True}
 
     # -- API tokens and the MCP endpoint (Settings → Claude) ------------------
@@ -1296,7 +1326,7 @@ def create_app(
         """A token lasts beyond the session: it costs the password, and the 2FA code when enabled,
         so a stolen session cannot mint a lasting one."""
         user = require_password(s, body.password)
-        if user["totp_secret"] and not auth.verify_totp(db, user, body.code or ""):
+        if user["totp_secret"] and not require_code(s, user, body.code):
             raise HTTPException(403, "wrong two-factor code")
         name = body.name.strip()[:60] or "token"
         token = auth.new_api_token()
