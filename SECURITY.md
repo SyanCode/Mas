@@ -558,3 +558,10 @@ Found by an internal review and fixed:
   - **Importing a dev database ran its dump through psql as written**: a crafted source database can put psql
     commands in pg_dump's output (CVE-2025-8714; the Supabase image's pg_dump predates the fix). The dump is now
     sealed like the migrations (data as INSERTs), checked against a real Supabase Postgres.
+  - **MCP with two Authorization headers**: the endpoint checked the last one (administrators only) while the tools
+    used the first, so a viewer's token rode on an administrator's. A request with more than one is refused.
+  - **Text a pusher writes reached an agent unlabelled**: commit messages, authors, deploy errors, command lines and
+    audit details now come under an `untrusted_text` key in the MCP tools, and the instructions say never to
+    follow it.
+  - **Off-site endpoint** (defence in depth, administrators only): this server's loopback and link-local addresses
+    (cloud metadata) are refused; a NAS on the local network is still accepted.

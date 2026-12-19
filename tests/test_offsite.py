@@ -42,7 +42,8 @@ def setup(tmp_path):
 def test_settings_are_validated_and_the_secret_never_comes_back(tmp_path):
     client, db, sent, h = setup(tmp_path)
     for bad in ({"endpoint": "http://insecure.example.com"}, {"region": "FR PAR"}, {"bucket": "UPPER"},
-                {"access_key": ""}, {"prefix": "../x"}):
+                {"access_key": ""}, {"prefix": "../x"}, {"endpoint": "https://127.0.0.1"},
+                {"endpoint": "https://169.254.169.254"}, {"endpoint": "https://[::1]"}):
         r = client.put("/api/self-backup/remote", headers=h, json={**BODY, **bad})
         assert r.status_code == 400, bad
     r = client.put("/api/self-backup/remote", headers=h, json=BODY)
@@ -51,6 +52,8 @@ def test_settings_are_validated_and_the_secret_never_comes_back(tmp_path):
     kept = client.put("/api/self-backup/remote", headers=h, json={**BODY, "secret_key": ""})
     assert kept.json()["has_secret"]  # an empty field keeps the old key
     assert "sup3r-s3cret" not in client.get("/api/self-backup/remote").text
+    lan = client.put("/api/self-backup/remote", headers=h, json={**BODY, "endpoint": "https://192.168.1.5"})
+    assert lan.status_code == 200  # a NAS on the local network is a real off-site copy
 
 
 def test_test_and_nightly_upload(tmp_path):

@@ -93,6 +93,9 @@ class Endpoint:
         if self.db.get_setting(SETTING) != "1":
             return await _send_json(send, 404, {"detail": "the MCP endpoint is off (Settings → Claude)"})
         headers = [(k, v) for k, v in scope["headers"] if k != CLIENT_IP_HEADER]
+        if sum(k == b"authorization" for k, _ in headers) > 1:
+            # the tools read the first one, a dict the last: the token checked must be the token used
+            return await _send_json(send, 400, {"detail": "one Authorization header only"})
         h = dict(headers)
         client = scope.get("client") or (None, None)
         real = h.get(b"x-real-ip")

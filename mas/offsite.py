@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -26,7 +27,7 @@ from urllib.parse import quote, urlsplit
 from mas import sealedfile
 from mas.db import Database
 from mas.envcrypt import EnvError
-from mas.notify import Notifier
+from mas.notify import Notifier, internal_address
 
 log = logging.getLogger(__name__)
 
@@ -132,6 +133,11 @@ class Offsite:
             parts = urlsplit(endpoint)
             if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/") or parts.query:
                 raise OffsiteError("endpoint: an https:// address with no path (https://s3.fr-par.scw.cloud)")
+            near = internal_address(parts.hostname)
+            ip = ipaddress.ip_address(near) if near else None  # ::1 comes back as 0.0.0.1 (IPv4-compatible)
+            if ip and (ip.is_loopback or ip.is_link_local or ip in ipaddress.ip_network("0.0.0.0/8")):
+                # this server itself or the cloud metadata service is not an off-site copy (a NAS on the LAN is)
+                raise OffsiteError(f"endpoint: {parts.hostname} is this server or a link-local address ({near})")
             if not REGION_RE.fullmatch(region):
                 raise OffsiteError("region: letters, digits and dashes (us-east-1, fr-par…)")
             if not BUCKET_RE.fullmatch(bucket):
