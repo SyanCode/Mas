@@ -1,0 +1,40 @@
+"""Processes killed by the kernel for lack of memory are told on the Health page."""
+from __future__ import annotations
+
+import server
+
+from mas.health import check_oom
+from mas.host import FixtureHost
+
+GLOBAL = """\
+postgres invoked oom-killer: gfp_mask=0x140cca(GFP_HIGHUSER_MOVABLE|__GFP_COMP), order=0, oom_score_adj=0
+oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=/,mems_allowed=0,global_oom,task_memcg=/system.slice/postgresql.service,task=postgres,pid=812,uid=106
+Out of memory: Killed process 812 (postgres) total-vm:2155432kB, anon-rss:812340kB, file-rss:0kB, shmem-rss:4kB, UID:106 pgtables:2012kB oom_score_adj:0
+"""
+OWN = """\
+node invoked oom-killer: gfp_mask=0xcc0(GFP_KERNEL), order=0, oom_score_adj=0
+oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=/,mems_allowed=0,oom_memcg=/system.slice/mas-web.service,task_memcg=/system.slice/mas-web.service,task=node,pid=1234,uid=999
+Memory cgroup out of memory: Killed process 1234 (node) total-vm:1268804kB, anon-rss:262144kB, file-rss:0kB
+"""
+
+
+def host_with(tmp_path, journal: str | None):
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    host._commands = {"journalctl -k *": {"output": journal} if journal is not None else {"returncode": 1}}
+    return host
+
+
+def test_a_process_killed_by_the_kernel_is_told(tmp_path):
+    (c,) = check_oom(host_with(tmp_path, GLOBAL))
+    assert c.level == "warning" and c.title.startswith("1 process killed") and "postgres (postgresql.service)" in c.detail
+    assert "whole server ran out of memory" in c.detail
+
+
+def test_an_app_that_reached_its_own_limit_is_told_so(tmp_path):
+    (c,) = check_oom(host_with(tmp_path, OWN * 3))
+    assert c.level == "error" and "node (mas-web.service) ×3" in c.detail and "Resources page" in c.fix
+
+
+def test_nothing_when_the_journal_is_quiet_or_missing(tmp_path):
+    assert check_oom(host_with(tmp_path, "usb 1-1: new device\n")) == []
+    assert check_oom(host_with(tmp_path, None)) == []  # OpenRC, no journald: nothing to say

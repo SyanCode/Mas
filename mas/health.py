@@ -299,6 +299,51 @@ def check_memory(host: Host) -> list[Check]:
     )]
 
 
+OOM_KILLED = re.compile(r"Killed process (\d+) \(([^)]{1,64})\)")
+OOM_MEMCG = re.compile(r"oom-kill:.*?\bconstraint=(\w+).*?\btask_memcg=([^,\s]+).*?\btask=([^,\s]{1,64})")
+
+
+def oom_kills(host: Host) -> tuple[list[dict], bool]:
+    """Processes the kernel killed for lack of memory in the last 24 hours, read from the kernel journal:
+    ([{name, unit, own_limit}], whether the journal could be read)."""
+    res = host.run(["journalctl", "-k", "--since=-24h", "--no-pager", "-q", "-o", "cat"], timeout=20)
+    if res is None or not res.ok:
+        return [], False
+    kills: list[dict] = []
+    pending: dict | None = None
+    for line in res.stdout.splitlines()[-20000:]:
+        if m := OOM_MEMCG.search(line):  # the line before "Killed process": which cgroup, which limit
+            unit = m.group(2).rstrip("/").rsplit("/", 1)[-1]
+            pending = {"name": m.group(3), "unit": unit if unit.endswith((".service", ".scope")) else "",
+                       "own_limit": m.group(1) == "CONSTRAINT_MEMCG"}
+        elif m := OOM_KILLED.search(line):
+            kill = pending if pending and pending["name"] == m.group(2) else {"name": m.group(2), "unit": "",
+                                                                              "own_limit": "Memory cgroup" in line}
+            kills.append(kill)
+            pending = None
+    return kills, True
+
+
+def check_oom(host: Host) -> list[Check]:
+    kills, read = oom_kills(host)
+    if not read or not kills:
+        return []
+    names = Counter(f"{k['name']} ({k['unit']})" if k["unit"] else k["name"] for k in kills)
+    listed = ", ".join(f"{n} ×{c}" if c > 1 else n for n, c in names.most_common(6))
+    own = [k for k in kills if k["own_limit"]]
+    if own and len(own) == len(kills):
+        why = ("They reached the memory limit of their own service (an app's limit is set on the Resources "
+               "page): raise it, or find what makes the app grow.")
+        fix = "Raise the app's memory limit on the Resources page"
+    else:
+        why = ("The whole server ran out of memory: the kernel killed a process to make room (often the "
+               "database or a site). Add swap, give heavy apps a memory limit, or move to a bigger server.")
+        fix = "See Resources → Memory by service for what uses the most, then add swap or a memory limit"
+    return [Check("error" if len(kills) >= 3 else "warning", "memory",
+                  f"{len(kills)} process{'es' if len(kills) > 1 else ''} killed for lack of memory in the last 24 hours",
+                  f"{listed}. {why}", fix, target="oom")]
+
+
 def _resolve(name: str) -> list[str]:
     try:
         return sorted({info[4][0] for info in socket.getaddrinfo(name, None, socket.AF_INET)})
@@ -1035,7 +1080,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
         manager = Front(host, db)
         front = manager.get()
         outdated = outdated_files(manager) if front else []
-    checks = check_nginx(host, sites, sockets, front) + check_certificates(host, sites, lineages) + check_memory(host)
+    checks = check_nginx(host, sites, sockets, front) + check_certificates(host, sites, lineages) + check_memory(host) + check_oom(host)
     if front:
         checks += check_front(host, manager, front, sockets)
     if outdated:
