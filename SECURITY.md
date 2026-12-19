@@ -893,3 +893,5 @@ Found by an internal review and fixed:
     ones kept, and the partial file is removed.
   - **Turning off the automatic rollback is a person's choice**: `/api/deploy-watch` is out of reach of API tokens
     (an agent fed a malicious log line cannot switch the safety net off before a bad deploy).
+  - **An administrator's password reset revokes the account's API tokens**, as a change of one's own password and
+    `mas user passwd` already did: a token made by whoever knew the old password does not outlive it.

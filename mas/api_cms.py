@@ -184,8 +184,11 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         password = new_password()
         db.update_user(user_id, password_hash=auth.hash_password(password))
         db.delete_user_sessions(user_id)
-        db.audit(s.username, "editor-password-reset", True, detail=user["username"])
-        return {"ok": True, "password": password}
+        # A reset often follows a doubt: a token made with the old password must not outlive it (as `mas user passwd`)
+        revoked = db.delete_user_api_tokens(user_id)
+        db.audit(s.username, "editor-password-reset", True,
+                 detail=user["username"] + (f", {revoked} API token(s) revoked" if revoked else ""))
+        return {"ok": True, "password": password, "tokens_revoked": revoked}
 
     @app.post("/api/users/{user_id}/totp/reset")
     def reset_totp(user_id: int, s=Depends(current_session)) -> dict:

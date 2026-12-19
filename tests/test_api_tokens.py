@@ -573,3 +573,13 @@ def test_an_app_named_like_a_server_wide_route_gives_its_token_nothing_more():
         assert not auth.token_app_allowed(f"/api/apps/{name}", "POST", [name])
     assert not auth.token_app_allowed("/api/apps/adopt/preview", "POST", ["adopt"])
     assert auth.token_app_allowed("/api/apps/shop/deploy", "POST", ["shop"])
+
+
+def test_an_editor_password_reset_revokes_their_tokens(env):
+    client, db, uid = env
+    h = _login(client)
+    editor = db.create_user("ed", auth.hash_password("correct horse battery"), role="editor")
+    db.create_api_token("intruder", auth.hash_token("mas_pat_ed"), editor, "write")
+    r = client.post(f"/api/users/{editor}/password", headers=h)
+    assert r.status_code == 200 and r.json()["tokens_revoked"] == 1
+    assert db.use_api_token(auth.hash_token("mas_pat_ed")) is None
