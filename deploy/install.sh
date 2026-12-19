@@ -423,6 +423,12 @@ if [ "$WITH_NGINX" -eq 1 ] && [ -n "$DOMAIN" ]; then
     sed "s/__DOMAIN__/$DOMAIN/g" "$SRC/deploy/nginx-mas.conf" > "$NGINX_CONF.tmp"
     # No IPv6 on this server (ipv6.disable=1): a [::] listen would make nginx refuse the whole configuration.
     [ -e /proc/net/if_inet6 ] || sed -i '/listen \[::\]/d' "$NGINX_CONF.tmp"
+    # nginx 1.25.1 and later: "listen ... http2" is deprecated (a warning at every nginx -t), "http2 on;" replaces it.
+    NGINX_V=$(nginx -v 2>&1 | sed -n 's#.*nginx/\([0-9][0-9.]*\).*#\1#p')
+    if [ -n "$NGINX_V" ] && [ "$(printf '%s\n1.25.1\n' "$NGINX_V" | sort -V | head -n1)" = "1.25.1" ]; then
+        sed -i -e 's/^\(\s*\)listen 443 ssl http2;$/\1listen 443 ssl;\n\1http2 on;/' \
+            -e 's/^\(\s*\)listen \[::\]:443 ssl http2;$/\1listen [::]:443 ssl;/' "$NGINX_CONF.tmp"
+    fi
     mv "$NGINX_CONF.tmp" "$NGINX_CONF"
     [ -z "$NGINX_LINK" ] || ln -sf "$NGINX_CONF" "$NGINX_LINK"
 

@@ -190,7 +190,15 @@ def refresh_dashboard_vhost(src: Path, log=print) -> None:
     match = re.search(r"server_name\s+([^;\s]+);", current)
     if not match:
         return
-    rendered = template.read_text(encoding="utf-8").replace("__DOMAIN__", match.group(1))
+    from mas.templates import adapt, nginx_version
+    try:
+        version = subprocess.run(["nginx", "-v"], capture_output=True, text=True, check=False, timeout=10)
+        found = nginx_version(version.stderr + version.stdout)
+    except (OSError, subprocess.SubprocessError):
+        found = None
+    # as the installer writes it: no [::] listen without IPv6, http2 on where listen … http2 is deprecated
+    rendered = adapt(template.read_text(encoding="utf-8").replace("__DOMAIN__", match.group(1)),
+                     Path("/proc/net/if_inet6").exists(), found is not None and found >= (1, 25, 1))
     if rendered == current:
         return
     backup = DASHBOARD_VHOST.with_name(f"{DASHBOARD_VHOST.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}")

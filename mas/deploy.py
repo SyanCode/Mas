@@ -181,6 +181,9 @@ def detect_layout(host: Host) -> str:
     LAYOUT["debian"] = debian
     # IPv6 turned off (ipv6.disable=1, some containers): no [::] listen, or nginx refuses the whole configuration.
     templates.IPV6["on"] = host.exists("/proc/net/if_inet6") or not host.is_dir("/proc/net")
+    version = host.run(["nginx", "-v"], timeout=10)
+    found = templates.nginx_version((version.stderr + version.stdout) if version is not None else "")
+    templates.HTTP2_DIRECTIVE["on"] = found is not None and found >= (1, 25, 1)
     return "sites-enabled" if debian else "conf.d"
 
 

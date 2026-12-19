@@ -242,15 +242,46 @@ def fill(template: str, **values: object) -> str:
 
 # Whether the server has IPv6 (mas.deploy.detect_layout): without it, ``listen [::]:80`` stops nginx -t.
 IPV6 = {"on": True}
+# nginx 1.25.1 and later: ``listen … http2`` is deprecated (a warning per site at every nginx -t), ``http2 on;``
+# replaces it. Set by mas.deploy.detect_layout from ``nginx -v``.
+HTTP2_DIRECTIVE = {"on": False}
+_LISTEN_H2 = re.compile(r"(?m)^(\s*)listen (\S+) ssl http2;\n")
+
+
+def nginx_version(text: str) -> tuple[int, ...] | None:
+    """``nginx version: nginx/1.25.3`` (the output of nginx -v) as (1, 25, 3)."""
+    m = re.search(r"nginx/(\d+)\.(\d+)\.(\d+)", text or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def adapt(text: str, ipv6: bool, http2_directive: bool) -> str:
+    """A server block written for every nginx, made right for this one: no ``[::]`` listen without IPv6 (nginx would
+    refuse the whole configuration), ``http2 on;`` instead of ``listen … http2`` where that is deprecated."""
+    if not ipv6:
+        text = re.sub(r"(?m)^\s*listen \[::\]:[^\n]*\n", "", text)
+    if http2_directive:
+        starts = [m.start() for m in re.finditer(r"(?m)^\s*server\s*\{", text)] or [0]
+        parts = [text[:starts[0]]] + [text[a:b] for a, b in zip(starts, [*starts[1:], len(text)])]
+        out = []
+        for part in parts:  # one ``http2 on;`` per server block, after its first listen
+            first = [True]
+
+            def swap(m: re.Match) -> str:
+                line = f"{m.group(1)}listen {m.group(2)} ssl;\n"
+                if first[0]:
+                    first[0] = False
+                    return line + f"{m.group(1)}http2 on;\n"
+                return line
+            out.append(_LISTEN_H2.sub(swap, part))
+        text = "".join(out)
+    return text
 
 
 def vhost(app_id: str, domain: str, body: str, https: bool, upstream: str = "", aliases: list[str] = (),
           cert: str | None = None) -> str:
     """``server_name`` lists the domain and its aliases; the certificate is the one named after the domain, or
     ``cert`` (a folder of /etc/letsencrypt/live, such as a wildcard certificate that covers every name)."""
-    server = HTTPS_SERVERS if https else HTTP_SERVER
-    if not IPV6["on"]:
-        server = re.sub(r"(?m)^    listen \[::\]:[^\n]*\n", "", server)
+    server = adapt(HTTPS_SERVERS if https else HTTP_SERVER, IPV6["on"], HTTP2_DIRECTIVE["on"])
     server = server.replace("server_name @@DOMAIN@@;", "server_name @@NAMES@@;")
     return fill(HEADER, app=app_id) + upstream + fill(server, names=" ".join([domain, *aliases]), domain=domain,
                                                       cert=cert or domain, app=app_id, body=body)
