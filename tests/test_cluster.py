@@ -469,3 +469,25 @@ def test_a_server_answering_odd_shapes_breaks_nothing(tmp_path):
     assert info["memory"] == {} and info["apps"] == [{"id": "ok"}] and info["gitlab"] == [] and info["address"] is None
     with pytest.raises(ClusterError, match="not an object"):
         cluster.self_info({"name": "evil"})
+
+
+def test_a_huge_answer_from_a_peer_is_refused(monkeypatch):
+    from mas import cluster as cluster_mod
+
+    class Resp:
+        status = 200
+
+        def read(self, n=-1):
+            assert n != -1, "the answer must be read with a limit"
+            return b"x" * n
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(cluster_mod._OPENER, "open", lambda req, timeout: Resp())
+    import pytest
+    with pytest.raises(cluster_mod.ClusterError):
+        cluster_mod._urllib_opener("GET", "https://peer.example.com/api/x", {}, None, 5)

@@ -113,6 +113,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
+MAX_ANSWER = 32 * 1024 * 1024
 
 
 def peer_address(value: Any) -> str:
@@ -134,11 +135,13 @@ def _urllib_opener(method: str, url: str, headers: dict, body: bytes | None, tim
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
         with _OPENER.open(req, timeout=timeout) as resp:
-            raw = resp.read()
+            raw = resp.read(MAX_ANSWER + 1)
+            if len(raw) > MAX_ANSWER:  # a peer taken over must not fill this server's memory
+                raise ClusterError("the server sent a larger answer than Mas accepts")
             return resp.status, json.loads(raw) if raw else None
     except urllib.error.HTTPError as exc:
         try:
-            detail = json.loads(exc.read() or b"{}").get("detail")
+            detail = json.loads(exc.read(1_000_000) or b"{}").get("detail")
         except ValueError:
             detail = None
         return exc.code, {"detail": detail or exc.reason}

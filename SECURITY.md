@@ -883,3 +883,7 @@ Found by an internal review and fixed:
     headless browser) at another host on a port other than 80/443 is refused, so it cannot reach services the
     firewall hides but the server itself can reach (Redis, Elasticsearch, admin panels). A fetch gives up after
     25 seconds overall, even when the site sends one byte at a time, and a site has one SEO audit at a time.
+  - **The Supabase service key never follows a redirect**: urllib sends every header again to where a redirect
+    points, so a Supabase address that answered with a redirect would have handed the service key to another
+    host. Mas now stops at the redirect. Its answers, and those of cluster peers, are read with a size cap, so a
+    peer that has been taken over cannot fill the main server's memory.

@@ -29,13 +29,29 @@ SQL_TYPES = {"number": "double precision", "boolean": "boolean", "date": "date",
 Opener = Callable[[str, str, dict, bytes | None], tuple[int, bytes]]
 
 
+MAX_ANSWER = 64 * 1024 * 1024  # a list of rows or a stored file: more is not an answer Mas asked for
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib sends every header again to where a redirect points, the service key included: never follow one."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001 - urllib's signature
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _urllib_opener(method: str, url: str, headers: dict, body: bytes | None) -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return resp.status, resp.read()
+        with _OPENER.open(req, timeout=20) as resp:
+            data = resp.read(MAX_ANSWER + 1)
+            if len(data) > MAX_ANSWER:
+                raise CmsError("Supabase sent a larger answer than Mas accepts")
+            return resp.status, data
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
+        return exc.code, exc.read(1_000_000)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise CmsError(f"cannot reach Supabase: {getattr(exc, 'reason', exc)}") from exc
 
