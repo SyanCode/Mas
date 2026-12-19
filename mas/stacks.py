@@ -642,7 +642,7 @@ def _gitlab_connect(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> s
     ruby = ("u = User.find_by_username('root'); "
             "t = u.personal_access_tokens.create!(scopes: ['api'], name: 'mas', expires_at: 365.days.from_now); "
             f"t.set_token('{token}'); t.save!; puts 'ok'")
-    out = mgr.exec(app, "gitlab", ["gitlab-rails", "runner", ruby], retries=3)
+    out = mgr.exec(app, "gitlab", ["gitlab-rails", "runner", ruby], retries=3, label="gitlab-rails runner")
     if "ok" not in out:
         raise StackError("GitLab did not create the token: is it started? (the first start takes a few minutes)")
     gitlab_mod.save(mgr.db, load_fernet(mgr.host, mgr.config.secret_key_path), f"https://{ctx.domain}", token)
@@ -1057,7 +1057,8 @@ class StackManager:
             raise StackError(f"docker compose {args[0]} failed" + (f": {' '.join(lines)[-500:]}" if lines else ""))
         return "\n".join(lines)
 
-    def exec(self, app: dict, service: str, args: list[str], retries: int = 1) -> str:
+    def exec(self, app: dict, service: str, args: list[str], retries: int = 1, label: str | None = None) -> str:
+        """``label`` names the command in errors instead of its arguments (one holding a secret)."""
         argv = self._cmd(app, ["exec", "-T", service, *args])
         last = ""
         for attempt in range(retries):
@@ -1067,7 +1068,9 @@ class StackManager:
             last = (res.stderr or res.stdout).strip()[-300:] if res is not None else "docker missing"
             if attempt < retries - 1:
                 time.sleep(3)
-        raise StackError(f"{' '.join(args[:3])} failed: {last}")
+        if label:  # what failed may echo the command: no secret of it in the error, the audit log or the history
+            last = GITLAB_TOKEN_RE.sub("glpat-…", last.replace(args[-1], "…"))
+        raise StackError(f"{label or ' '.join(args[:3])} failed: {last}")
 
     # -- creating ----------------------------------------------------------------------
 
@@ -1111,6 +1114,8 @@ class StackManager:
             raise StackError("name: 2-24 characters, lowercase letters, digits and -, starting with a letter")
         if self.db.get_app(app_id):
             raise StackError(f"{app_id} already exists")
+        from mas.deploy import set_aside
+        set_aside(self.host, self.dir(app_id))  # left by a service removed before Mas set them aside: never reused
         domain = (domain or "").strip().lower() or None
         if domain and not DOMAIN_RE.fullmatch(domain):
             raise StackError(f"invalid domain: {domain}")
@@ -1141,8 +1146,15 @@ class StackManager:
         if isinstance(options.get("env"), str):
             options = {**options, "env": unmask_env_text(options["env"], (spec.get("options") or {}).get("env", ""))}
         checked = check_options(template, options, spec.get("options"))
-        if masked and template.id == "custom" and checked["image"] != (spec.get("options") or {}).get("image"):
+        stored = spec.get("options") or {}
+        if masked and template.id == "custom" and checked["image"] != stored.get("image"):
             raise StackError("the image of a service keeps its variables and data: change it from the dashboard")
+        if masked and template.source and checked.get("version") != stored.get("version"):
+            # the code built and run as the service, with its data, its secrets and the certificate it mounts
+            raise StackError("the version of a service built from its source is changed from the dashboard")
+        if masked and "env" in checked and checked["env"] != stored.get("env", checked["env"]):
+            # a variable added next to the masked ones (NODE_OPTIONS, BROWSER...) could print them all in the logs
+            raise StackError("the variables of a service are changed from the dashboard")
         if masked and (replace_service or "").strip():
             raise StackError("taking over a site is done from the dashboard")
         own = {int(v) for v in spec.get("ports", {}).values()}
@@ -1342,6 +1354,8 @@ class StackManager:
         run = self.deployer._cmd
         if run(rlog, ["git", "clone", "--depth", "1", "--branch", ref, url, real], env=env, timeout=600,
                check=False) != 0:  # a commit is not a branch or a tag: fetch it by its id
+            if not re.fullmatch(r"[0-9a-f]{7,40}", ref):  # never another ref, such as a pull request's head
+                raise StackError(f"{ref} is neither a branch nor a tag nor a commit of {template.source}")
             self.host.remove(src)
             run(rlog, ["git", "init", "-q", real], check=True)
             if run(rlog, ["git", "-C", real, "fetch", "--depth", "1", url, ref], env=env, timeout=600, check=False) != 0:
@@ -1402,6 +1416,11 @@ class StackManager:
         if purge:
             self.host.remove(self.dir(app["id"]))
             done.append(f"removed {self.dir(app['id'])} (data included)")
+        else:
+            from mas.deploy import set_aside
+            aside = set_aside(self.host, self.dir(app["id"]))
+            if aside:
+                done.append(f"its data is kept in {aside}")
         return done
 
     # -- dashboard -----------------------------------------------------------------------

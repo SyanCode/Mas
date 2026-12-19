@@ -84,15 +84,15 @@ def build_web(src: Path, log=print) -> None:
     if npm is None:
         raise UpdateError("npm not found: install nodejs/npm to build the dashboard")
     drop = unprivileged()
-    if drop is None:  # not root (a developer's machine), or no setpriv / nobody here
+    if drop is None:  # not root (a developer's machine), or no setpriv / build user here
         if os.geteuid() == 0:
-            log("warning: setpriv or the nobody user is missing: the dashboard is built as root "
+            log("warning: setpriv or an unprivileged user is missing: the dashboard is built as root "
                 "(install util-linux to build it unprivileged)")
         _run([npm, "ci", "--no-audit", "--no-fund"], cwd=web, log=log)
         _run([npm, "run", "build"], cwd=web, log=log)
         return
     # The install scripts of hundreds of npm packages run during `npm ci`: never as root. The dashboard is built
-    # by nobody in a copy of web/, and only its static output comes back (owned by root).
+    # by mas_build in a copy of web/, and only its static output comes back (owned by root).
     uid, gid, prefix = drop
     with tempfile.TemporaryDirectory(prefix="mas-web-") as tmp:
         build = Path(tmp) / "web"
@@ -104,6 +104,8 @@ def build_web(src: Path, log=print) -> None:
                    PATH=os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"))
         _run([*prefix, npm, "ci", "--no-audit", "--no-fund"], cwd=build, log=log, env=env)
         _run([*prefix, npm, "run", "build"], cwd=build, log=log, env=env)
+        if os.geteuid() == 0 and _uid_name(uid) == BUILD_USER:  # never nobody's: other daemons run as it
+            stop_processes_of(uid)
         fresh = web / "out.mas-new"
         shutil.rmtree(fresh, ignore_errors=True)
         copy_built(build / "out", fresh, uid)  # only the build's own regular files, never what a link points to
@@ -164,15 +166,72 @@ def copy_built(src: Path, dst: Path, owner: int) -> None:
 PASSED_ENV = ("LANG", "LC_ALL", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "npm_config_registry", "NODE_OPTIONS")
 
 
-def unprivileged() -> tuple[int, int, list[str]] | None:
-    """(uid, gid, argv prefix) to run a command as nobody, when running as root with setpriv; else None."""
+BUILD_USER = "mas_build"  # an app user is mas-<id>, never with "_": no app can be it
+
+
+def _build_user():
+    """The user the dashboard is built by: mas_build, made when missing (no home, no shell, no login). nobody is
+    shared with other daemons and with the browser audit's Chromium, which opens any site: a process of theirs
+    could rewrite the build while it runs. Falls back to nobody when no user can be made."""
     import pwd
+    try:
+        return pwd.getpwnam(BUILD_USER)
+    except KeyError:
+        pass
+    shell = next((p for p in ("/usr/sbin/nologin", "/sbin/nologin", "/bin/false") if os.path.exists(p)), "/bin/false")
+    for argv in (["useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell", shell,
+                  "--user-group", BUILD_USER],
+                 ["adduser", "-S", "-D", "-H", "-h", "/nonexistent", "-s", shell, BUILD_USER]):  # Alpine (busybox)
+        if shutil.which(argv[0]) is None:
+            continue
+        try:
+            subprocess.run(argv, capture_output=True, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        try:
+            return pwd.getpwnam(BUILD_USER)
+        except KeyError:
+            continue
+    try:
+        return pwd.getpwnam("nobody")
+    except KeyError:
+        return None
+
+
+def _uid_name(uid: int) -> str | None:
+    import pwd
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+
+
+def stop_processes_of(uid: int) -> None:
+    """Kill what a build left running as ``uid`` (a postinstall script's background process), so nothing of it
+    changes the output while root copies it. Only for the build user's own uid."""
+    import signal
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/status", encoding="utf-8") as status:
+                real = next((line.split()[1] for line in status if line.startswith("Uid:")), None)
+        except OSError:
+            continue
+        if real == str(uid):
+            try:
+                os.kill(int(entry), signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def unprivileged() -> tuple[int, int, list[str]] | None:
+    """(uid, gid, argv prefix) to run a command as the build user, when running as root with setpriv; else None."""
     setpriv = shutil.which("setpriv")
     if os.geteuid() != 0 or setpriv is None:
         return None
-    try:
-        user = pwd.getpwnam("nobody")
-    except KeyError:
+    user = _build_user()
+    if user is None or user.pw_uid == 0:
         return None
     return user.pw_uid, user.pw_gid, [setpriv, f"--reuid={user.pw_uid}", f"--regid={user.pw_gid}", "--clear-groups", "--"]
 

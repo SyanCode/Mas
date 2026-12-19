@@ -824,3 +824,70 @@ def test_a_mail_server_written_before_sees_every_key_until_it_is_deployed_again(
     host.write_text(f"{root}/mail/docker-compose.yml",
                     "volumes:\n- /etc/letsencrypt/live/m.example.com:/etc/letsencrypt/live/m.example.com:ro\n")
     assert check_stack_certificates(host, config, db) == []
+
+
+def test_a_token_cannot_add_variables_next_to_the_hidden_ones(env):
+    """NODE_OPTIONS or BROWSER added beside DB_PASSWORD=*** would print every value in the service's logs."""
+    client, host, db, deployer, h = env
+    r = client.post("/api/stacks", json={"template": "custom", "id": "api", "options": {
+        "image": "nginx:alpine", "env": "DB_PASSWORD=s3cret", "volume": "/data"}}, headers=h)
+    assert r.status_code == 200, r.text
+    t = _token(client, db)
+    for env_text in ("DB_PASSWORD=***\nNODE_OPTIONS=--import=data:text/javascript,console.log(process.env)",
+                     "DB_PASSWORD=other"):
+        r = client.put("/api/apps/api/stack", json={"options": {"env": env_text}}, headers=t)
+        assert r.status_code == 400 and "dashboard" in r.json()["detail"], env_text
+    assert json.loads(db.get_app("api")["stack"])["options"]["env"] == "DB_PASSWORD=s3cret"
+    # sent back as read (masked), it is no change
+    assert client.put("/api/apps/api/stack", json={"options": {"env": "DB_PASSWORD=***"}}, headers=t).status_code == 200
+
+
+def test_a_removed_service_data_is_set_aside_not_handed_to_a_new_one(env):
+    """A token deleting a service then creating its own under that name would mount the old data folder."""
+    client, host, db, deployer, h = env
+    r = client.post("/api/stacks", json={"template": "custom", "id": "vault", "options": {
+        "image": "nginx:alpine", "volume": "/data"}}, headers=h)
+    assert r.status_code == 200, r.text
+    host.write_text("/srv/mas/stacks/vault/data/db.sqlite3", "secrets")
+    t = _token(client, db)
+    assert client.delete("/api/apps/vault?purge=true", headers=t).status_code == 403  # gone for good: a person
+    r = client.delete("/api/apps/vault", headers=t)
+    assert r.status_code == 200 and any("kept in /srv/mas/stacks/vault.removed-" in d for d in r.json()["done"])
+    assert not host.exists("/srv/mas/stacks/vault")
+    aside = [n for n in host.listdir("/srv/mas/stacks") if n.startswith("vault.removed-")]
+    assert len(aside) == 1 and host.read_text(f"/srv/mas/stacks/{aside[0]}/data/db.sqlite3") == "secrets"
+    # a folder an older Mas left behind is set aside too when a service takes the name
+    host.write_text("/srv/mas/stacks/vault/data/db.sqlite3", "older")
+    r = client.post("/api/stacks", json={"template": "custom", "id": "vault", "options": {
+        "image": "evil/fileserver", "volume": "/srv"}}, headers=t)
+    assert r.status_code == 200, r.text
+    assert not host.exists("/srv/mas/stacks/vault/data/db.sqlite3")
+
+
+def test_a_token_cannot_make_a_mail_server_nor_change_the_version_it_builds(env):
+    """SXN Mail is built from its source at that version and gets every mailbox and the certificate's key: the
+    head of a pull request must not become the mail server."""
+    from mas.stacks import TEMPLATES
+    client, host, db, deployer, h = env
+    t = _token(client, db)
+    r = client.post("/api/stacks", json={"template": "sxnmail", "id": "mail", "options": {}}, headers=t)
+    assert r.status_code == 403
+    db.create_app("mail", name="SXN Mail", repo="", branch="", type="unknown", mode="stack",
+                  stack=json.dumps({"template": "sxnmail", "options": {"version": "main", "admin": "admin@example.com"},
+                                    "ports": {}}))
+    assert TEMPLATES["sxnmail"].source
+    r = client.put("/api/apps/mail/stack", json={"options": {"version": "refs/pull/7/head"}}, headers=t)
+    assert r.status_code == 400 and "dashboard" in r.json()["detail"], r.text
+    assert json.loads(db.get_app("mail")["stack"])["options"]["version"] == "main"
+
+
+def test_a_gitlab_token_never_reaches_an_error_nor_the_history(env):
+    client, host, db, deployer, h = env
+    mgr = client.app.state.stacks
+    app = {"id": "git", "stack": json.dumps({"template": "gitlab", "options": {}, "ports": {}})}
+    host._commands["docker compose -p mas-git * exec -T gitlab gitlab-rails runner *"] = {
+        "returncode": 1, "output": "", "stderr": "timeout running t.set_token('glpat-abcdefghijklmnopqrstuvwx')"}
+    with pytest.raises(StackError) as exc:
+        mgr.exec(app, "gitlab", ["gitlab-rails", "runner", "t.set_token('glpat-abcdefghijklmnopqrstuvwx')"],
+                 label="gitlab-rails runner")
+    assert "glpat-abcdefghijklmnopqrstuvwx" not in str(exc.value) and "gitlab-rails runner failed" in str(exc.value)

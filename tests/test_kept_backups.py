@@ -155,6 +155,11 @@ def test_the_dashboard_lists_backs_up_and_retires(tmp_path):
     assert r.status_code == 200 and any("kept folders kept in" in d for d in r.json()["done"])
     assert not app.state.kept_backups.dir("web").exists()
     assert list(app.state.kept_backups.root.glob("web.removed-*/web-*.tar.gz"))
+    # the app's files are set aside too: a new app named web starts without the old uploads
+    assert any("its files (kept folders included) are kept in /srv/mas/apps/web.removed-" in d for d in r.json()["done"])
+    assert not host.exists("/srv/mas/apps/web/shared/uploads/a.txt")
+    aside = [n for n in host.listdir("/srv/mas/apps") if n.startswith("web.removed-")]
+    assert host.read_text(f"/srv/mas/apps/{aside[0]}/shared/uploads/a.txt") == "a"
 
 
 def test_the_cli_lists_them(tmp_path):

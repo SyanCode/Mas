@@ -42,7 +42,8 @@ PERSON_ACTIONS = {"add-alias", "import-poste", "connect", "add-mailbox",
                   "register"}  # a GitLab Runner registered with a glrt- token of any GitLab project
 # A GitLab Runner holds the Docker socket of this server (root here) and runs the CI jobs of whoever owns the project it
 # is registered to: a person puts one on this server, never an API token.
-PERSON_TEMPLATES = {"gitlab-runner"}
+# SXN Mail is built from source at a version given here, and gets every mailbox and the certificate's key.
+PERSON_TEMPLATES = {"gitlab-runner", "sxnmail"}
 
 def register(app: FastAPI, *, db: Database, current_session: Callable, manager: StackManager,
              backups: StackBackups) -> None:

@@ -907,6 +907,8 @@ def register(
     @app.delete("/api/apps/{app_id}")
     async def delete_app(app_id: str, purge: bool = False, s=Depends(current_session)) -> dict:
         find_app(app_id)
+        if purge and s.token_id is not None:  # the data goes for good: a person decides that
+            raise HTTPException(403, "deleting the files and data of an app is done from the dashboard")
         await asyncio.to_thread(previews.remove_all, app_id)  # its previews go with it
         try:
             done = await asyncio.to_thread(deployer.remove_app, app_id, purge)

@@ -1010,3 +1010,21 @@ Found by an internal review and fixed:
     drops the old role: every copy of the old key (a leaked `.env`, a former collaborator) stops at once.
     Deleting the site drops its key role, so an app later given the same id never brings an old key back.
     Sites connected by an older Mas keep their key until their next connection or *New key*.
+  - **Dashboard build user**: the dashboard is built by `mas_build`, a system user of its own (no home, no shell),
+    made at the first build, instead of `nobody`, which other daemons and the browser audit's Chromium share: a
+    process of theirs could otherwise rewrite the build while it runs and put script in the dashboard. What the
+    build leaves running is killed before root copies the output. No app user can be named `mas_build` (an
+    app's is `mas-<id>`). Where no user can be made, `nobody` is used as before.
+  - **Deleting an app or a service** without *delete the files* sets its folder aside
+    (`/srv/mas/apps/<id>.removed-<date>`, `/srv/mas/stacks/<id>.removed-<date>`): nothing is deleted, and an app or
+    service later given the same name starts empty. Before, a token could delete a password manager or the mail
+    server, then create a service of its own under that name, with any image, mounting the old data. Deleting
+    the files for good is refused to API tokens.
+  - **Ready-made services and tokens**: a token (or a read-only account) cannot change a service's variables,
+    which it sees as `***` (a `NODE_OPTIONS` added next to them would print them in the logs), nor the version
+    a service built from its source runs, nor create SXN Mail. The version of such a service is a branch, a
+    tag or a commit id, never another ref such as a pull request's head.
+  - **The robot** in automatic mode waits for a person before committing Markdown with front matter in a
+    language (`---js`): gray-matter runs it at build time.
+  - **GitLab connection**: a failed token creation no longer echoes the new token in its error, the audit log
+    or the history.

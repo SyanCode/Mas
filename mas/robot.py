@@ -93,7 +93,10 @@ ACTIVE_CONTENT = re.compile(r"<\s*(script|iframe|object|embed|form|meta|link|bas
                             r"|@import|(url|image-set|image)\(\s*['\"]?\s*(https?:)?//|expression\s*\("
                             # pictures, media and links of raw HTML, and Markdown pictures, loaded from elsewhere
                             r"|<\s*(img|svg|image|a|video|audio|source|picture|track|use)\b[^>]*?(https?:)?//"
-                            r"|!\[[^\]]*\]\(\s*<?\s*(https?:)?//", re.I)
+                            r"|!\[[^\]]*\]\(\s*<?\s*(https?:)?//"
+                            # front matter in a language (---js, ---javascript, ---coffee): gray-matter runs it
+                            # at build time (Eleventy, VitePress, Docusaurus, many Next.js blogs)
+                            r"|(?m:^[ \t]*---[ \t]*[A-Za-z])", re.I)
 # pip reads these in any .txt it is pointed at (-r base.txt): another package index, an editable or a URL install
 PIP_DIRECTIVE = re.compile(r"^\s*(-[rceif]\b|--(index-url|extra-index-url|find-links|trusted-host|requirement|constraint"
                            r"|editable)\b|git\+|https?://|[\w.-]+\s*@\s*\S+://)", re.I | re.M)

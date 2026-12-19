@@ -305,7 +305,7 @@ log "Installing Python package in $VENV"
 ln -sf "$VENV/bin/mas" /usr/local/bin/mas
 
 log "Building the dashboard"
-# Built by nobody in a copy of web/ (npm runs the install scripts of its packages), only out/ comes back.
+# Built by the mas_build user in a copy of web/ (npm runs the install scripts of its packages), only out/ comes back.
 "$VENV/bin/python" -I -m mas.selfupdate build-web "$SRC" >/dev/null  # -I: never the current folder's code
 
 # -- config & data ------------------------------------------------------------

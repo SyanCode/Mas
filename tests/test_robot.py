@@ -573,6 +573,9 @@ def test_auto_run_still_asks_before_committing_code(env):
 
 def test_held_in_auto_and_cut_previews():
     assert held_in_auto("repo_commit", {"files": {"a.md": "x", "b.css": "y", "img/c.webp": "z"}}) is None
+    # front matter in a language runs at build time (gray-matter): a person looks first
+    assert held_in_auto("repo_commit", {"files": {"posts/a.md": "---js\n{a: require('child_process')}\n---\n"}})
+    assert held_in_auto("repo_commit", {"files": {"posts/a.md": "---\ntitle: Hello\n---\nText --- more\n"}}) is None
     # data the site shows lives in folders; a .json at the root is some tool's settings: a person looks at it
     assert held_in_auto("repo_commit", {"files": {"locales/fr.json": "{}", "messages/en.json": "{}"}}) is None
     assert held_in_auto("repo_commit", {"files": {"app.json": "{}"}})

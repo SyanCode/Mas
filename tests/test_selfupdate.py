@@ -223,3 +223,34 @@ def test_the_built_dashboard_is_copied_without_following_links(tmp_path):
     (tmp_path / "linked").symlink_to(out)
     with pytest.raises(UpdateError):
         copy_built(tmp_path / "linked", tmp_path / "fresh5", me)  # out/ itself a link
+
+
+def test_the_dashboard_build_user_is_its_own(monkeypatch):
+    """Not nobody (shared with other daemons and the browser audit), and a name no app user can have."""
+    import pwd
+    import types
+
+    from mas import selfupdate
+    from mas.deploy import APP_ID_RE
+    assert not APP_ID_RE.fullmatch(selfupdate.BUILD_USER.removeprefix("mas-"))
+    made = []
+    users = {"nobody": types.SimpleNamespace(pw_uid=65534, pw_gid=65534, pw_name="nobody")}
+
+    def getpwnam(name):
+        if name in users:
+            return users[name]
+        raise KeyError(name)
+    monkeypatch.setattr(pwd, "getpwnam", getpwnam)
+    monkeypatch.setattr(selfupdate.shutil, "which", lambda name: f"/usr/sbin/{name}" if name == "useradd" else None)
+
+    def run(argv, **kw):
+        made.append(argv)
+        users[argv[-1]] = types.SimpleNamespace(pw_uid=990, pw_gid=990, pw_name=argv[-1])
+    monkeypatch.setattr(selfupdate.subprocess, "run", run)
+    assert selfupdate._build_user().pw_uid == 990 and made[0][0] == "useradd" and made[0][-1] == "mas_build"
+    made.clear()
+    assert selfupdate._build_user().pw_uid == 990 and made == []  # made once
+    # nothing can make it: nobody, as before
+    users.pop("mas_build")
+    monkeypatch.setattr(selfupdate.subprocess, "run", lambda argv, **kw: None)
+    assert selfupdate._build_user().pw_name == "nobody"

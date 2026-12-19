@@ -157,6 +157,21 @@ def app_paths(config: Config, app_id: str) -> AppPaths:
     return AppPaths(base, f"{base}/releases", f"{base}/current", f"{base}/.home")
 
 
+def set_aside(host, path: str) -> str | None:
+    """Move the folder of a removed app or service to ``<path>.removed-<date>``: its data stays on the disk, and a
+    new app or service later given the same name starts empty instead of taking it over (a token deleting a
+    password manager, then making a service of its own under that name, would otherwise mount its vault)."""
+    if not host.is_dir(path) or host.is_symlink(path):
+        return None
+    aside = f"{path}.removed-{time.strftime('%Y%m%d-%H%M%S')}"
+    n = 1
+    while host.exists(aside):
+        n += 1
+        aside = f"{path}.removed-{time.strftime('%Y%m%d-%H%M%S')}-{n}"
+    host.rename(path, aside)
+    return aside
+
+
 def app_user(app_id: str) -> str:
     return f"mas-{app_id}"
 
@@ -2132,6 +2147,10 @@ class Deployer:
             if purge_files:
                 self.host.remove(app_paths(self.config, app_id).base)
                 done.append("removed release files")
+            else:
+                aside = set_aside(self.host, str(app_paths(self.config, app_id).base))
+                if aside:
+                    done.append(f"its files (kept folders included) are kept in {aside}")
         self.db.delete_app(app_id)
         for hook in self.on_removed:
             try:
