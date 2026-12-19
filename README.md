@@ -982,7 +982,7 @@ SSH are left alone.
 | vhost pointing to a missing certificate, `nginx -t` failing | the next reload breaks every site |
 | Domains not resolving, or resolving to another server | site moved elsewhere: its vhost/certificate here are dead weight |
 | Packages of an app with a known vulnerability (`mas deps`) | scanners read framework versions (Next.js writes its own in the pages) and target outdated sites |
-| Processes killed by the kernel for lack of memory in the last 24 hours (read from the kernel journal) | a site or the database restarts at random; told apart: the whole server full, or an app at its own memory limit |
+| Processes killed by the kernel for lack of memory in the last 24 hours (kernel journal, else `dmesg`, else the kernel's counter: Alpine and OpenRC too) | a site or the database restarts at random; told apart: the whole server full, or an app at its own memory limit |
 
 Each problem comes with an explanation and, when safe, the command that fixes it. Mas never
 applies these fixes by itself: the Health page has a button for the ones it can apply, and

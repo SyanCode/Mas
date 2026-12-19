@@ -303,15 +303,13 @@ OOM_KILLED = re.compile(r"Killed process (\d+) \(([^)]{1,64})\)")
 OOM_MEMCG = re.compile(r"oom-kill:.*?\bconstraint=(\w+).*?\btask_memcg=([^,\s]+).*?\btask=([^,\s]{1,64})")
 
 
-def oom_kills(host: Host) -> tuple[list[dict], bool]:
-    """Processes the kernel killed for lack of memory in the last 24 hours, read from the kernel journal:
-    ([{name, unit, own_limit}], whether the journal could be read)."""
-    res = host.run(["journalctl", "-k", "--since=-24h", "--no-pager", "-q", "-o", "cat"], timeout=20)
-    if res is None or not res.ok:
-        return [], False
+DMESG_TIME = re.compile(r"^\[\s*(\d+)\.\d+\]\s?")
+
+
+def _parse_oom(lines: list[str]) -> list[dict]:
     kills: list[dict] = []
     pending: dict | None = None
-    for line in res.stdout.splitlines()[-20000:]:
+    for line in lines[-20000:]:
         if m := OOM_MEMCG.search(line):  # the line before "Killed process": which cgroup, which limit
             unit = m.group(2).rstrip("/").rsplit("/", 1)[-1]
             pending = {"name": m.group(3), "unit": unit if unit.endswith((".service", ".scope")) else "",
@@ -321,15 +319,48 @@ def oom_kills(host: Host) -> tuple[list[dict], bool]:
                                                                               "own_limit": "Memory cgroup" in line}
             kills.append(kill)
             pending = None
-    return kills, True
+    return kills
+
+
+def oom_kills(host: Host) -> tuple[list[dict], str | None]:
+    """Processes the kernel killed for lack of memory: ([{name, unit, own_limit}], over which time: "day" (the last
+    24 hours), "boot" (since the server started) or None when nothing could be read).
+
+    The kernel journal where there is one (systemd); else the kernel's own buffer (dmesg: Alpine, OpenRC), its lines
+    stamped in seconds since boot; else the kernel's counter alone, without names."""
+    res = host.run(["journalctl", "-k", "--since=-24h", "--no-pager", "-q", "-o", "cat"], timeout=20)
+    journal = _parse_oom(res.stdout.splitlines()) if res is not None and res.ok else None
+    if journal:
+        return journal, "day"
+    # journalctl without a running journald (a container, a minimal image) reads nothing: the kernel's buffer too
+    res = host.run(["dmesg"], timeout=20)
+    if res is not None and res.ok and res.stdout.strip():
+        lines = res.stdout.splitlines()
+        try:
+            uptime = float((host.read_text("/proc/uptime") or "").split()[0])
+        except (IndexError, ValueError):
+            uptime = None
+        if uptime is not None and any(DMESG_TIME.match(x) for x in lines[:5]):
+            since = uptime - 86400
+            return _parse_oom([x for x in lines if (m := DMESG_TIME.match(x)) and int(m.group(1)) >= since]), "day"
+        return _parse_oom(lines), "boot"
+    if journal is not None:
+        return [], "day"
+    vmstat = host.read_text("/proc/vmstat") or ""
+    count = next((int(v) for k, _, v in (x.partition(" ") for x in vmstat.splitlines())
+                  if k == "oom_kill" and v.strip().isdigit()), None)
+    if count is None:
+        return [], None
+    return [{"name": "", "unit": "", "own_limit": False}] * count, "boot"
 
 
 def check_oom(host: Host) -> list[Check]:
-    kills, read = oom_kills(host)
-    if not read or not kills:
+    kills, span = oom_kills(host)
+    if not span or not kills:
         return []
     names = Counter(f"{k['name']} ({k['unit']})" if k["unit"] else k["name"] for k in kills)
-    listed = ", ".join(f"{n} ×{c}" if c > 1 else n for n, c in names.most_common(6))
+    listed = ", ".join(f"{n} ×{c}" if c > 1 else n for n, c in names.most_common(6) if n)
+    listed = listed or "The kernel counted them, without saying which ones here (no journal and no dmesg)"
     own = [k for k in kills if k["own_limit"]]
     if own and len(own) == len(kills):
         why = ("They reached the memory limit of their own service (an app's limit is set on the Resources "
@@ -339,8 +370,10 @@ def check_oom(host: Host) -> list[Check]:
         why = ("The whole server ran out of memory: the kernel killed a process to make room (often the "
                "database or a site). Add swap, give heavy apps a memory limit, or move to a bigger server.")
         fix = "See Resources → Memory by service for what uses the most, then add swap or a memory limit"
-    return [Check("error" if len(kills) >= 3 else "warning", "memory",
-                  f"{len(kills)} process{'es' if len(kills) > 1 else ''} killed for lack of memory in the last 24 hours",
+    when = "in the last 24 hours" if span == "day" else "since the server started"
+    level = "info" if span == "boot" else "error" if len(kills) >= 3 else "warning"
+    return [Check(level, "memory",
+                  f"{len(kills)} process{'es' if len(kills) > 1 else ''} killed for lack of memory {when}",
                   f"{listed}. {why}", fix, target="oom")]
 
 

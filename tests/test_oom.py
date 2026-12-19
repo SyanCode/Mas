@@ -18,9 +18,12 @@ Memory cgroup out of memory: Killed process 1234 (node) total-vm:1268804kB, anon
 """
 
 
-def host_with(tmp_path, journal: str | None):
+def host_with(tmp_path, journal: str | None, dmesg: str | None = None, files: dict | None = None):
     host = FixtureHost(server.build(tmp_path / "srv"))
-    host._commands = {"journalctl -k *": {"output": journal} if journal is not None else {"returncode": 1}}
+    host._commands = {"journalctl -k *": {"output": journal} if journal is not None else {"returncode": 1},
+                      "dmesg": {"output": dmesg} if dmesg is not None else {"returncode": 1}}
+    for path, text in (files or {}).items():
+        host.write_text(path, text)
     return host
 
 
@@ -37,4 +40,20 @@ def test_an_app_that_reached_its_own_limit_is_told_so(tmp_path):
 
 def test_nothing_when_the_journal_is_quiet_or_missing(tmp_path):
     assert check_oom(host_with(tmp_path, "usb 1-1: new device\n")) == []
-    assert check_oom(host_with(tmp_path, None)) == []  # OpenRC, no journald: nothing to say
+    assert check_oom(host_with(tmp_path, None)) == []  # nothing readable at all: nothing to say
+
+
+def test_without_journald_the_kernel_buffer_is_read(tmp_path):
+    """Alpine, OpenRC: dmesg, its lines stamped in seconds since boot, the last 24 hours kept."""
+    stamped = "".join(f"[{t:>12.6f}] {line}\n" for t, line in
+                      [(100.0, "Out of memory: Killed process 5 (php-fpm) total-vm:1kB")] +
+                      [(200000.5, line) for line in GLOBAL.splitlines()])
+    (c,) = check_oom(host_with(tmp_path, None, stamped, {"/proc/uptime": "200100.00 1000.00\n"}))
+    assert c.title.startswith("1 process killed") and "in the last 24 hours" in c.title and "php-fpm" not in c.detail
+    # no time stamps: everything since boot, as an information
+    (c,) = check_oom(host_with(tmp_path / "b", None, GLOBAL))
+    assert c.level == "info" and "since the server started" in c.title
+    # no dmesg either: the kernel's counter
+    (c,) = check_oom(host_with(tmp_path / "c", None, None, {"/proc/vmstat": "nr_free_pages 1\noom_kill 2\n"}))
+    assert c.title.startswith("2 processes killed") and c.level == "info"
+    assert check_oom(host_with(tmp_path / "d", None, None, {"/proc/vmstat": "oom_kill 0\n"})) == []
