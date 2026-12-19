@@ -819,3 +819,12 @@ Found by an internal review and fixed:
     the Caddy and Apache sites Mas writes in front of nginx did not. They do now, only when the app sends none of
     its own (Caddy `header ?…`, Apache `Header setifempty` without `always`, whose table does not see the app's
     header and sent it twice). Checked with Caddy 2.11 and Apache 2.4. Written again at each app's next deploy.
+  - **Proxied apps' releases are closed to nginx's user too.** Every release got nginx's group (0750), though nginx
+    only reads the files of static sites, PHP and Next.js static exports: anything running as `www-data` (an
+    adopted site, a PHP site of the shared pool, its build hooks) could read the source and build of every Node,
+    Next.js and Python app, with what their builds left. Their releases are the app user's alone now (checked on
+    Debian 13: `www-data` gets "Permission denied", the site still answers); the group is given only where nginx
+    serves the files, after the build for a static export.
+  - **App names that are routes.** A token limited to an app called `freeze`, `deploy-all` or `adopt` reached the
+    routes of that name, which act on every app. These names are reserved now, and such routes are never an app's
+    own for a limited token.

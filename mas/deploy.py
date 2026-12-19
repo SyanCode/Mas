@@ -71,7 +71,9 @@ CERT_HOLD_SECONDS = 3600
 # Refusals a retry within the hour cannot change: the name is forbidden, or a limit is reached.
 CERT_FINAL_RE = re.compile(r"forbidden by policy|rateLimited|too many (?:failed authorizations|certificates|new orders|"
                            r"registrations)[^.]*|blocklist|rejectedIdentifier", re.I)
-RESERVED_APP_IDS = frozenset({"supabase"})  # its nginx site is mas-app-supabase.conf, as an app's would be
+RESERVED_APP_IDS = frozenset({"supabase",  # its nginx site is mas-app-supabase.conf, as an app's would be
+                              # fixed routes under /api/apps/: a token limited to an app of that name would reach them
+                              "freeze", "deploy-all", "adopt"})
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+){1,10}")  # owner/name, or a GitLab group/subgroup/name
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$")
@@ -685,22 +687,29 @@ class Deployer:
             return m.group(1) if m.group(1) in users else None
         return next((name for name in ("www-data", "nginx", "http", "wwwrun") if name in users), None)
 
-    def _close_releases(self, app_type: ServiceType, paths: AppPaths, user: str, rlog: ReleaseLog) -> None:
-        """Releases readable by the app and nginx only (0750, group of nginx): builds run with the app's secrets,
-        and another app of the server must not read what they left (a Next.js build, a config file). A PHP app
-        gets a PHP-FPM pool of its own (mas.phpfpm); where the server's layout is unknown it keeps the shared
-        pool, which runs as its own user, and its releases stay open (0755)."""
+    def _close_releases(self, app: dict, app_type: ServiceType, paths: AppPaths, user: str, rlog: ReleaseLog) -> None:
+        """Releases readable by the app alone (0750), and by nginx's group only where nginx serves their files (a static
+        site, PHP, a Next.js static export): builds run with the app's secrets, and another app of the server, or
+        anything running as nginx's user (an adopted site, a PHP site of the shared pool), must not read what they
+        left (a Next.js build, a config file). An app nginx only proxies to needs no group. A PHP app gets a PHP-FPM
+        pool of its own (mas.phpfpm); where the server's layout is unknown it keeps the shared pool, which runs as its
+        own user, and its releases stay open (0755)."""
         php_alone = app_type != ServiceType.PHP or (phpfpm.layout(self.host) is not None and self.web_user())
         group = self.web_group() if php_alone else None
         for rel in self.host.listdir(paths.releases):
             if rel.startswith("."):
                 continue
             path = self._r(f"{paths.releases}/{rel}")
-            if group:
-                self._system(rlog, ["chown", "-h", f"{user}:{group}", path])
-                self._system(rlog, ["chmod", "750", path])
-            else:
+            if not php_alone:
                 self._system(rlog, ["chmod", "755", path])
+                continue
+            served = app_type in (ServiceType.STATIC, ServiceType.PHP) \
+                or self._static_export(app, app_type, f"{paths.releases}/{rel}") is not None
+            if served and not group:  # nginx's group unknown: it must still read the files it serves
+                self._system(rlog, ["chmod", "755", path])
+                continue
+            self._system(rlog, ["chown", "-h", f"{user}:{group if served else user}", path])
+            self._system(rlog, ["chmod", "750", path])
         for problem in selinux.relabel(self.host, self._r(paths.releases)):  # files built or moved in elsewhere
             rlog.line(f"SELinux: {problem}")
 
@@ -1552,7 +1561,7 @@ class Deployer:
         self.host.rename(tmp, rel)
         self.db.update_release(release["id"], path=rel)
         self._system(rlog, ["chown", "-R", f"{user}:{user}", self._r(rel)])
-        self._close_releases(app_type, paths, user, rlog)
+        self._close_releases(app, app_type, paths, user, rlog)
 
         for hook in self.before_build:
             hook(app, rel, rlog)
@@ -1564,6 +1573,7 @@ class Deployer:
         export = self._static_export(app, app_type, rel)
         if export:
             rlog.line("Next.js static export (output: 'export'): serving out/ with nginx")
+            self._close_releases(app, app_type, paths, user, rlog)  # nginx reads out/: its group, now that it exists
             app, app_type = export, ServiceType.STATIC
         if app.get("root_dir") and app_type not in PROXY_TYPES:
             # the folder comes from the repository: a symlink there (public -> /) would have nginx serve the server
@@ -1632,6 +1642,7 @@ class Deployer:
         paths = app_paths(self.config, app["id"])
         export = self._static_export(app, app_type, target)
         if export:
+            self._close_releases(app, app_type, paths, app_user(app["id"]), rlog)  # nginx reads its out/
             app, app_type = export, ServiceType.STATIC
         previous = self.host.readlink(paths.current)
         self.host.symlink_atomic(target, paths.current)

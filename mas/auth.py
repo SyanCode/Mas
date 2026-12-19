@@ -313,7 +313,11 @@ def token_app_allowed(path: str, method: str, apps: list[str]) -> bool:
     if path == "/api/session" or (path == "/api/apps" and method in ("GET", "HEAD")):
         return True
     m = TOKEN_APP_RE.match(path)
-    return bool(m and m.group(1) in apps)
+    # /api/apps/freeze, deploy-all, adopt act on every app: never an app's own routes, whatever it is called
+    return bool(m and m.group(1) in apps and m.group(1) not in APP_WIDE_ROUTES)
+
+
+APP_WIDE_ROUTES = frozenset({"freeze", "deploy-all", "adopt"})
 
 
 MAX_TOKEN_NETWORKS = 20

@@ -562,6 +562,7 @@ def test_dns_checks():
 
 def test_nextjs_static_export_is_served_by_nginx(env):
     host, db, config, deployer = env["host"], env["db"], env["config"], env["deployer"]
+    host.write_text("/etc/group", "root:x:0:\nwww-data:x:33:\nmas-web:x:990:\n")
     served = []
 
     def on_stream(argv, cwd, env_vars):
@@ -579,6 +580,10 @@ def test_nextjs_static_export_is_served_by_nginx(env):
     assert "root /srv/mas/apps/web/current/out;" in vhost and "proxy_pass" not in vhost
     assert not host.exists("/etc/systemd/system/mas-app-web.service")
     assert served == [("http://127.0.0.1/", "web.example.com")]
+    # nginx reads out/: once it exists, the release gets nginx's group (closed again after the build)
+    from mas.deploy import app_user
+    user, rel = app_user("web"), host.real(f"/srv/mas/apps/web/releases/{SHA1}")
+    assert ["chown", "-h", f"{user}:www-data", str(rel)] in host.executed
 
 
 def test_nextjs_standalone_build_starts_its_own_small_server(env):
@@ -1084,17 +1089,28 @@ def test_a_folder_to_serve_that_is_a_symlink_out_of_the_release_is_refused(env, 
 
 
 def test_releases_are_closed_to_the_other_apps(env):
-    """Builds run with the app's secrets: a release is readable by the app and nginx's group only (0750)."""
+    """Builds run with the app's secrets: a release is readable by the app alone (0750), and by nginx's group only
+    when nginx serves its files. A Next.js server is only proxied to: whatever runs as www-data (an adopted site,
+    the shared PHP pool) must not read its build."""
     from mas.deploy import app_user
-    host, deployer = env["host"], env["deployer"]
+    host, db, deployer = env["host"], env["db"], env["deployer"]
     host.write_text("/etc/group", "root:x:0:\nwww-data:x:33:\nmas-web:x:990:\n")
     rid, ok = deploy_once(env, SHA1)
     assert ok, deployer.log_path("web", rid).read_text()
     user = app_user("web")
     rel = host.real(f"/srv/mas/apps/web/releases/{SHA1}")
-    assert ["chown", "-h", f"{user}:www-data", str(rel)] in host.executed
+    assert ["chown", "-h", f"{user}:{user}", str(rel)] in host.executed
+    assert ["chown", "-h", f"{user}:www-data", str(rel)] not in host.executed
     assert ["chmod", "750", str(rel)] in host.executed
     assert ["chmod", "755", str(rel)] not in host.executed
+
+    db.update_app("web", type="static", root_dir="")  # nginx reads the files of a static site: its group
+    host.stream_hooks.append(lambda argv, cwd, env_vars: argv[:2] == ["git", "clone"]
+                             and (Path(argv[-1]) / "index.html").write_text("<h1>hi</h1>"))
+    rid, ok = deploy_once(env, SHA2)
+    assert ok, deployer.log_path("web", rid).read_text()
+    rel2 = host.real(f"/srv/mas/apps/web/releases/{SHA2}")
+    assert ["chown", "-h", f"{user}:www-data", str(rel2)] in host.executed
 
 
 def test_web_group_follows_nginx_conf(env):

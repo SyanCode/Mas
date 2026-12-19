@@ -563,3 +563,12 @@ def test_database_detection_checks_repository_and_branch(env):
     for query in ("repo=a/b/../../x&installation_id=1&ref=main", "repo=a%2Fb%3Fx%3D1&installation_id=1&ref=main",
                   "repo=a/b&installation_id=1&ref=-x", "repo=a/b&installation_id=1&ref=main&root_dir=../..%3F"):
         assert client.get(f"/api/github/database?{query}").status_code == 400, query
+
+
+def test_an_app_named_like_a_server_wide_route_gives_its_token_nothing_more():
+    from mas.deploy import RESERVED_APP_IDS
+    for name in ("freeze", "deploy-all", "adopt"):
+        assert name in RESERVED_APP_IDS
+        assert not auth.token_app_allowed(f"/api/apps/{name}", "POST", [name])
+    assert not auth.token_app_allowed("/api/apps/adopt/preview", "POST", ["adopt"])
+    assert auth.token_app_allowed("/api/apps/shop/deploy", "POST", ["shop"])
