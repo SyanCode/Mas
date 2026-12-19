@@ -2435,5 +2435,7 @@
   "The copies listed (data an earlier restore replaced, over 30 days old) are deleted for good. The latest copy of each service and every backup stay.": "Les copies listées (des données remplacées par une restauration, de plus de 30 jours) sont supprimées définitivement. La dernière copie de chaque service et toutes les sauvegardes restent.",
   "Reload after each renewal": "Recharger après chaque renouvellement",
   "Adds a certbot hook that reloads nginx (or Apache) after each renewal, so the new certificate is served at once.": "Ajoute un hook certbot qui recharge nginx (ou Apache) après chaque renouvellement : le nouveau certificat est servi tout de suite.",
-  "Runs systemctl enable --now on the renewal timer of certbot.": "Lance systemctl enable --now sur le minuteur de renouvellement de certbot."
+  "Runs systemctl enable --now on the renewal timer of certbot.": "Lance systemctl enable --now sur le minuteur de renouvellement de certbot.",
+  "Rotate the logs every day": "Faire tourner les journaux chaque jour",
+  "Starts what runs logrotate every day (logrotate.timer, or crond on OpenRC), now and at boot.": "Démarre ce qui lance logrotate chaque jour (logrotate.timer, ou crond sous OpenRC), maintenant et au démarrage."
 }

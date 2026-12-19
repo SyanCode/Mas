@@ -116,7 +116,7 @@ case "$FAMILY" in
             || dnf install -y -q python3.11 >/dev/null ;;
     arch)
         # shellcheck disable=SC2086
-        pacman -Sy --needed --noconfirm python git certbot certbot-nginx $NEED >/dev/null ;;
+        pacman -Sy --needed --noconfirm python git certbot certbot-nginx logrotate $NEED >/dev/null ;;
     suse)
         # shellcheck disable=SC2086
         zypper --non-interactive --quiet install -y python3 git certbot python3-certbot-nginx util-linux $NEED >/dev/null
@@ -125,7 +125,7 @@ case "$FAMILY" in
     alpine)
         # iproute2 gives `ss` (Mas reads /proc/net without it), procps `pgrep`, tar a GNU tar for the copy below.
         # shellcheck disable=SC2086
-        apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar shadow runuser setpriv $NEED >/dev/null ;;
+        apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar shadow runuser setpriv logrotate $NEED >/dev/null ;;
 esac
 # -- Node.js 20+ (the dashboard's Next.js and most apps need it) ----------------------------------------
 # Node 20 at least: the dashboard's CSS (Tailwind's native module) needs it, and Node 18 is out of support.
@@ -237,6 +237,19 @@ if [ ! -e /proc/net/if_inet6 ] && [[ "$NGINX_TEST" == *"Address family not suppo
     done
 fi
 svc enable nginx 2>/dev/null || true
+# The logs of nginx (one per app) rotate with logrotate, which something must start every day: Arch leaves
+# logrotate.timer off, Alpine runs it from crond's daily folder only when crond runs.
+if [ "$INIT" = systemd ]; then
+    if systemctl cat logrotate.timer >/dev/null 2>&1 && ! systemctl is-active --quiet logrotate.timer; then
+        log "Turning on logrotate.timer (the logs of nginx are rotated every day)"
+        systemctl enable --now --quiet logrotate.timer || warn "logrotate.timer could not be started"
+    fi
+elif [ -x /etc/periodic/daily/logrotate ] && ! svc active crond; then
+    log "Starting crond (it runs logrotate every day for the logs of nginx)"
+    # Alpine: crond's service script comes with busybox-openrc, missing from minimal images
+    [ -e /etc/init.d/crond ] || ! command -v apk >/dev/null || apk add --quiet --no-progress busybox-openrc >/dev/null
+    svc enable crond || warn "crond could not be started: the logs of nginx will not be rotated"
+fi
 
 # SELinux (Fedora, RHEL…): nginx may then talk to the apps on 127.0.0.1 and serve the files under /srv/mas.
 if command -v selinuxenabled >/dev/null && selinuxenabled; then

@@ -527,3 +527,28 @@ def test_without_a_timer_mas_renews_twice_a_day(env):
     assert renewal.tick(db, host, now=1_000_000 + 3 * renewal.EVERY) is None
     assert ["systemctl", "enable", "--now", "certbot.timer"] in host.executed
     assert not any(a[:2] == ["certbot", "renew"] for a in host.executed)
+
+
+def test_the_logs_of_nginx_rotate_every_day(env):
+    from mas.health import check_logrotate
+    client, host, db, h = env
+    host.makedirs("/var/log/nginx")
+    host.remove("/usr/sbin/logrotate")
+    assert [c.title for c in check_logrotate(host)] == ["The logs of nginx are never rotated"]  # not installed
+    host.write_text("/usr/sbin/logrotate", "")
+    assert "No logrotate rule" in check_logrotate(host)[0].detail
+    host.write_text("/etc/logrotate.d/nginx", "/var/log/nginx/*.log {\n daily\n}\n")
+    # Arch: logrotate.timer off
+    host.write_text("/usr/lib/systemd/system/logrotate.timer", "[Timer]\n")
+    host._commands["systemctl is-active logrotate.timer"] = {"output": "inactive\n"}
+    off = check_logrotate(host)
+    assert off[0].action == "logrotate-daily" and off[0].target == "logrotate.timer"
+    host._commands["systemctl enable --now logrotate.timer"] = {"returncode": 0}
+    assert fix(client, h, "logrotate-daily", "logrotate.timer").json()["ok"]
+    host._commands["systemctl is-active logrotate.timer"] = {"output": "active\n"}
+    assert check_logrotate(host) == []
+    # a cron.daily script: cron runs it
+    host._commands["systemctl is-active logrotate.timer"] = {"output": "inactive\n"}
+    host.write_text("/etc/cron.daily/logrotate", "#!/bin/sh\n")
+    assert check_logrotate(host) == []
+

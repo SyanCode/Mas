@@ -422,6 +422,10 @@ acme_eab_kid = "kid-from-the-provider"
 acme_eab_hmac_key = "hmac-from-the-provider"
 ```
 
+**Logs rotated on every system.** The installer adds logrotate where the distribution does not bring it (Arch,
+Alpine), turns on `logrotate.timer` when it is off (Arch), and on Alpine installs and starts crond (its daily folder runs
+logrotate; minimal images lack its service script). Checked on Alpine: logrotate installed, crond started and enabled.
+
 **Renewals on every system.** Debian and Ubuntu renew with `certbot.timer`; Fedora, RHEL and Arch ship
 `certbot-renew.timer` but leave it off (or not started until the next boot): Mas turns it on with the first certificate.
 openSUSE and Alpine ship no renewal at all: there Mas runs `certbot renew` itself twice a day (through `systemd-run`
@@ -947,6 +951,7 @@ SSH are left alone.
 | Certificates used by no enabled vhost | leftovers that make `certbot renew` fail |
 | `standalone` renewals with `systemctl stop nginx` hooks | every renewal takes all sites down, and may leave nginx stopped |
 | Missing webroot, inactive `certbot.timer` / `certbot-renew.timer` | renewals cannot succeed |
+| The logs of nginx never rotated (no logrotate, no rule for `/var/log/nginx`, `logrotate.timer` off as on Arch, crond not running on Alpine) | one log per app grows until the disk is full |
 | No reload hook after a renewal; Mas's own renewal failing (systems with no timer) | nginx serves the old certificate until it expires; the certificates are not renewed |
 | nginx running outside systemd | `systemctl reload` does nothing, restarts fail with "address already in use" |
 | vhost pointing to a missing certificate, `nginx -t` failing | the next reload breaks every site |

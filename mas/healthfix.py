@@ -31,6 +31,9 @@ ACTIONS: dict[str, dict] = {
                                  "stop), then a test renewal checks it; it is restored if the test fails."},
     "certbot-timer": {"label": "Turn on automatic renewal", "danger": False,
                       "confirm": "Runs systemctl enable --now on the renewal timer of certbot."},
+    "logrotate-daily": {"label": "Rotate the logs every day", "danger": False,
+                        "confirm": "Starts what runs logrotate every day (logrotate.timer, or crond on OpenRC), now "
+                                   "and at boot."},
     "renewal-hook": {"label": "Reload after each renewal", "danger": False,
                      "confirm": "Adds a certbot hook that reloads nginx (or Apache) after each renewal, so the new "
                                 "certificate is served at once."},
@@ -384,6 +387,14 @@ class HealthFixer:
             return {"ok": False, "output": f"nothing was kept:\n{tail(out)}"}
         return {"ok": True, "output": f"{size // 1024} GB of swap on {SWAP_FILE}, used only when the memory is full"
                                       f"\n\n{tail(out, 1500)}"}
+
+    def _logrotate_daily(self, target: str) -> dict:
+        if target == "crond":  # OpenRC
+            ok, out = self._run(["rc-update", "add", "crond", "default"])
+            ok2, out2 = self._run(["rc-service", "crond", "start"])
+            return {"ok": ok and ok2, "output": "\n".join(x for x in (out, out2) if x) or "crond started, now and at boot"}
+        ok, out = self._run(["systemctl", "enable", "--now", "logrotate.timer"])
+        return {"ok": ok, "output": out or "logrotate.timer enabled and started"}
 
     def _renewal_hook(self, _target: str) -> dict:
         from mas import renewal

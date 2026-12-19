@@ -699,6 +699,50 @@ def check_updates(host: Host) -> list[Check]:
     return out
 
 
+LOGROTATE_BINS = ("/usr/sbin/logrotate", "/usr/bin/logrotate", "/sbin/logrotate")
+
+
+def check_logrotate(host: Host) -> list[Check]:
+    """The logs of nginx (one per app, read for the statistics) must rotate, or they fill the disk: logrotate must be
+    installed, have a rule for /var/log/nginx, and be started every day (Arch leaves logrotate.timer off; Alpine runs
+    it from crond, which a minimal install may not start)."""
+    from mas.platform import detect_init
+    if not host.is_dir("/var/log/nginx") or in_container(host):
+        return []
+    title = "The logs of nginx are never rotated"
+    if not any(host.exists(b) for b in LOGROTATE_BINS):
+        return [Check("warning", "platform", title, "logrotate is not installed: the logs of nginx grow until the "
+                      "disk is full.", "install the logrotate package (apt, dnf, pacman, zypper or apk)")]
+    rules = [f for f in host.glob("/etc/logrotate.d/*") if "/var/log/nginx" in (host.read_text(f, 65536) or "")]
+    if not rules and "/var/log/nginx" not in (host.read_text("/etc/logrotate.conf") or ""):
+        return [Check("warning", "platform", title, "No logrotate rule names /var/log/nginx (the nginx package of "
+                      "this system ships none).", "add /etc/logrotate.d/nginx: /var/log/nginx/*.log { daily rotate 14 "
+                      "compress delaycompress missingok notifempty sharedscripts postrotate nginx -s reopen endscript }")]
+    init = detect_init(host)
+    if host.exists("/etc/cron.daily/logrotate"):
+        return []  # cron runs it (where cron runs: every distribution starts it)
+    if init != "openrc":  # systemd (the unit file must be there)
+        if not any(host.exists(f"{d}/logrotate.timer") for d in ("/etc/systemd/system", "/usr/lib/systemd/system",
+                                                                  "/lib/systemd/system")):
+            return []
+        res = host.run(["systemctl", "is-active", "logrotate.timer"])
+        if res is not None and res.stdout.strip() not in ("active", ""):
+            return [Check("warning", "platform", title, "logrotate.timer is off: logrotate never runs, the logs of "
+                          "nginx grow until the disk is full.", "sudo systemctl enable --now logrotate.timer",
+                          "logrotate-daily", "logrotate.timer")]
+    elif init == "openrc" and host.exists("/etc/periodic/daily/logrotate"):
+        if not host.exists("/etc/init.d/crond"):
+            return [Check("warning", "platform", title, "crond is not installed: the daily tasks (logrotate among "
+                          "them) never run, the logs of nginx grow until the disk is full.",
+                          "sudo apk add busybox-openrc && sudo rc-update add crond default && sudo rc-service crond start")]
+        res = host.run(["rc-service", "crond", "status"])
+        if res is not None and not res.ok:
+            return [Check("warning", "platform", title, "crond is not running: the daily tasks (logrotate among them) "
+                          "never run, the logs of nginx grow until the disk is full.",
+                          "sudo rc-update add crond default && sudo rc-service crond start", "logrotate-daily", "crond")]
+    return []
+
+
 def in_container(host: Host) -> bool:
     return any(host.exists(p) for p in ("/run/systemd/container", "/.dockerenv", "/run/.containerenv"))
 
@@ -849,6 +893,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             "dodged. Writing them again takes a few seconds and changes nothing else.",
             fix=f"sudo mas front {front['server']}"))
     checks += check_platform(host) + check_firewall(host) + check_updates(host) + check_clock(host)
+    checks += check_logrotate(host)
     checks += check_ssh(host, sockets) + check_disk(host) + check_restore_copies(host, ctx.config)
     if db is not None:
         from mas.depaudit import checks_from
