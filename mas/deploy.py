@@ -666,7 +666,7 @@ class Deployer:
 
     def _package_scripts(self, rel: str) -> dict:
         try:
-            return json.loads(self.host.read_text(f"{rel}/package.json") or "{}").get("scripts", {}) or {}
+            return json.loads(self.host.read_text(f"{rel}/package.json", follow=False) or "{}").get("scripts", {}) or {}
         except ValueError:
             return {}
 
@@ -971,8 +971,8 @@ class Deployer:
                                         self.config.port if sleeps else None)
         if app_type == ServiceType.PHP:
             socket = phpfpm.socket_path(app["id"]) if phpfpm.has_pool(self.host, app["id"]) else self._fpm_socket()
-            return templates.php_body(root, socket)
-        return templates.static_body(root)
+            return templates.php_body(root, socket, paths.current)
+        return templates.static_body(root, paths.current)
 
     def _nginx_apply(self, rlog: ReleaseLog, path: str, content: str, link: str | None) -> None:
         """Write a config file, test, reload; restore the previous state if the test fails."""

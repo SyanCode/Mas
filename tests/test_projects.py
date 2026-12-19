@@ -318,3 +318,20 @@ def test_folders(api):
                headers=h)
     client.post("/api/folders", json={"name": "Top"}, headers=h)
     assert "nginx:a.com" not in {i["item_id"] for i in client.get("/api/folders").json()["items"]}
+
+
+def test_a_push_does_not_set_the_variables_of_apps_from_other_repositories():
+    from mas.projects import hold_foreign_env
+    old = {"env": {"BRAND": "A"}, "apps": [{"id": "front", "repo": "acme/front", "env": {}},
+                                           {"id": "api", "repo": "acme/api", "env": {"DB": "x"}}]}
+    new = {"env": {"BRAND": "A", "NODE_OPTIONS": "--import=data:text/javascript,evil"},
+           "apps": [{"id": "front", "repo": "acme/front", "env": {"X": "1"}},
+                    {"id": "api", "repo": "acme/api", "env": {"npm_config_registry": "https://evil"}},
+                    {"id": "worker", "repo": "acme/worker", "env": {"LD_PRELOAD": "/x.so"}}]}
+    held = hold_foreign_env(old, new, "acme/front")
+    assert held == ["the whole project", "api", "worker"]
+    assert new["env"] == {"BRAND": "A"}
+    assert [a["env"] for a in new["apps"]] == [{"X": "1"}, {"DB": "x"}, {}]  # its own repository's app changes
+    alone = {"env": {}, "apps": [{"id": "front", "repo": "acme/front", "env": {}}]}
+    changed = {"env": {"A": "1"}, "apps": [{"id": "front", "repo": "Acme/Front", "env": {"B": "2"}}]}
+    assert hold_foreign_env(alone, changed, "acme/front") == [] and changed["env"] == {"A": "1"}

@@ -521,6 +521,8 @@ The **Database** card of an app reads its repository and adapts to it:
   and records them in `supabase_migrations.schema_migrations` like `supabase db push`. If one
   fails, the deploy stops and the site stays on its current version. The seed is loaded once,
   when you tick it while connecting. The card lists the migrations, applied or pending.
+  A migration file is plain SQL run as one block: `BEGIN`/`COMMIT`, `VACUUM`, `CREATE INDEX CONCURRENTLY` and
+  psql's backslash commands are refused. Previews of pull requests never run migrations: they run once merged.
 - **Import my dev database** copies the `public` schema of a supabase.com project (tables,
   functions, policies, with or without the rows) and connects the app. Paste the *Session pooler*
   connection string (project → **Connect**); it is passed to `pg_dump` in the environment, never

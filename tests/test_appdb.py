@@ -164,7 +164,11 @@ def test_migrations_run_before_the_build(env, tmp_path):
     assert len(scripts) == 2  # the second migration, then the seed
     assert "create table posts();" in scripts[0]
     assert "values ('20240102000000', 'posts')" in scripts[0] and "init" not in scripts[0]
-    assert scripts[1] == "insert into a values ();"
+    assert "\ninsert into a values ();\n" in scripts[1]
+    # psql reads the repository's SQL as one dollar-quoted string: none of its backslash commands can run
+    for script in scripts:
+        assert script.startswith("DO $mas_") and " BEGIN EXECUTE $mas_" in script
+    assert scripts[0].rstrip().endswith("values ('20240102000000', 'posts');")  # recorded outside, by Mas
     assert roles == ["mas_web", "mas_web"]  # a new connection: the site's own role, not postgres
     assert any("running as mas_web" in line for line in lines)
     assert any("1 migration(s) applied, 1 already there" in line for line in lines)
@@ -374,3 +378,43 @@ def test_the_full_service_key_is_a_choice(env):
     assert client.put("/api/apps/web/database/service-key", json={"scope": "site"}, headers=h).status_code == 400
     setup = role_sql("mas_web", "a" * 48)
     assert "grant mas_web to authenticator" in setup
+
+
+def test_repository_sql_cannot_run_psql_commands_nor_be_a_link(env, tmp_path):
+    import os
+    from mas.supabase import SupabaseError, SupabaseManager
+    sealed = SupabaseManager.sealed("select 1;\n\\c \"host=127.0.0.1 user=supabase_admin\"\n\\! id\n")
+    tag = sealed.split("$")[1].removesuffix("_do")
+    assert sealed.count(f"${tag}$") == 2 and sealed.index("\\c") > sealed.index(f"EXECUTE ${tag}$")
+    import mas.supabase as sb
+    real_hex = sb.secrets.token_hex
+    sb.secrets.token_hex = lambda n: "0" * (2 * n)
+    try:
+        with pytest.raises(SupabaseError):  # a file written to close the delimiter
+            SupabaseManager.sealed(f"$mas_{'0' * 24}$; \\! id")
+    finally:
+        sb.secrets.token_hex = real_hex
+    client, db, host, config, appdb, queued, h = env
+    run_supabase(db, host, config)
+    appdb.connect("web", "admin")
+    rel = release(host, {"supabase/migrations/.keep": ""})
+    secret = host.real("/root/private.txt")
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    secret.write_text("TOPSECRET")
+    os.symlink(secret, host.real(f"{rel}/supabase/migrations/20240101000000_leak.sql"))
+    host._commands["docker exec supabase-db psql * -qAt -c *schema_migrations*"] = {"output": ""}
+    host._commands["docker exec supabase-db psql * -c *"] = {"returncode": 0}
+    host._commands["docker cp *"] = {"returncode": 0}
+    host._commands["docker exec supabase-db psql * -f /tmp/mas-*"] = {"returncode": 0}
+    sent: list[str] = []
+    appdb.supabase.run_sql_file = lambda sql, single_transaction=True, role=None: sent.append(sql) or ""
+    with pytest.raises(DeployError, match="link"):
+        appdb.migrate_release(db.get_app("web"), rel, ReleaseLog(tmp_path / "r.log"))
+    assert not any("TOPSECRET" in s for s in sent)
+    # a pull request's preview never runs its migrations on the shared database
+    os.unlink(host.real(f"{rel}/supabase/migrations/20240101000000_leak.sql"))
+    host.write_text(f"{rel}/supabase/migrations/20240101000000_x.sql", "drop table customers;")
+    db.update_app("web", environment="preview")
+    lines: list[str] = []
+    appdb.migrate_release(db.get_app("web"), rel, ReleaseLog(tmp_path / "p.log", lines.append))
+    assert not any("drop table" in s for s in sent) and any("not run for previews" in x for x in lines)

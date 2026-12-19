@@ -224,3 +224,24 @@ def test_nat64_and_ipv4_compatible_addresses_are_internal():
     for address in ("64:ff9b::7f00:1", "::127.0.0.1", "64:ff9b::a9fe:a9fe", "::1"):
         assert internal_address(address) is not None, address
     assert internal_address("64:ff9b::808:808") is None  # 8.8.8.8 through NAT64 stays public
+
+
+def test_nginx_checks_links_from_the_release_down_including_the_served_folder():
+    from mas import templates
+    body = templates.static_body("/srv/mas/apps/x/current/public", "/srv/mas/apps/x/current")
+    assert "disable_symlinks if_not_owner from=/srv/mas/apps/x/current;" in body
+    assert "from=/srv/mas/apps/x/current;" in templates.php_body("/srv/mas/apps/x/current/web", "/run/php.sock",
+                                                                 "/srv/mas/apps/x/current")
+    assert "$document_root;" not in body
+
+
+def test_root_never_blocks_on_a_fifo_nor_follows_a_link_of_a_release(tmp_path):
+    import os
+    from mas.host import Host
+    host = Host.__new__(Host)
+    host.root = tmp_path
+    os.mkfifo(tmp_path / "package.json")
+    assert host.read_text("/package.json") is None  # returns at once instead of waiting for a writer
+    (tmp_path / "secret").write_text("k")
+    os.symlink(tmp_path / "secret", tmp_path / "link.json")
+    assert host.read_text("/link.json") == "k" and host.read_text("/link.json", follow=False) is None

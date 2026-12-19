@@ -231,6 +231,25 @@ def project_env(db: Database, app: dict) -> dict[str, str]:
     return {k: resolve(v, apps) for k, v in env.items()}
 
 
+def hold_foreign_env(old: dict, new: dict, repo: str) -> list[str]:
+    """Keep, in ``new`` (a manifest read after a push to ``repo``), the variables ``old`` gave to the apps built from
+    other repositories: whoever can push here must not set NODE_OPTIONS or a registry for those apps, which then
+    run their code with their own secrets. Returns what was held; a sync from the dashboard applies all."""
+    foreign = {a["id"] for a in [*old.get("apps", []), *new.get("apps", [])] if a["repo"].lower() != repo.lower()}
+    if not foreign:
+        return []
+    held = []
+    if new.get("env", {}) != old.get("env", {}):
+        new["env"] = dict(old.get("env", {}))
+        held.append("the whole project")
+    before = {a["id"]: a.get("env", {}) for a in old.get("apps", [])}
+    for a in new.get("apps", []):
+        if a["id"] in foreign and a.get("env", {}) != before.get(a["id"], {}):
+            a["env"] = dict(before.get(a["id"], {}))
+            held.append(a["id"])
+    return held
+
+
 class Projects:
     def __init__(self, db: Database, github: Callable[[], GitHubApp | None]) -> None:
         self.db = db
@@ -270,8 +289,11 @@ class Projects:
                 self.db.audit("github", "project-sync", False, detail=f"{project['id']}: {exc}"[:500])
                 continue
             manifest["id"] = project["id"]  # the id is the key: renaming happens in the dashboard
+            held = hold_foreign_env(json.loads(project["manifest"]), manifest, repo)
             self.db.save_project(project["id"], manifest["name"], json.dumps(manifest), project["source"])
-            self.db.audit("github", "project-sync", True, detail=f"{project['id']}: {repo}@{branch}")
+            self.db.audit("github", "project-sync", True, detail=f"{project['id']}: {repo}@{branch}" + (
+                f"; variables of {', '.join(held)} kept: a push to {repo} does not set the variables of apps "
+                "built from other repositories, sync the project from the dashboard" if held else ""))
             updated.append(project["id"])
         return updated
 

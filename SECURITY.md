@@ -540,3 +540,18 @@ Found by an internal review and fixed:
     through. The folder is chosen by an administrator (and remembered); profile values are escaped in the pages.
   - **Upload staging**: one account could take the whole 1 GB waiting room (200 × 8 MB); each one is limited to an
     eighth of it. Page files of a schema can no longer be project files (`package.json`, `tsconfig*.json`…).
+  - **psql commands in a migration**: Mas ran a repository's migrations and seed with `psql -f`, so a line like
+    `\c "host=127.0.0.1 user=supabase_admin"` reconnected as the Supabase superuser (the image trusts its loopback)
+    and `\!` ran a shell in the database container, defeating the per-site role. The SQL is now sent inside one
+    `EXECUTE` of a dollar-quoted string with a random tag: psql reads it as a string, the server as SQL.
+  - **Migration files through a link or a FIFO**: they are read without following links and must be regular files
+    inside the release (a link to a root-only file printed it in the error); `package.json` too, and every file
+    root reads is refused unless regular, so a FIFO cannot hold the deploy lock forever.
+  - **Previews ran a pull request's migrations** on the database shared with production, as its owner, before any
+    review: previews skip migrations now.
+  - **`mas.project.json` pushed to one repository set the variables of apps built from others** (NODE_OPTIONS, an
+    npm registry…): their code then ran with their own secrets. A push no longer changes the variables of apps from
+    other repositories, nor the shared ones when there are such apps; a sync from the dashboard does.
+  - **nginx checked links only inside the served folder**: a PHP app could replace that folder with a link to `/`
+    once deployed and have nginx serve other apps' releases and `/etc`. The check now starts at the release, so the
+    served folder itself is checked (verified with nginx 1.22: 200 before, 404 after).

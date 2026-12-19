@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 from collections.abc import Callable
@@ -454,9 +455,40 @@ class AppDatabases:
 
     # -- migrations (deploy hook) --------------------------------------------------------
 
+    def _repo_sql(self, rel: str, path: str, limit: int) -> str:
+        """A SQL file of the release, read by root: a regular file inside the release, never through a link (a
+        migration linked to /etc/mas/secret.key would print the key in the psql error) nor a FIFO (the deploy
+        would wait forever, holding the deploy lock)."""
+        top = os.path.realpath(self.host.real(rel))
+        try:
+            fd = os.open(self.host.real(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            raise DeployError(f"{PurePosixPath(path).name}: cannot be read (a link is refused)") from None
+        try:
+            proc = f"/proc/self/fd/{fd}"
+            where = os.path.realpath(proc if os.path.exists(proc) else self.host.real(path))
+            if not stat.S_ISREG(os.fstat(fd).st_mode) or not where.startswith(top + "/"):
+                raise DeployError(f"{PurePosixPath(path).name}: not a file of the release, refused")
+            data = os.read(fd, limit + 1)
+            chunks = [data]
+            while data and sum(map(len, chunks)) <= limit:
+                data = os.read(fd, limit + 1)
+                chunks.append(data)
+            raw = b"".join(chunks)
+            if len(raw) > limit:
+                raise DeployError(f"{PurePosixPath(path).name}: larger than {limit // 1_000_000} MB")
+            return raw.decode("utf-8", errors="replace")
+        finally:
+            os.close(fd)
+
     def migrate_release(self, app: dict, rel: str, rlog: ReleaseLog) -> None:
         """Apply the pending migrations of the release before it is built (apps connected here only)."""
         if app["mode"] != "managed" or self.connection(app) != "local":
+            return
+        if app.get("environment") == "preview":
+            # A pull request's migrations would change the database shared with production before any review,
+            # as the owner (the preview has no role of its own): they run once the branch is merged.
+            rlog.line("database migrations are not run for previews: they run when the branch is merged")
             return
         root = (app["root_dir"] or "").strip("/")
         folder = next((f for f in (f"{rel}/{root}/supabase" if root else None, f"{rel}/supabase")
@@ -486,22 +518,28 @@ class AppDatabases:
                 done = self.applied()
                 pending = [m for m in found if m["version"] not in done]
                 for m in pending:
-                    sql = self.host.read_text(f"{folder}/migrations/{m['file']}", max_bytes=20_000_000) or ""
+                    sql = self._repo_sql(rel, f"{folder}/migrations/{m['file']}", 20_000_000)
                     rlog.line(f"applying {m['file']}")
                     self.supabase.run_sql_file(
-                        f"{sql}\n;\ninsert into supabase_migrations.schema_migrations (version, name) "
+                        (self.supabase.sealed(sql) if sql.strip() else "")
+                        + f"insert into supabase_migrations.schema_migrations (version, name) "
                         f"values ('{m['version']}', '{m['name']}');\n", role=role)
                 if seed:
                     rlog.line("loading supabase/seed.sql")
-                    self.supabase.run_sql_file(self.host.read_text(f"{folder}/seed.sql", max_bytes=50_000_000) or "",
-                                               role=role)
+                    sql = self._repo_sql(rel, f"{folder}/seed.sql", 50_000_000)
+                    if sql.strip():
+                        self.supabase.run_sql_file(self.supabase.sealed(sql), role=role)
                     self.db.set_setting(f"supabase_seed:{app['id']}", None)
                 if pending or seed:
                     self.supabase.run_sql("notify pgrst, 'reload schema';")
                 rlog.line(f"{len(pending)} migration(s) applied, {len(found) - len(pending)} already there")
             except SupabaseError as exc:
                 hint = ""
-                if role and re.search(r"must be owner|permission denied", str(exc)):
+                if re.search(r"transaction commands|cannot (be executed|run) (from a function|inside a transaction)"
+                             r"|CONCURRENTLY", str(exc), re.I):
+                    hint = (" (each file runs as one statement block: BEGIN/COMMIT, VACUUM and CREATE INDEX "
+                            "CONCURRENTLY are not accepted, nor psql's backslash commands)")
+                elif role and re.search(r"must be owner|permission denied", str(exc)):
                     hint = (" (this site's migrations run with its own role: storage policies and the realtime "
                             "publication need full rights, set in Database on the app page)")
                 raise DeployError(f"migration failed, the site stays on its current version: {exc}{hint}") from None

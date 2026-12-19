@@ -18,6 +18,7 @@ import logging
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import time
 from dataclasses import dataclass
@@ -107,12 +108,23 @@ class Host:
         except OSError:
             return False
 
-    def read_bytes(self, path: str, max_bytes: int = MAX_READ_BYTES) -> bytes | None:
+    def read_bytes(self, path: str, max_bytes: int = MAX_READ_BYTES, follow: bool = True) -> bytes | None:
+        """Regular files only: a FIFO or a device planted by a build (package.json, a log) would block root's read
+        forever. ``follow=False`` for files of a release: a link there could point at any file root can read."""
+        flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW)
         try:
-            with open(self.real(path), "rb") as fh:
+            fd = os.open(self.real(path), flags)
+        except OSError:
+            return None
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            with os.fdopen(fd, "rb", closefd=False) as fh:
                 return fh.read(max_bytes)
         except OSError:
             return None
+        finally:
+            os.close(fd)
 
     def file_id(self, path: str) -> tuple[int, int] | None:
         """(inode, size): a log that was rotated has another inode."""
@@ -142,8 +154,8 @@ class Host:
             return b""
         return data.split(b"\n", 1)[1] if size > max_bytes and b"\n" in data else data
 
-    def read_text(self, path: str, max_bytes: int = MAX_READ_BYTES) -> str | None:
-        data = self.read_bytes(path, max_bytes)
+    def read_text(self, path: str, max_bytes: int = MAX_READ_BYTES, follow: bool = True) -> str | None:
+        data = self.read_bytes(path, max_bytes, follow)
         return None if data is None else data.decode("utf-8", errors="replace")
 
     def listdir(self, path: str) -> list[str]:

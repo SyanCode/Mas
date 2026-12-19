@@ -641,6 +641,17 @@ class SupabaseManager:
             raise SupabaseError(f"psql failed: {(res.stderr if res else 'docker missing').strip()[-500:]}")
         return res.stdout
 
+    @staticmethod
+    def sealed(sql: str) -> str:
+        """SQL from a repository (migrations, seed) as psql input that psql cannot read as its own commands: one
+        EXECUTE of a dollar-quoted string with a random tag. Run with ``-f`` as written, a line like
+        ``\\c "host=127.0.0.1 user=supabase_admin"`` would reconnect as the superuser (the image trusts its
+        loopback) and ``\\!`` would run a shell in the container."""
+        tag = "mas_" + secrets.token_hex(12)
+        if tag in sql:  # 96 random bits: only a file written for this very run could hold it
+            raise SupabaseError("refused: the SQL holds the delimiter of this run")
+        return f"DO ${tag}_do$ BEGIN EXECUTE ${tag}$\n{sql}\n${tag}$; END ${tag}_do$;\n"
+
     def run_sql_file(self, sql: str, single_transaction: bool = True, role: str | None = None) -> str:
         """Run a whole SQL script (migrations): copied into the container, one transaction."""
         inst = self.get()

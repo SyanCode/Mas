@@ -94,8 +94,10 @@ SUPABASE_BODY = """
 STATIC_BODY = """
     root @@ROOT@@;
     index index.html;
-    # A link in the release reaches only files of the app's own user: never another app's code or secrets.
-    disable_symlinks if_not_owner from=$document_root;
+    # A link in the release reaches only files of the app's own user: never another app's code or secrets. The
+    # check starts at the release (the root-owned `current` link), so the served folder itself is checked too: the
+    # app's code could swap it for a link to / once deployed.
+    disable_symlinks if_not_owner from=@@FROM@@;
     location / {
         try_files $uri $uri/ $uri.html =404;
     }
@@ -107,8 +109,10 @@ STATIC_BODY = """
 PHP_BODY = """
     root @@ROOT@@;
     index index.php index.html;
-    # A link in the release reaches only files of the app's own user: never another app's code or secrets.
-    disable_symlinks if_not_owner from=$document_root;
+    # A link in the release reaches only files of the app's own user: never another app's code or secrets. The
+    # check starts at the release (the root-owned `current` link), so the served folder itself is checked too: the
+    # app's code could swap it for a link to / once deployed.
+    disable_symlinks if_not_owner from=@@FROM@@;
     location / {
         try_files $uri $uri/ /index.php?$query_string;
     }
@@ -373,12 +377,13 @@ def status_page(name: str) -> str:
     return fill(STATUS_PAGE, **STATUS_PAGES[name])
 
 
-def static_body(root: str) -> str:
-    return fill(STATIC_BODY, root=root)
+def static_body(root: str, start: str | None = None) -> str:
+    """``start``: where nginx starts checking links (the release); every folder below it is checked."""
+    return fill(STATIC_BODY, root=root, **{"from": start or root})
 
 
-def php_body(root: str, fpm_socket: str) -> str:
-    return fill(PHP_BODY, root=root, fpm=fpm_socket)
+def php_body(root: str, fpm_socket: str, start: str | None = None) -> str:
+    return fill(PHP_BODY, root=root, fpm=fpm_socket, **{"from": start or root})
 
 
 def systemd_quote(command: str) -> str:
