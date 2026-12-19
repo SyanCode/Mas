@@ -529,6 +529,24 @@ def test_old_copies_kept_by_restores_are_reported_and_removed_on_request(env):
         "/srv/mas/stacks/mc/data.before-restore-20261215-030000")
 
 
+def test_folders_of_removed_apps_are_reported_a_month_later_and_removed_on_request(env):
+    client, host, db, h = env
+    host.write_text("/srv/mas/apps/blog.removed-20261001-120000/shared/.env", "old")
+    host.write_text("/srv/mas/stacks/vault.removed-20261102-080000-2/data/db.sqlite", "old")
+    host.write_text("/srv/mas/apps/shop.removed-20261215-120000/shared/.env", "recent")  # kept: under a month
+    host.write_text("/srv/mas/apps/notes.removed-20260101-000000", "a file, not a folder")
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    found = next(c for c in checks if c["action"] and c["action"]["id"] == "removed-folders-clean")
+    assert "blog.removed" in found["detail"] and "vault.removed" in found["detail"]
+    assert "shop.removed" not in found["detail"] and "notes.removed" not in found["detail"]
+    r = fix(client, h, "removed-folders-clean", "old")
+    assert r.status_code == 200, r.text
+    assert not host.exists("/srv/mas/apps/blog.removed-20261001-120000")
+    assert not host.exists("/srv/mas/stacks/vault.removed-20261102-080000-2")
+    assert host.exists("/srv/mas/apps/shop.removed-20261215-120000/shared/.env")
+    assert host.exists("/srv/mas/apps/notes.removed-20260101-000000")
+
+
 def test_a_renewal_test_asks_the_authority_that_gave_the_certificate(tmp_path):
     from mas.healthfix import HealthFixer
     from mas.host import Host

@@ -7,6 +7,7 @@ import functools
 import hmac
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -80,6 +81,7 @@ VIEW_AS_HEADER = "x-mas-view-as"  # id of the editor an administrator previews t
 IDLE_AFTER = 180   # seconds without a dashboard request: the dashboard is closed
 IDLE_SCAN = 300    # full scan interval meanwhile
 TRIM_EVERY = 600   # seconds between two returns of freed memory to the system
+INDEX_TXT_RE = re.compile(r"(?:/[A-Za-z0-9._~-]+)*/index\.txt")  # a page's data file, on this site only
 
 
 def release_memory() -> None:
@@ -622,10 +624,11 @@ def create_app(
             # that path, the page's script included, and left a black page. Old bookmarks and e-mails land here.
             query = request.url.query
             return RedirectResponse("/cms/audience/" + (f"?{query}" if query else ""), status_code=301)
-        if path.endswith("/index.txt") and not request.headers.get("rsc") and "text/html" in request.headers.get("accept", ""):
+        if INDEX_TXT_RE.fullmatch(path) and not request.headers.get("rsc") and "text/html" in request.headers.get("accept", ""):
             # A browser sent to the page's data file (after an update, a tab still running the old build falls back
             # to this address): show the page itself, freshly loaded, instead of the raw payload.
             query = "&".join(p for p in request.url.query.split("&") if p and not p.startswith("_rsc="))
+            # only a path of this site: "//evil.example/index.txt" would send the browser to another one
             return RedirectResponse(path[:-len("index.txt")] + (f"?{query}" if query else ""), status_code=302)
         response = await call_next(request)
         if not path.startswith(("/api/", "/_next/static/", "/mcp")) and response.status_code < 400:
@@ -1554,11 +1557,15 @@ def create_app(
 
     # goals per visitor address; a full table makes room (a flood of addresses must not turn goals off for every site)
     goal_limiter = auth.RateLimiter(max_hits=120, window_seconds=60, evict=True)
-    preview_limiter = auth.RateLimiter(max_hits=120, window_seconds=600)  # previews read GitHub: its hourly quota is shared
+    # a flood of new addresses pushes the oldest out instead of closing every preview link for everyone
+    preview_limiter = auth.RateLimiter(max_hits=120, window_seconds=600, evict=True)  # previews read GitHub: its hourly quota is shared
     # cookie choices per address and day, then per /24 or /48: a flood of addresses pushes the oldest out instead of
     # turning the proof log off for every visitor of every site
     consent_limiter = auth.RateLimiter(max_hits=30, window_seconds=86400, evict=True)
     consent_net_limiter = auth.RateLimiter(max_hits=1000, window_seconds=86400, evict=True)
+    # proofs kept per site and /24 or /48 a day: one sender's block cannot fill a site's daily share of the log
+    # (cookies.LOG_PER_DAY) and leave the real visitors' choices unproven; past it, the choice is still counted
+    proof_limiter = auth.RateLimiter(max_hits=200, window_seconds=86400, evict=True)
 
     @app.get("/t.js", include_in_schema=False)
     def tracker_script() -> Response:
@@ -1659,8 +1666,14 @@ def create_app(
                 consent_net_limiter.hit(net)  # many /64s of one provider block are one sender
                 host = urlparse(request.headers.get("origin", "")).hostname or ""
                 sent = json.loads(body)
+                consent_id = str(sent.get("i") or "")
+                proof_key = f"{host.lower()}|{net}"
+                if proof_limiter.blocked(proof_key):
+                    consent_id = ""  # counted, not kept as a proof
+                elif consent_id:
+                    proof_limiter.hit(proof_key)
                 await asyncio.to_thread(cookies_mod.record, db, host.lower(), str(sent.get("d", "")), None,
-                                        str(sent.get("i") or ""), sent.get("c") if isinstance(sent.get("c"), dict) else None,
+                                        consent_id, sent.get("c") if isinstance(sent.get("c"), dict) else None,
                                         str(sent.get("v") or ""))
         except (ValueError, AttributeError):
             pass

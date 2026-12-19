@@ -571,7 +571,8 @@ RESTORE_COPY_RE = re.compile(r"\.before-restore-\d{8}-\d{6}(?:-\d+)?$")
 def old_restore_copies(host: Host, config: Config, now: float | None = None) -> list[str]:
     """Copies an earlier restore kept under their date (never the latest ``.before-restore``), older than a month."""
     now = now or time.time()
-    patterns = ["/srv/mas/stacks/*/data.before-restore-*", "/etc/mas/*.before-restore-*",
+    stacks = str(PurePosixPath(config.apps_dir).parent / "stacks")
+    patterns = [f"{stacks}/*/data.before-restore-*", "/etc/mas/*.before-restore-*",
                 f"{os.path.dirname(config.db_path)}/*.before-restore-*"]
     out = []
     for path in sorted({p for pattern in patterns for p in host.glob(pattern)}):
@@ -593,6 +594,42 @@ def check_restore_copies(host: Host, config: Config) -> list[Check]:
         f"{', '.join(old[:6])}{' …' if len(old) > 6 else ''}. A restore never deletes the data it replaces; once "
         "the restored service works, these older copies only take disk space. The latest copy of each service is "
         "never listed.", fix="Remove them by hand, or with the button", action="restore-copies-clean", target="old")]
+
+
+REMOVED_DAYS = 30
+REMOVED_RE = re.compile(r"\.removed-(\d{8}-\d{6})(?:-\d+)?$")
+
+
+def old_removed_folders(host: Host, config: Config, now: float | None = None) -> list[str]:
+    """Folders of apps and services removed over a month ago (Mas sets them aside instead of deleting them), dated
+    by their name: a rename keeps the folder's own time."""
+    now = now or time.time()
+    stacks = str(PurePosixPath(config.apps_dir).parent / "stacks")
+    patterns = [f"{config.apps_dir.rstrip('/')}/*.removed-*", f"{stacks}/*.removed-*",
+                f"{os.path.dirname(config.db_path)}/backups/stacks/*.removed-*"]
+    out = []
+    for path in sorted({p for pattern in patterns for p in host.glob(pattern)}):
+        m = REMOVED_RE.search(path)
+        if not m or host.is_symlink(path) or not host.is_dir(path):
+            continue
+        try:
+            when = datetime.strptime(m.group(1), "%Y%m%d-%H%M%S").timestamp()
+        except ValueError:
+            continue
+        if now - when > REMOVED_DAYS * 86400:
+            out.append(path)
+    return out
+
+
+def check_removed_folders(host: Host, config: Config) -> list[Check]:
+    old = old_removed_folders(host, config)
+    if not old:
+        return []
+    return [Check(
+        "info", "backup", f"Folders of apps and services removed over {REMOVED_DAYS} days ago",
+        f"{', '.join(old[:6])}{' …' if len(old) > 6 else ''}. Removing an app or a service keeps its files under "
+        "a dated name, in case they were still needed; a month later they only take disk space.",
+        fix="Remove them by hand, or with the button", action="removed-folders-clean", target="old")]
 
 
 def check_accounts(db) -> list[Check]:
@@ -1656,6 +1693,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     checks += check_platform(host) + check_firewall(host) + check_http3_firewall(host) + check_updates(host) + check_clock(host)
     checks += check_logrotate(host)
     checks += check_ssh(host, sockets) + check_disk(host, ("/", "/var", ctx.config.apps_dir)) + check_restore_copies(host, ctx.config)
+    checks += check_removed_folders(host, ctx.config)
     checks += check_exposed_data(sockets)
     if db is not None:
         from mas.depaudit import checks_from

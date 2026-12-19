@@ -2028,7 +2028,7 @@ class Deployer:
             # the repository owns the server.
             raise DeployError(f"{path} belongs to root (or to no user of this server): Mas does not build a "
                               "repository's code as root. Give the folder to the site's user first, e.g. "
-                              f"sudo chown -R www-data: {path}")
+                              f"sudo chown -R {self.web_user() or 'www-data'}: {path}")
         rlog.step(f"Updating {path} in place (as {owner})")
 
         def git(*args: str, env: dict | None = None) -> None:

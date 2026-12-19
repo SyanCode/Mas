@@ -1300,8 +1300,9 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **nftables**: a native nftables ruleset (Debian 12+, Arch) is read (policies, sets, ranges, jumps, connection states) and Health names the ports it blocks with the rule to add; rules written by iptables-nft are read through `iptables -S`. Nothing is reported when a rule is not understood.
 - [x] **Clock on OpenRC**: Health reports an Alpine/OpenRC server where no time service starts at boot (two-factor codes and certificates fail when the clock drifts) and turns on chronyd or busybox's ntpd in one click.
 - [x] **Arch upgrades**: Arch gets its fixes only with a full `pacman -Syu`, which nothing should run unattended: Health says when the last one (read from pacman's log) is a month old.
+- [x] **Public pages hardened**: no open redirect on the dashboard, Mas's own Content-Security-Policy reaches the browser through nginx (sandboxed shared files and maintenance pages), share limits and consent proofs that a script cannot bypass or flood.
 - [x] **Revocable Supabase keys**: a site's service key can be replaced from its Database card; the old one stops working at once, and a deleted site's key never comes back with a new app of the same id.
-- [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision.
+- [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 

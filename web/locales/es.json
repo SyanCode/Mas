@@ -2496,5 +2496,7 @@
   "{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.": "{project} ya contiene código. A partir de ahora sus ramas siguen las de GitHub; una rama sustituida así conserva su versión de GitLab en mas-kept/, y sus etiquetas quedan como están.",
   "Every copy of the current service key stops working now; the site gets the new one with a redeploy. Continue?": "Todas las copias de la clave de servicio actual dejan de funcionar ahora; el sitio recibe la nueva con un redespliegue. ¿Continuar?",
   "New key": "Nueva clave",
-  "Turns on the time service of the system (timedatectl set-ntp true; on OpenRC, chronyd or ntpd added to the default runlevel): it starts now and at every boot.": "Activa el servicio de hora del sistema (timedatectl set-ntp true; en OpenRC, chronyd o ntpd añadido al nivel de ejecución por defecto): se inicia ahora y en cada arranque."
+  "Turns on the time service of the system (timedatectl set-ntp true; on OpenRC, chronyd or ntpd added to the default runlevel): it starts now and at every boot.": "Activa el servicio de hora del sistema (timedatectl set-ntp true; en OpenRC, chronyd o ntpd añadido al nivel de ejecución por defecto): se inicia ahora y en cada arranque.",
+  "Remove these folders": "Eliminar estas carpetas",
+  "The folders listed (files of apps and services removed over 30 days ago) are deleted for good. Backups stay.": "Las carpetas listadas (archivos de apps y servicios eliminados hace más de 30 días) se borran definitivamente. Las copias de seguridad se conservan."
 }

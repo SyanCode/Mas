@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from mas import templates
 
 
@@ -172,3 +174,15 @@ def test_audit_log_keeps_its_lines_for_the_configured_time(tmp_path):
 def test_https_sites_resume_sessions_without_tickets():
     text = templates.vhost("a", "a.test", "", True)
     assert "ssl_session_tickets off;" in text and "ssl_session_cache shared:MasApps:10m;" in text
+
+
+def test_nginx_lets_the_policy_of_mas_reach_the_browser():
+    """Mas gives hosted files and imported maintenance pages a sandbox policy: nginx must not put the dashboard's
+    own (scripts allowed) in its place, or a script in an imported page would run as the signed-in administrator."""
+    from pathlib import Path
+    conf = Path("deploy/nginx-mas.conf").read_text()
+    assert "proxy_hide_header Content-Security-Policy" not in conf
+    assert "add_header Content-Security-Policy $mas_dashboard_csp always;" in conf
+    fallback = re.search(r"map \$upstream_http_content_security_policy \$mas_dashboard_csp \{\n\s+\"\" \"([^\"]+)\";"
+                         r"\n\s+default \"\";\n\}", conf)
+    assert fallback and "frame-ancestors 'self'" in fallback.group(1)

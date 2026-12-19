@@ -169,6 +169,21 @@ def test_consent_proofs_cannot_be_flooded(tmp_path, monkeypatch):
     assert db.consent_log_count("shop") == 33
 
 
+def test_one_network_keeps_at_most_200_proofs_a_day_for_a_site(tmp_path):
+    from mas import cookies
+    host, db = make(tmp_path)
+    client = TestClient(create_app(host, Config(cookie_secure=False), db, background=False))
+    csrf = client.post("/api/login", json={"username": "admin", "password": "correct horse battery"}).json()["csrf"]
+    client.put("/api/cms/sites/shop/cookies", headers={"x-csrf-token": csrf}, json={"enabled": True})
+    n = 0
+    for last in range(1, 9):  # eight addresses of one /24, 30 choices each
+        visitor = TestClient(client.app, client=(f"198.51.100.{last}", 40000))
+        for _ in range(30):
+            n += 1
+            visitor.post("/t/k", content=json.dumps({"d": "accept", "i": f"{n:016x}"}), headers={"origin": SITE})
+    assert db.consent_log_count("shop") == 200 and cookies.report(db, "shop")["accept"] == 240
+
+
 def test_made_up_visitors_only_count_as_hits_past_the_cap(tmp_path, monkeypatch):
     from mas import db as db_mod
     db = Database(tmp_path / "g.db")

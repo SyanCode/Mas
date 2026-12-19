@@ -1035,3 +1035,12 @@ Found by an internal review and fixed:
     have their own counts: a sign-in typed with the name `session-password:1` no longer locks the owner out of
     them. An existing account's failed sign-ins from a device it never used are also counted where no flood of
     made-up names can push them out.
+  - **Pages anyone can reach**:
+    - the address `//other.site/index.txt` on the dashboard no longer sends the browser to another site (an open
+      redirect a phishing mail could have used);
+    - nginx now lets Mas's own Content-Security-Policy through (the dashboard's script hashes, the sandbox of
+      shared files, previews and imported maintenance pages) and adds its own only to answers that carry none:
+      a script in an imported maintenance page, opened at its own address, cannot act as the signed-in person;
+    - a shared file's download limit counts a `Range` sent with an `If-Range`, which gets the whole file;
+    - a flood of addresses no longer closes every CMS preview link, and one /24 or /48 network keeps at most 200
+      consent proofs a day per site (the choices past that are still counted).

@@ -75,6 +75,18 @@ def test_a_range_alone_is_not_a_free_download(env):
     assert shares.get(db, item["id"])["downloads"] == 2
 
 
+def test_a_range_with_an_if_range_that_fails_is_a_counted_download(env):
+    """Starlette sends the whole file when If-Range does not match: that is a new download, never a free resume."""
+    client, db, _, admin = env
+    item = share(client, admin, max_downloads=2)
+    anonymous = TestClient(client.app)
+    assert anonymous.get(f"{item['url_path']}/file").status_code == 200
+    r = anonymous.get(f"{item['url_path']}/file", headers={"Range": "bytes=1-1", "If-Range": "x"})
+    assert r.status_code == 200 and r.content == DATA
+    assert shares.get(db, item["id"])["downloads"] == 2
+    assert anonymous.get(f"{item['url_path']}/file", headers={"Range": "bytes=1-1", "If-Range": "x"}).status_code == 404
+
+
 def test_password(env):
     client, db, _, admin = env
     item = share(client, admin, password="s3cret!!")

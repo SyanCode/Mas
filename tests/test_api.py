@@ -297,6 +297,10 @@ def test_a_browser_sent_to_a_data_file_gets_the_page(tmp_path):
     assert r.status_code == 302 and r.headers["location"] == "/cms/seo/?app=x"
     rsc = c.get("/cms/seo/index.txt", headers={"RSC": "1", "Accept": "*/*"})
     assert rsc.status_code == 200 and rsc.text == "1:payload" and rsc.headers["cache-control"] == "no-cache"
+    # never a way out of this site: "//evil.example/index.txt" would have sent the browser to evil.example
+    for evil in ("//evil.example/index.txt", "/%2Fevil.example/index.txt", "/\\evil.example/index.txt"):
+        r = c.get(evil, headers={"Accept": "text/html"})
+        assert not (r.headers.get("location") or "").startswith(("//", "/\\")), (evil, r.headers.get("location"))
 
 
 def test_wrong_passwords_from_elsewhere_do_not_lock_out_a_known_device(env):

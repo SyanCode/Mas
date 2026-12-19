@@ -231,6 +231,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip
         # alone fetches all but one byte, as often as anyone likes.
         now, who, size = time.time(), f"{client_ip(request)}|{share_id}", path.stat().st_size
         rng = resumed_range(request.headers.get("range", ""), size)
+        if request.headers.get("if-range") is not None:
+            rng = None  # an If-Range that does not match gets the whole file: a new download, counted
         when, credit = started.get(who, (0.0, 0))
         resume = rng is not None and now - when < RESUME_WINDOW and credit >= rng
         if request.method == "GET" and resume:

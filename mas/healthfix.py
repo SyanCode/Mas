@@ -57,6 +57,9 @@ ACTIONS: dict[str, dict] = {
     "restore-copies-clean": {"label": "Remove these old copies", "danger": True,
                              "confirm": "The copies listed (data an earlier restore replaced, over 30 days old) are "
                                         "deleted for good. The latest copy of each service and every backup stay."},
+    "removed-folders-clean": {"label": "Remove these folders", "danger": True,
+                              "confirm": "The folders listed (files of apps and services removed over 30 days ago) "
+                                         "are deleted for good. Backups stay."},
     "firewall-open-web": {"label": "Open ports 80 and 443", "danger": False,
                           "confirm": "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https "
                                      "services of the default zone, kept after a reboot; ufw: allow 80/tcp and "
@@ -430,6 +433,16 @@ class HealthFixer:
         from mas.health import old_restore_copies
         removed = []
         for path in old_restore_copies(self.host, self.config):  # listed again now: only what is still old
+            self.host.remove(path)
+            removed.append(path)
+        if not removed:
+            raise FixError("this problem is not reported anymore: check again")
+        return {"ok": True, "output": "Removed: " + ", ".join(removed)}
+
+    def _removed_folders_clean(self, _target: str) -> dict:
+        from mas.health import old_removed_folders
+        removed = []
+        for path in old_removed_folders(self.host, self.config):  # listed again now: only what is still old
             self.host.remove(path)
             removed.append(path)
         if not removed:
