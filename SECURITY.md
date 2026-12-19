@@ -944,3 +944,8 @@ Found by an internal review and fixed:
     day per address, 1,000 per network, 20,000 proofs per site and day), and past the daily cap the day's genuine
     proofs are only counted. Markdown fields of the CMS keep raw HTML (editors are trusted with their site's
     content); whether it runs depends on the site's renderer.
+  - **Kept folders** (files an app writes, kept across deploys): the folder belongs to the app's user, the folders
+    above it in `shared/` to root, so the app cannot plant a link root would follow; a repository whose path to the
+    folder leads outside the release is refused; the link in the release belongs to the app's user, as nginx's
+    `disable_symlinks if_not_owner` requires (checked with a real nginx: a root-owned link is refused). Chosen by a
+    person only (403 to API tokens).

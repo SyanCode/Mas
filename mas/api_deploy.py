@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import threading
 import json
+import os
 import logging
 import secrets
 import time
@@ -30,7 +31,7 @@ from mas.previews import Previews
 from mas.deploy import (
     BRANCH_RE, MAX_INSTANCES, PROXY_TYPES, REPO_RE, DeployError, Deployer, allocate_port, app_backends,
     app_instances, replacement_plan, suggest_start_command, used_ports, validate_app, validate_backends,
-    validate_commands, pending_env, PendingEnvError,
+    validate_commands, pending_env, PendingEnvError, PERSIST_SETTING, check_persistent, app_paths,
 )
 from mas.dns import server_ips
 from mas.domains import aliases_for, check_app
@@ -793,6 +794,46 @@ def register(
         except DeployError as exc:
             raise HTTPException(400, str(exc)) from None
         return {"release_id": rid}
+
+    def kept_size(path: str, cap: int = 20_000) -> int | None:
+        """Bytes in a kept folder (None past ``cap`` files: too long to count on a page load)."""
+        total, seen = 0, 0
+        for base, dirs, files in os.walk(host.real(path)):
+            for f in files:
+                seen += 1
+                if seen > cap:
+                    return None
+                try:
+                    total += os.lstat(os.path.join(base, f)).st_size
+                except OSError:
+                    pass
+        return total
+
+    @app.get("/api/apps/{app_id}/persistent")
+    def get_persistent(app_id: str, _=Depends(current_session)) -> dict:
+        """Folders kept from one release to the next (uploads, a SQLite database), with their size."""
+        find_app(app_id)
+        base = app_paths(config, app_id).base
+        dirs = deployer.persistent_dirs(app_id)
+        return {"dirs": [{"path": d, "bytes": kept_size(f"{base}/shared/{d}") if host.is_dir(f"{base}/shared/{d}")
+                          else None} for d in dirs]}
+
+    @app.put("/api/apps/{app_id}/persistent")
+    def put_persistent(app_id: str, body: dict, s=Depends(current_session)) -> dict:
+        current = find_app(app_id)
+        if current["mode"] != "managed":
+            raise HTTPException(400, "kept folders are for apps Mas deploys")
+        if s.token_id is not None:
+            raise HTTPException(403, "kept folders are chosen in the dashboard (not with an API token)")
+        try:
+            dirs = check_persistent(body.get("dirs"))
+        except DeployError as exc:
+            raise HTTPException(400, str(exc)) from None
+        before = deployer.persistent_dirs(app_id)
+        db.set_setting(PERSIST_SETTING.format(app_id), json.dumps(dirs) if dirs else None)
+        db.audit(s.username, "persistent-dirs", True, service_id=app_id, detail=", ".join(dirs) or "none")
+        dropped = [d for d in before if d not in dirs]
+        return {**get_persistent(app_id), "dropped": dropped}
 
     @app.get("/api/apps/{app_id}/previews")
     def get_previews(app_id: str, request: Request, _=Depends(current_session)) -> dict:

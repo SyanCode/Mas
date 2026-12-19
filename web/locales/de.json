@@ -2478,5 +2478,11 @@
   "exit code {n}": "Exit-Code {n}",
   "(no output)": "(keine Ausgabe)",
   "Also for pull requests opened by bots (Dependabot, Renovate)": "Auch für Pull Requests von Bots (Dependabot, Renovate)",
-  "their packages' install scripts run on this server, never with the variables": "die Installationsskripte ihrer Pakete laufen auf diesem Server, nie mit den Variablen"
+  "their packages' install scripts run on this server, never with the variables": "die Installationsskripte ihrer Pakete laufen auf diesem Server, nie mit den Variablen",
+  "Saved. No longer kept from the next deploy: {dirs} (their files stay in the app's shared folder).": "Gespeichert. Ab dem nächsten Deploy nicht mehr beibehalten: {dirs} (ihre Dateien bleiben im shared-Ordner der App).",
+  "Saved. Applied at the next deploy.": "Gespeichert. Wird beim nächsten Deploy angewendet.",
+  "Kept folders": "Beibehaltene Ordner",
+  "Each deploy starts from a fresh copy of the repository: files the app writes (uploads, a SQLite database) are lost unless their folder is kept. A kept folder lives beside the releases and every release links to it; the first time, what the repository has there is its starting content.": "Jeder Deploy beginnt mit einer frischen Kopie des Repositorys: Dateien, die die App schreibt (Uploads, eine SQLite-Datenbank), gehen verloren, wenn ihr Ordner nicht beibehalten wird. Ein beibehaltener Ordner liegt neben den Versionen und jede Version verweist darauf; beim ersten Mal ist der Inhalt des Repositorys an dieser Stelle der Ausgangspunkt.",
+  "created at the next deploy": "wird beim nächsten Deploy erstellt",
+  "One folder of the repository per line. Not backed up by Mas: copy them with your own backups.": "Ein Ordner des Repositorys pro Zeile. Nicht von Mas gesichert: nehmen Sie sie in Ihre eigenen Backups auf."
 }

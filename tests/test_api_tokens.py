@@ -296,7 +296,8 @@ TOKEN_WRITABLE = {
 
 # Open by path, refused to tokens inside the handler (the route also serves the dashboard): checked below.
 TOKEN_REFUSED_IN_HANDLER = {
-    "PUT /api/apps/{app_id}/jobs",  # scheduled jobs run with the app's variables, like its build command
+    "PUT /api/apps/{app_id}/jobs",
+    "PUT /api/apps/{app_id}/persistent",  # which folders survive a deploy: a person's choice  # scheduled jobs run with the app's variables, like its build command
     "POST /api/apps/adopt",
     "POST /api/apps",
     "POST /api/projects",

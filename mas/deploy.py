@@ -309,6 +309,34 @@ def validate_commands(build_command: str | None, start_command: str | None, root
         raise DeployError("folder to serve: a relative path such as public or dist/site")
 
 
+PERSIST_SETTING = "persist:{}"
+MAX_PERSIST = 10
+# made by the build, or the repository itself: never kept across releases
+PERSIST_REFUSED = {".git", "node_modules", ".venv", "venv", ".next", "vendor", "__pycache__", "dist", "build", "out"}
+
+
+def check_persistent(dirs: list) -> list[str]:
+    """Folders of a release kept from one deploy to the next (uploads, a SQLite database, a cache of the app)."""
+    if not isinstance(dirs, list) or len(dirs) > MAX_PERSIST:
+        raise DeployError(f"at most {MAX_PERSIST} folders")
+    out: list[str] = []
+    for raw in dirs:
+        d = str(raw or "").strip().strip("/")
+        if not d:
+            continue
+        if not ROOT_DIR_RE.fullmatch(d) or ".." in d.split("/") or len(d) > 200:
+            raise DeployError(f"{d!r}: a relative folder of the repository, such as public/uploads or data")
+        if d.split("/")[0] in PERSIST_REFUSED or d.split("/")[-1] in PERSIST_REFUSED:
+            raise DeployError(f"{d}: made by the build, it cannot be kept between releases")
+        if d not in out:
+            out.append(d)
+    for a in out:
+        for b in out:
+            if a != b and b.startswith(a + "/"):
+                raise DeployError(f"{b} is inside {a}: keep {a} only")
+    return out
+
+
 def used_ports(host: Host, db: Database) -> set[int]:
     used = {p for a in db.list_apps() for _, p in app_instances(a)}
     res = host.run(["ss", "-tlnH"])
@@ -813,6 +841,63 @@ class Deployer:
             rlog.close()
         self.db.set_setting(self.CLOSED_KEY, "1")
         return done
+
+    def persistent_dirs(self, app_id: str) -> list[str]:
+        try:
+            raw = json.loads(self.db.get_setting(PERSIST_SETTING.format(app_id)) or "[]")
+            return check_persistent(raw)
+        except (ValueError, DeployError):
+            return []
+
+    def _link_persistent(self, app: dict, app_type: ServiceType, paths: AppPaths, rel: str, user: str,
+                         rlog: ReleaseLog) -> None:
+        """Each kept folder lives in <app>/shared/ and the release gets a link to it. The first time, what the
+        repository has there becomes its starting content. The folders above it in shared/ are root's: the app's
+        user owns the kept folder itself only, so nothing it writes can send root elsewhere."""
+        dirs = self.persistent_dirs(app["id"])
+        if not dirs:
+            return
+        rlog.step("Kept folders")
+        served = app_type in (ServiceType.STATIC, ServiceType.PHP)
+        group = (self.web_group() or user) if served else user
+        inside = os.path.realpath(self._r(rel))
+        root = f"{paths.base}/shared"
+        for d in dirs:
+            kept, here = f"{root}/{d}", f"{rel}/{d}"
+            parent = os.path.realpath(self._r(str(PurePosixPath(here).parent)))
+            if parent != inside and not parent.startswith(inside + os.sep):
+                raise DeployError(f"kept folder {d}: the repository makes it lead outside the release (a symlink?)")
+            parts = PurePosixPath(d).parts[:-1]
+            for i in range(len(parts) + 1):  # root's folders, open to nginx (mas.service has UMask=0077)
+                self._mkdir_public("/".join([root, *parts[:i]]))
+            real_kept, real_here = Path(self._r(kept)), Path(self._r(here))
+            if real_kept.is_symlink():
+                raise DeployError(f"kept folder {d}: {kept} is a link, not a folder: check it")
+            if not real_kept.exists():
+                if real_here.is_dir() and not real_here.is_symlink():
+                    self.host.rename(here, kept)
+                    rlog.line(f"{d}: kept from now on, starting with what the repository has there")
+                else:
+                    self.host.makedirs(kept, 0o750)
+                    rlog.line(f"{d}: kept from now on (empty)")
+            self._system(rlog, ["chown", "-h", f"{user}:{group}", self._r(kept)])
+            self._system(rlog, ["chmod", "750", self._r(kept)])
+            if real_here.is_symlink() or real_here.is_file():
+                real_here.unlink()
+            elif real_here.is_dir():
+                self.host.remove(here)  # the repository's copy: the kept one wins
+            if not os.path.isdir(parent):
+                self.host.makedirs(str(PurePosixPath(here).parent))
+                self._system(rlog, ["chown", "-h", f"{user}:{user}", parent])
+            self.host.symlink_atomic(kept, here)
+            # nginx follows a link of the release only when it has the owner of its target (disable_symlinks)
+            self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(here)])
+            rlog.line(f"{d} → {kept}")
+            if app_type == ServiceType.PHP:  # PHP-FPM writes the uploads there
+                for problem in selinux.writable(self.host, self._r(kept)):
+                    rlog.line(f"SELinux: {problem}")
+        for problem in selinux.relabel(self.host, self._r(root)):
+            rlog.line(f"SELinux: {problem}")
 
     def _mkdir_public(self, path: str) -> None:
         self.host.makedirs(path)
@@ -1665,6 +1750,7 @@ class Deployer:
         self.db.update_release(release["id"], path=rel)
         self._system(rlog, ["chown", "-R", f"{user}:{user}", self._r(rel)])
         self._close_releases(app, app_type, paths, user, rlog)
+        self._link_persistent(app, app_type, paths, rel, user, rlog)
 
         for hook in self.before_build:
             hook(app, rel, rlog)

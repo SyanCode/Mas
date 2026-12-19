@@ -758,6 +758,19 @@ on the next one. Spreading requests means the app must not keep state in memory 
 (sessions, uploads, caches): use the database or Supabase storage. Static and PHP sites are
 served by nginx directly and need none of this.
 
+### Kept folders
+
+Each deploy starts from a fresh clone, and old releases are deleted after a while: files an app writes in its own
+folder (uploads in `public/uploads`, a SQLite database in `data/`, Django's `media/`) would be lost. **Kept folders**
+on the app's page lists the folders to keep, one per line. Each one lives in `<apps_dir>/<app>/shared/<folder>`
+and every new release gets a link to it, before the build; the first time, what the repository has at that place is
+its starting content. The folder belongs to the app's user (and nginx's group for static and PHP sites, which serve
+files from it); the folders above it are root's, so nothing the app writes can send the deploy elsewhere, and a
+repository whose folder leads outside the release (a link) is refused. Taking a folder off the list stops the
+linking at the next deploy and deletes nothing. Folders made by the build (`node_modules`, `.next`, `vendor`,
+`dist`…) cannot be kept. Kept folders are per server (copies on other servers of a cluster have their own) and
+are not part of Mas's backups.
+
 ### Scheduled jobs
 
 An app's page has **Scheduled jobs**: commands run on a schedule, like cron (`0 3 * * *`, `*/15 * * * *`,
@@ -1268,6 +1281,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **DNS without an app**: read and write A, AAAA, CNAME and TXT records on any connected zone from the API and MCP (`dns_zones`, `dns_records`, `set_dns_record`), `_dmarc` / `_domainkey` names from the server (`mas dns set`); TXT values kept side by side, one SPF / DMARC / DKIM per name, nothing deleted.
 - [x] **Other systems**: OpenRC (Alpine, Gentoo, Artix) besides systemd: services detected, driven and logged, `systemctl` commands of Mas translated to `rc-service` / `rc-update`, Alpine installer with `/etc/init.d/mas`; Node, Next.js and Python apps deployed there under `supervise-daemon`; checked end to end on a real Alpine (install, deployment of two instances, nginx) and on a Fedora with systemd (install, sandboxed deployment, backup and restore); the dashboard update, swap files and the Claude Code install run there without `systemd-run`; log formats in `conf.d/00-mas-maps.conf`, read before the sites on every conf.d layout; no `[::]` listen on a server without IPv6; Podman besides Docker (its Docker-compatible socket and CLI); listening ports read from `/proc/net` when `ss` is missing; HAProxy and Traefik routes (file provider and container labels) give their apps a domain; `mas platform`, `GET /api/platform` and a *This server* card on the Health page say what works on the machine and how to get the rest.
 - [x] **Security review (December 2026)**: an API token can no longer join a server to the cluster or copy an app to one (both send secrets), change the SMTP server or a site's notification targets, upload or restore a CMS backup, change build or start commands (they run with the app's variables) or create an app outside `/api/agent/apps`; build logs hide the app's variables; restored site rules and maintenance states are checked again before reaching nginx; webhooks never reach a private address nor follow a redirect; `X-Real-IP` is believed only from the web server's own connection; the SMTP password is dropped when the server changes; Supabase Studio and previews refuse networks wider than /8; root never follows a symbolic link planted in a container's folder (game plugins, mail filters, runner configuration); read-only accounts and read tokens see the environment of ready-made services as `NAME=***`; a range request that serves the whole shared file uses up a download. The robot only takes plain app and service ids; the compliance audit, uptime checks and the SEO audit never follow a link or redirect to a private address; the SXN Mail import only reads a poste.io container. The browser audit runs Chromium as `nobody`, sandboxed when the kernel allows it, and away from private addresses.
+- [x] **Kept folders**: uploads, SQLite databases and media survive deploys and the cleanup of old releases (per app, linked into each release, served by nginx through its owner check).
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 

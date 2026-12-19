@@ -2478,5 +2478,11 @@
   "exit code {n}": "código de salida {n}",
   "(no output)": "(sin salida)",
   "Also for pull requests opened by bots (Dependabot, Renovate)": "También para las pull requests abiertas por bots (Dependabot, Renovate)",
-  "their packages' install scripts run on this server, never with the variables": "los scripts de instalación de sus paquetes se ejecutan en este servidor, nunca con las variables"
+  "their packages' install scripts run on this server, never with the variables": "los scripts de instalación de sus paquetes se ejecutan en este servidor, nunca con las variables",
+  "Saved. No longer kept from the next deploy: {dirs} (their files stay in the app's shared folder).": "Guardado. Dejan de conservarse a partir del próximo despliegue: {dirs} (sus archivos quedan en la carpeta shared de la app).",
+  "Saved. Applied at the next deploy.": "Guardado. Se aplica en el próximo despliegue.",
+  "Kept folders": "Carpetas conservadas",
+  "Each deploy starts from a fresh copy of the repository: files the app writes (uploads, a SQLite database) are lost unless their folder is kept. A kept folder lives beside the releases and every release links to it; the first time, what the repository has there is its starting content.": "Cada despliegue parte de una copia nueva del repositorio: los archivos que escribe la app (subidas, una base SQLite) se pierden si su carpeta no se conserva. Una carpeta conservada vive junto a las versiones y cada versión se enlaza a ella; la primera vez, lo que el repositorio tiene allí es su contenido inicial.",
+  "created at the next deploy": "se crea en el próximo despliegue",
+  "One folder of the repository per line. Not backed up by Mas: copy them with your own backups.": "Una carpeta del repositorio por línea. Mas no hace copias de seguridad de ellas: inclúyelas en tus propias copias."
 }
