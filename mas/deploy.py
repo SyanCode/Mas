@@ -583,11 +583,13 @@ class Deployer:
             except (DeployError, GitHubError, EnvError, ActionError) as exc:
                 rlog.line(f"error: {exc}")
                 self.db.update_release(release_id, status="failed", error=str(exc)[:500], finished_at=_now())
+                self._drop_failed(app, release_id, rlog)
                 return False
             except Exception as exc:
                 log.exception("deployment %s failed", release_id)
                 rlog.line(f"unexpected error: {exc!r}")
                 self.db.update_release(release_id, status="failed", error=repr(exc)[:500], finished_at=_now())
+                self._drop_failed(app, release_id, rlog)
                 return False
             finally:
                 rlog.close()
@@ -607,6 +609,35 @@ class Deployer:
                 log.info("after-release hook of %s: %s", app["id"], exc)
 
     # -- helpers -------------------------------------------------------------
+
+    MIN_FREE = 1024 ** 3  # a clone, its node_modules and a build: under 1 GB free, a deploy would fill the disk
+
+    def _check_room(self, path: str) -> None:
+        """Refuse to start a build on an almost full disk: one that fills it halfway also breaks the live sites,
+        their logs and the database, where a clear refusal breaks nothing."""
+        try:
+            free = shutil.disk_usage(self._r(path)).free
+        except OSError:
+            return
+        if free < self.MIN_FREE:
+            raise DeployError(f"only {free // 1024 ** 2} MB free on the disk: free some space (Resources → Disk) "
+                              "before deploying, a build needs at least 1 GB")
+
+    def _drop_failed(self, app: dict, release_id: int, rlog: ReleaseLog) -> None:
+        """The folder of a failed build goes at once: it is never a rollback target, and a few failed builds of a
+        Node app would otherwise hold gigabytes until the next success."""
+        release = self.db.get_release(release_id) or {}
+        path = release.get("path")
+        if not path or release.get("trigger") == "rollback" or app.get("mode") != "managed":
+            return
+        if path == self.host.readlink(app_paths(self.config, app["id"]).current):
+            return
+        try:
+            self.host.remove(path)
+            self.db.update_release(release_id, path=None)
+            rlog.line("removed the folder of this failed build")
+        except OSError as exc:
+            rlog.line(f"could not remove the folder of this failed build: {exc}")
 
     def _r(self, path: str) -> str:
         return str(self.host.real(path))
@@ -1480,10 +1511,11 @@ class Deployer:
         """Keep the newest ``keep_releases`` release folders (and always ``current``)."""
         releases = [r for r in self.db.list_releases(app["id"], 500) if r["path"]]
         keep = {self.host.readlink(paths.current)}
-        for r in releases:  # newest first
+        for r in releases:  # newest first; a failed build is no rollback target and must not push one out
             if len(keep - {None}) >= self.config.keep_releases:
                 break
-            keep.add(r["path"])
+            if r["status"] != "failed":
+                keep.add(r["path"])
         for r in releases:
             if r["path"] in keep:
                 continue
@@ -1568,6 +1600,7 @@ class Deployer:
         if app["domain"]:
             self._prepare_domain(app, app_type, paths, first, rlog)
 
+        self._check_room(paths.releases)
         rlog.step("Cloning")
         tmp = f"{paths.releases}/.tmp-{release['id']}"
         self.host.remove(tmp)
@@ -1581,7 +1614,7 @@ class Deployer:
             self.db.update_release(release["id"], sha=sha)
         previous = self.host.readlink(paths.current)
         rel = f"{paths.releases}/{sha}"
-        if rel == previous:
+        if rel == previous or self.host.exists(rel):  # a kept release of this commit stays as it is: rollback target
             rel = f"{rel}-{release['id']}"
         self.host.remove(rel)
         self.host.rename(tmp, rel)

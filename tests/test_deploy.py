@@ -1413,3 +1413,32 @@ def test_releases_deployed_before_are_closed_once_at_startup(env):
     assert ["chown", "-h", f"{app_user('web')}:{app_user('web')}", str(rel)] in host.executed
     host.executed.clear()
     assert deployer.close_existing_releases() == 0 and host.executed == []  # once only
+
+
+def test_failed_builds_free_their_folder_and_keep_the_rollback_target(env):
+    host, db, config = env["host"], env["db"], env["config"]
+    first, _ = deploy_once(env, SHA1)
+    second, _ = deploy_once(env, SHA2)  # live; SHA1 is the rollback target (keep_releases=2)
+    env["health"]["ok"] = False
+    failed = [deploy_once(env, sha)[0] for sha in (SHA3, SHA1)]
+    releases = app_paths(config, "web").releases
+    for rid in failed:
+        assert db.get_release(rid)["status"] == "failed" and db.get_release(rid)["path"] is None
+    assert "removed the folder of this failed build" in env["deployer"].log_path("web", failed[0]).read_text()
+    assert host.exists(db.get_release(first)["path"])  # a failed rebuild of SHA1 did not take the kept SHA1 folder
+    env["health"]["ok"] = True
+    deploy_once(env, SHA3)
+    # the failed builds never counted: the previous good release stays to roll back to
+    assert sorted(host.listdir(releases)) == sorted([SHA2, SHA3])
+    assert db.get_release(second)["path"]
+
+
+def test_a_deploy_on_an_almost_full_disk_is_refused(env, monkeypatch):
+    import shutil as shutil_mod
+    from collections import namedtuple
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil_mod, "disk_usage", lambda p: usage(10 ** 10, 10 ** 10 - 300 * 1024 ** 2, 300 * 1024 ** 2))
+    rid, ok = deploy_once(env, SHA1)
+    assert not ok
+    assert "only 300 MB free" in env["db"].get_release(rid)["error"]
+    assert not any(c[0][:2] == ["git", "clone"] for c in env["calls"])  # nothing was written

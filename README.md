@@ -409,7 +409,9 @@ Every push to the branch then deploys automatically:
 6. `certbot certonly --nginx` if the domain has no certificate yet, then HTTPS vhost
 7. HTTP health check; **if it fails, the previous release is put back automatically**
 
-The last 5 releases are kept; **Rollback** puts any of them back in one click (`mas rollback <app>`).
+The last 5 good releases are kept; **Rollback** puts any of them back in one click (`mas rollback <app>`). A failed
+build never takes the place of one, its folder is removed at once, and a deploy is refused while less than 1 GB is
+free on the disk, before anything is written.
 
 **Another certificate authority.** Certificates come from Let's Encrypt unless `config.toml` names another ACME
 server: an internal step-ca, ZeroSSL, Buypass… With External Account Binding when the authority asks for it (the HMAC
