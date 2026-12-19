@@ -85,8 +85,8 @@ ACTIONS: dict[str, dict] = {
                                 "only. Alpine: apk upgrade every night (the stable branch only gets fixes). The "
                                 "server is never restarted by it."},
     "clock-ntp": {"label": "Keep the clock on time", "danger": False,
-                  "confirm": "Runs timedatectl set-ntp true: the time service of the system (systemd-timesyncd or "
-                             "chrony) starts now and at every boot."},
+                  "confirm": "Turns on the time service of the system (timedatectl set-ntp true; on OpenRC, chronyd "
+                             "or ntpd added to the default runlevel): it starts now and at every boot."},
     "apps-redeploy": {"label": "Deploy these apps again", "danger": False,
                       "confirm": "Each app is deployed again from its branch, one after the other, as with Deploy: "
                                  "it gets the settings of this version of Mas."},
@@ -400,6 +400,18 @@ class HealthFixer:
         return {"ok": ok, "output": tail(out) or ("done" if ok else "failed")}
 
     def _clock_ntp(self, _target: str) -> dict:
+        if self.host.init_system == "openrc":
+            from mas.health import openrc_time_service
+            running, service = openrc_time_service(self.host)
+            if running or service is None:
+                raise FixError("this problem is not reported anymore, or a time service must be installed first")
+            outputs = []
+            for argv in (["rc-update", "add", service, "default"], ["rc-service", service, "start"]):
+                ok, out = self._run(argv, timeout=60)
+                outputs.append(out)
+                if not ok:
+                    return {"ok": False, "output": "\n".join(o for o in outputs if o) or "failed"}
+            return {"ok": True, "output": f"{service} keeps the clock on time, now and at every boot"}
         ok, out = self._run(["timedatectl", "set-ntp", "true"], timeout=60)
         return {"ok": ok, "output": out or ("the clock is now kept on time" if ok else "failed")}
 

@@ -2365,7 +2365,6 @@
   "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https services of the default zone, kept after a reboot; ufw: allow 80/tcp and 443/tcp). Nothing else is opened.": "Mas lässt HTTP und HTTPS durch die Firewall (firewalld: die Dienste http und https der Standardzone, auch nach einem Neustart; ufw: allow 80/tcp und 443/tcp). Sonst wird nichts geöffnet.",
   "Install security updates automatically": "Sicherheitsupdates automatisch installieren",
   "Keep the clock on time": "Uhr synchron halten",
-  "Runs timedatectl set-ntp true: the time service of the system (systemd-timesyncd or chrony) starts now and at every boot.": "Führt timedatectl set-ntp true aus: der Zeitdienst des Systems (systemd-timesyncd oder chrony) startet jetzt und bei jedem Hochfahren.",
   "It is this site's table: use it": "Das ist die Tabelle dieser Website: verwenden",
   "Refuse root's password over SSH": "Root-Passwort über SSH ablehnen",
   "Mas writes PermitRootLogin prohibit-password in /etc/ssh/sshd_config.d/00-mas-root.conf and reloads sshd: root signs in with its SSH key only. Open sessions stay open. Check first that the key in /root/.ssh/authorized_keys is yours and on this computer. sshd checks the file first; nothing changes if it refuses it.": "Mas schreibt PermitRootLogin prohibit-password in /etc/ssh/sshd_config.d/00-mas-root.conf und lädt sshd neu: root meldet sich nur noch mit seinem SSH-Schlüssel an. Offene Sitzungen bleiben offen. Prüfen Sie vorher, dass der Schlüssel in /root/.ssh/authorized_keys Ihrer ist und auf diesem Computer liegt. sshd prüft die Datei zuerst: Lehnt er sie ab, ändert sich nichts.",
@@ -2496,5 +2495,6 @@
   "Mirror into it": "Hierhin spiegeln",
   "{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.": "{project} enthält bereits Code. Ab jetzt folgen seine Branches denen von GitHub; ein so ersetzter Branch behält seine GitLab-Version unter mas-kept/, und seine Tags bleiben, wie sie sind.",
   "Every copy of the current service key stops working now; the site gets the new one with a redeploy. Continue?": "Alle Kopien des aktuellen Service-Schlüssels funktionieren ab sofort nicht mehr; die Website erhält den neuen mit einem erneuten Deployment. Fortfahren?",
-  "New key": "Neuer Schlüssel"
+  "New key": "Neuer Schlüssel",
+  "Turns on the time service of the system (timedatectl set-ntp true; on OpenRC, chronyd or ntpd added to the default runlevel): it starts now and at every boot.": "Schaltet den Zeitdienst des Systems ein (timedatectl set-ntp true; unter OpenRC wird chronyd oder ntpd dem Standard-Runlevel hinzugefügt): Er startet jetzt und bei jedem Systemstart."
 }

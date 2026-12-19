@@ -1421,7 +1421,12 @@ def check_clock(host: Host) -> list[Check]:
     """A clock that nothing keeps on time drifts: two-factor codes stop matching, certificates and signed links
     look expired or not yet valid. Not in a container: the clock is the host's."""
     from mas.platform import detect_init
-    if in_container(host) or detect_init(host) != "systemd":
+    if in_container(host):
+        return []
+    init = detect_init(host)
+    if init == "openrc":
+        return _check_clock_openrc(host)
+    if init != "systemd":
         return []
     res = host.run(["timedatectl", "show"], timeout=10)
     if res is None or not res.ok:
@@ -1438,6 +1443,34 @@ def check_clock(host: Host) -> list[Check]:
                   "No time service is installed: the clock drifts, and two-factor codes, certificates and signed "
                   "links fail once it is off by a minute or more.",
                   "Install chrony or systemd-timesyncd, then: sudo timedatectl set-ntp true")]
+
+
+OPENRC_TIME_SERVICES = ("chronyd", "ntpd", "openntpd")  # chrony, busybox's ntpd (Alpine), OpenNTPD
+
+
+def openrc_time_service(host: Host) -> tuple[bool, str | None]:
+    """(a time service starts at boot, the one to turn on when none does) on OpenRC."""
+    res = host.run(["rc-update", "show", "default"], timeout=10)
+    if res is None or not res.ok:
+        return True, None  # unknown: nothing said
+    enabled = {line.split("|")[0].strip() for line in res.stdout.splitlines() if "|" in line}
+    if enabled & set(OPENRC_TIME_SERVICES):
+        return True, None
+    return False, next((s for s in OPENRC_TIME_SERVICES if host.exists(f"/etc/init.d/{s}")), None)
+
+
+def _check_clock_openrc(host: Host) -> list[Check]:
+    running, available = openrc_time_service(host)
+    if running:
+        return []
+    detail = ("No time service starts at boot: the clock drifts, and two-factor codes, certificates and signed "
+              "links fail once it is off by a minute or more.")
+    if available:
+        return [Check("warning", "platform", "The clock is not kept on time", detail,
+                      f"sudo rc-update add {available} default && sudo rc-service {available} start",
+                      action="clock-ntp", target="ntp")]
+    return [Check("warning", "platform", "The clock is not kept on time", detail,
+                  "sudo apk add chrony && sudo rc-update add chronyd default && sudo rc-service chronyd start")]
 
 
 def ssh_settings(host: Host) -> dict[str, str] | None:

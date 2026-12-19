@@ -2365,7 +2365,6 @@
   "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https services of the default zone, kept after a reboot; ufw: allow 80/tcp and 443/tcp). Nothing else is opened.": "Mas deja pasar HTTP y HTTPS por el cortafuegos (firewalld: los servicios http y https de la zona por defecto, conservados tras un reinicio; ufw: allow 80/tcp y 443/tcp). No se abre nada más.",
   "Install security updates automatically": "Instalar las actualizaciones de seguridad automáticamente",
   "Keep the clock on time": "Mantener el reloj en hora",
-  "Runs timedatectl set-ntp true: the time service of the system (systemd-timesyncd or chrony) starts now and at every boot.": "Ejecuta timedatectl set-ntp true: el servicio de hora del sistema (systemd-timesyncd o chrony) arranca ahora y en cada inicio.",
   "It is this site's table: use it": "Es la tabla de este sitio: usarla",
   "Refuse root's password over SSH": "Rechazar la contraseña de root por SSH",
   "Mas writes PermitRootLogin prohibit-password in /etc/ssh/sshd_config.d/00-mas-root.conf and reloads sshd: root signs in with its SSH key only. Open sessions stay open. Check first that the key in /root/.ssh/authorized_keys is yours and on this computer. sshd checks the file first; nothing changes if it refuses it.": "Mas escribe PermitRootLogin prohibit-password en /etc/ssh/sshd_config.d/00-mas-root.conf y recarga sshd: root solo entra con su clave SSH. Las sesiones abiertas siguen abiertas. Compruebe antes que la clave de /root/.ssh/authorized_keys es suya y está en este ordenador. sshd revisa el archivo primero: nada cambia si lo rechaza.",
@@ -2496,5 +2495,6 @@
   "Mirror into it": "Hacer el espejo aquí",
   "{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.": "{project} ya contiene código. A partir de ahora sus ramas siguen las de GitHub; una rama sustituida así conserva su versión de GitLab en mas-kept/, y sus etiquetas quedan como están.",
   "Every copy of the current service key stops working now; the site gets the new one with a redeploy. Continue?": "Todas las copias de la clave de servicio actual dejan de funcionar ahora; el sitio recibe la nueva con un redespliegue. ¿Continuar?",
-  "New key": "Nueva clave"
+  "New key": "Nueva clave",
+  "Turns on the time service of the system (timedatectl set-ntp true; on OpenRC, chronyd or ntpd added to the default runlevel): it starts now and at every boot.": "Activa el servicio de hora del sistema (timedatectl set-ntp true; en OpenRC, chronyd o ntpd añadido al nivel de ejecución por defecto): se inicia ahora y en cada arranque."
 }

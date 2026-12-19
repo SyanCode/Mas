@@ -401,6 +401,26 @@ def test_a_clock_nothing_keeps_on_time(env):
     assert check_clock(host) == []
 
 
+def test_a_clock_nothing_keeps_on_time_on_openrc(env):
+    from mas.health import check_clock
+    client, host, db, h = env
+    host.write_text("/sbin/openrc-run", "")
+    host.write_text("/etc/init.d/ntpd", "")  # busybox's, on Alpine
+    host._commands = {"rc-update show default": {"output": "   networking | default\n        crond | default\n"},
+                      "rc-update add ntpd default": {"returncode": 0}, "rc-service ntpd start": {"returncode": 0},
+                      **host._commands}
+    [c] = check_clock(host)
+    assert c.action == "clock-ntp" and c.fix == "sudo rc-update add ntpd default && sudo rc-service ntpd start"
+    assert fix(client, h, "clock-ntp", "ntp").json()["ok"]
+    assert ["rc-update", "add", "ntpd", "default"] in host.executed and ["rc-service", "ntpd", "start"] in host.executed
+    host._commands["rc-update show default"] = {"output": "   networking | default\n         ntpd | default\n"}
+    assert check_clock(host) == []
+    host._commands["rc-update show default"] = {"output": "   networking | default\n"}
+    host.remove("/etc/init.d/ntpd")
+    [c] = check_clock(host)
+    assert c.action is None and "apk add chrony" in c.fix  # nothing to turn on: install one first
+
+
 def test_root_signing_in_over_ssh_with_a_password(env):
     from mas.health import check_ssh
     client, host, db, h = env

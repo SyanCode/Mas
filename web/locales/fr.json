@@ -2369,7 +2369,6 @@
   "Mas lets HTTP and HTTPS through the firewall (firewalld: the http and https services of the default zone, kept after a reboot; ufw: allow 80/tcp and 443/tcp). Nothing else is opened.": "Mas laisse passer HTTP et HTTPS dans le pare-feu (firewalld : les services http et https de la zone par défaut, gardés après un redémarrage ; ufw : allow 80/tcp et 443/tcp). Rien d'autre n'est ouvert.",
   "Install security updates automatically": "Installer les mises à jour de sécurité automatiquement",
   "Keep the clock on time": "Garder l'horloge à l'heure",
-  "Runs timedatectl set-ntp true: the time service of the system (systemd-timesyncd or chrony) starts now and at every boot.": "Lance timedatectl set-ntp true : le service de temps du système (systemd-timesyncd ou chrony) démarre maintenant et à chaque démarrage.",
   "It is this site's table: use it": "C'est la table de ce site : l'utiliser",
   "Refuse root's password over SSH": "Refuser le mot de passe de root en SSH",
   "Mas writes PermitRootLogin prohibit-password in /etc/ssh/sshd_config.d/00-mas-root.conf and reloads sshd: root signs in with its SSH key only. Open sessions stay open. Check first that the key in /root/.ssh/authorized_keys is yours and on this computer. sshd checks the file first; nothing changes if it refuses it.": "Mas écrit PermitRootLogin prohibit-password dans /etc/ssh/sshd_config.d/00-mas-root.conf et recharge sshd : root se connecte uniquement avec sa clé SSH. Les sessions ouvertes restent ouvertes. Vérifiez d'abord que la clé de /root/.ssh/authorized_keys est la vôtre et qu'elle est sur cet ordinateur. sshd vérifie le fichier avant : rien ne change s'il le refuse.",
@@ -2500,5 +2499,6 @@
   "Mirror into it": "Y mettre le miroir",
   "{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.": "{project} contient déjà du code. Désormais ses branches suivent celles de GitHub ; une branche ainsi remplacée garde sa version GitLab sous mas-kept/, et ses tags restent tels quels.",
   "Every copy of the current service key stops working now; the site gets the new one with a redeploy. Continue?": "Toutes les copies de la clé de service actuelle cessent de fonctionner maintenant ; le site reçoit la nouvelle avec un redéploiement. Continuer ?",
-  "New key": "Nouvelle clé"
+  "New key": "Nouvelle clé",
+  "Turns on the time service of the system (timedatectl set-ntp true; on OpenRC, chronyd or ntpd added to the default runlevel): it starts now and at every boot.": "Active le service d'heure du système (timedatectl set-ntp true ; sous OpenRC, chronyd ou ntpd ajouté au niveau d'exécution par défaut) : il démarre maintenant et à chaque démarrage."
 }
