@@ -88,3 +88,13 @@ def test_https_for_an_unknown_name_shows_no_certificate(tmp_path):
     assert not d.ensure_default_tls()
     d, host = _deployer(tmp_path / "e", "# configuration file /etc/nginx/nginx.conf:\n" + site)
     assert d.ensure_default_tls()
+
+
+def test_security_headers_only_when_the_app_sends_none():
+    for https in (False, True):
+        text = templates.vhost("a", "a.test", "", https)
+        assert "add_header X-Content-Type-Options $mas_nosniff always;" in text
+        assert "add_header Referrer-Policy $mas_referrer_policy always;" in text
+    maps = templates.UPGRADE_MAP
+    assert "map $upstream_http_x_content_type_options $mas_nosniff" in maps
+    assert "map $upstream_http_referrer_policy $mas_referrer_policy" in maps

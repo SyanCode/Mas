@@ -1187,8 +1187,7 @@ class Deployer:
                 conflict = self.front.conflict(name)
             if conflict:
                 raise DeployError(f"{name} is already served by {conflict}")
-        if app_type in PROXY_TYPES:
-            self.apply_maps(rlog)
+        self.apply_maps(rlog)  # websocket map, log formats and the security header maps every vhost uses
         self._ensure_pages()
         body = self._vhost_body(app, app_type, paths, page)
         servers = self._upstream_servers(app)

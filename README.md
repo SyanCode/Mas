@@ -446,6 +446,9 @@ when the server changes. Unset, the file stays empty and Caddy is back to its ow
 Debian 12: a certificate from step-ca; with Pebble the account binding and the challenges pass, but Caddy 2.6 cannot
 read the date-form `Retry-After` of recent Pebble versions (newer Caddy versions can).
 
+**Security headers.** Apps deployed by Mas send `X-Content-Type-Options: nosniff` and a `Referrer-Policy` unless they
+set their own.
+
 **Unknown names on HTTPS.** A connection on port 443 for a name the server does not host (an IP scan) is refused
 without showing any site's certificate (`ssl_reject_handshake`, nginx 1.19.4 or newer), unless you already have a
 `default_server` on 443.

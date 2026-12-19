@@ -770,3 +770,7 @@ Found by an internal review and fixed:
     `ssl_reject_handshake on` (TLS alert "unrecognized name"), at startup. Only when nginx already listens on
     443, is 1.19.4 or newer, is not behind Caddy or Apache, and no other `default_server` exists on 443 (yours
     stays untouched). Checked on Debian 12 with `openssl s_client`.
+  - **Baseline security headers on deployed apps.** Every vhost Mas writes sends `X-Content-Type-Options: nosniff`
+    and `Referrer-Policy: strict-origin-when-cross-origin` when the app sends neither (nginx maps on
+    `$upstream_http_…`: an app's own value is kept, never doubled). The compliance audit no longer reports them
+    missing on apps deployed by Mas. Existing apps get them at their next deploy. Checked with nginx 1.31.

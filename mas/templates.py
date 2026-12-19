@@ -16,6 +16,16 @@ map $http_upgrade $mas_connection_upgrade {
     ''      close;
 }
 
+# Security headers of the apps: the app's own value wins (an empty value makes add_header send nothing).
+map $upstream_http_x_content_type_options $mas_nosniff {
+    default '';
+    ''      nosniff;
+}
+map $upstream_http_referrer_policy $mas_referrer_policy {
+    default '';
+    ''      strict-origin-when-cross-origin;
+}
+
 # Which backend answered each request of an app (the cluster map of Mas reads it).
 log_format mas_upstream '$msec $upstream_addr $upstream_status $request_time';
 
@@ -146,6 +156,9 @@ HTTP_SERVER = """server {
     server_tokens off;
     proxy_hide_header X-Powered-By;
     fastcgi_hide_header X-Powered-By;
+    # Baseline headers, only when the app sends none of its own (maps in 00-mas-maps.conf; an empty value is not sent).
+    add_header X-Content-Type-Options $mas_nosniff always;
+    add_header Referrer-Policy $mas_referrer_policy always;
     # mime.types of the distribution plus what it lacks (.mjs: JavaScript modules, refused as octet-stream)
     include /etc/nginx/mas-mime[.]types;
     # Text compressed the same way on every system (each distribution's nginx.conf sets gzip its own way, if at all).
@@ -182,6 +195,9 @@ server {
     server_tokens off;
     proxy_hide_header X-Powered-By;
     fastcgi_hide_header X-Powered-By;
+    # Baseline headers, only when the app sends none of its own (maps in 00-mas-maps.conf; an empty value is not sent).
+    add_header X-Content-Type-Options $mas_nosniff always;
+    add_header Referrer-Policy $mas_referrer_policy always;
     # mime.types of the distribution plus what it lacks (.mjs: JavaScript modules, refused as octet-stream)
     include /etc/nginx/mas-mime[.]types;
     # Text compressed the same way on every system (each distribution's nginx.conf sets gzip its own way, if at all).
