@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
+import threading
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -16,12 +19,69 @@ class EnvError(ValueError):
     pass
 
 
+_KEY_LOCK = threading.Lock()
+
+
 def load_fernet(host: Host, path: str) -> Fernet:
-    key = (host.read_text(path) or "").strip()
+    """The key that encrypts every secret Mas keeps. Made once, when the file does not exist; never replaced
+    because a read failed or the file is empty or damaged: that would make every stored secret unreadable."""
+    real = str(host.real(path))
+    with _KEY_LOCK:
+        try:
+            key = _read_key(real)
+        except FileNotFoundError:
+            key = _make_key(real)
+    try:
+        return Fernet(key.encode())
+    except ValueError as exc:
+        raise EnvError(f"the secret key in {path} is damaged; Mas does not replace it (put the right one back "
+                       "from a backup of Mas)") from exc
+
+
+def _read_key(real: str) -> str:
+    try:
+        fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise EnvError(f"cannot read the secret key {real}: {exc.strerror}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise EnvError(f"the secret key {real} is not a regular file")
+        key = os.read(fd, 4096).decode("ascii", "replace").strip()
+    finally:
+        os.close(fd)
     if not key:
-        key = Fernet.generate_key().decode()
-        host.write_text(path, key + "\n", mode=0o600)
-    return Fernet(key.encode())
+        raise EnvError(f"the secret key {real} is empty; Mas does not replace it (put the right one back from a "
+                       "backup of Mas)")
+    return key
+
+
+def _make_key(real: str) -> str:
+    """Written to a temporary file, flushed to disk, then linked to its name: the key file is never seen empty
+    or half written, and two processes making it at once keep the same key."""
+    folder = os.path.dirname(real) or "."
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    key = Fernet.generate_key().decode()
+    tmp = f"{real}.{os.getpid()}.{threading.get_ident()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, (key + "\n").encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.link(tmp, real)
+    except FileExistsError:
+        return _read_key(real)  # someone else made it first: theirs is the key
+    finally:
+        os.unlink(tmp)
+    dfd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+    return key
 
 
 def encrypt_env(fernet: Fernet, env: dict[str, str]) -> str:

@@ -67,3 +67,8 @@ def test_the_disk_is_measured_on_demand_by_a_person(tmp_path):
     assert client.get("/api/disk/usage", headers=bearer).status_code == 200
     assert client.get("/api/disk/usage", params={"refresh": 1}, headers=bearer).status_code == 403
     assert csrf
+    # a read-only account reads it too, and never starts one either
+    db.create_user("eve", auth.hash_password("correct horse battery"), role="viewer")
+    client.post("/api/login", json={"username": "eve", "password": "correct horse battery"})
+    assert client.get("/api/disk/usage").status_code == 200
+    assert client.get("/api/disk/usage", params={"refresh": 1}).status_code == 403

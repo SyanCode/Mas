@@ -9,6 +9,7 @@ back, otherwise nginx reloads. The certificate can be deleted too, when no other
 
 from __future__ import annotations
 
+import posixpath
 import re
 import time
 from pathlib import PurePosixPath
@@ -60,12 +61,31 @@ def check(host: Host, svc: Service) -> list[str]:
     return list(svc.nginx_files)
 
 
+# Other users of a certificate: the other web servers' sites (the Apache or Caddy front) and the services that
+# mount /etc/letsencrypt and pick theirs by host name (the mail server).
+CERT_USERS = ("/etc/nginx/**/*", "/etc/apache2/**/*", "/etc/httpd/**/*", "/etc/caddy/**/*",
+              "/srv/mas/stacks/*/docker-compose.yml", "/srv/mas/stacks/*/*.env", "/srv/mas/stacks/*/config/*.env")
+
+
 def certificates(host: Host, files: list[str]) -> list[str]:
-    """Certificates of these files that no other enabled site uses."""
+    """Certificates of these files that nothing else names: no other site of nginx, Apache or Caddy, no service."""
     names = {m for f in files for m in CERT_RE.findall(_read(host, f))}
-    others = [p for p in host.glob("/etc/nginx/sites-enabled/*") + host.glob("/etc/nginx/conf.d/*.conf") if p not in files]
-    used = {m for p in others for m in CERT_RE.findall(_read(host, p))}
-    return sorted(names - used)
+    if not names:
+        return []
+    skip = set(files)
+    for f in files:  # the file a removed link points to is this site too
+        if host.is_symlink(f):
+            target = host.readlink(f) or f
+            skip.add(posixpath.normpath(target if target.startswith("/") else f"{PurePosixPath(f).parent}/{target}"))
+    texts = []
+    for pattern in CERT_USERS:
+        for p in host.glob(pattern):
+            if p in skip or p.startswith(f"{REMOVED_DIR}/") or not host.is_file(p):
+                continue
+            texts.append(_read(host, p))
+    blob = "\n".join(texts)
+    return sorted(n for n in names
+                  if not re.search(rf"(?<![A-Za-z0-9.-]){re.escape(n)}(?![A-Za-z0-9-]|\.[A-Za-z0-9])", blob))
 
 
 def remove(host: Host, svc: Service, delete_certificate: bool = False) -> list[str]:
@@ -81,7 +101,10 @@ def remove(host: Host, svc: Service, delete_certificate: bool = False) -> list[s
             undo.append((path, target, None))
             done.append(f"disabled {path} (its file stays in {target})")
         else:
-            dest = f"{REMOVED_DIR}/{PurePosixPath(path).name}.{stamp}"
+            parent = PurePosixPath(path).parent.name  # sites-enabled/foo.conf and conf.d/foo.conf never meet
+            dest, n = f"{REMOVED_DIR}/{parent}__{PurePosixPath(path).name}.{stamp}", 1
+            while host.exists(dest) or host.is_symlink(dest):
+                dest, n = f"{REMOVED_DIR}/{parent}__{PurePosixPath(path).name}.{stamp}-{n}", n + 1
             host.makedirs(REMOVED_DIR)
             host.rename(path, dest)
             undo.append((path, None, dest))

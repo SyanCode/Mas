@@ -149,6 +149,8 @@ def test_claude_login_routes(env):
     client.post("/api/ai/claude-login/start", headers=csrf, json={"password": PASSWORD})
     r = client.post("/api/ai/claude-login/code", headers=csrf, json={"code": "GOOD-CODE#1234", "name": "Claude Pro"})
     assert r.status_code == 200 and r.json()["accounts"][0]["kind"] == "claude-code" and "sk-ant-oat" not in r.text
+    home = Path(client.app.state.claude_login.home)
+    assert not [p for p in home.rglob("*")]  # the login's home is thrown away with it
     assert not auth.api_token_allowed("/api/ai/claude-login/start")
 
 

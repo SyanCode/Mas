@@ -12,15 +12,22 @@ import re
 _DAY = re.compile(r"(\d{8})-\d{6}")
 
 
+def _stamp(name: str) -> re.Match | None:
+    """The last stamp of the name: the one Mas added. A name chosen by someone (``x20250101-000000-...``) may
+    hold another one before it."""
+    found = list(_DAY.finditer(name))
+    return found[-1] if found else None
+
+
 def to_prune(names: list[str], keep: int) -> list[str]:
     """The names to delete among backup names stamped ``YYYYmmdd-HHMMSS`` (any order)."""
     if keep <= 0:
         return []
-    stamped = sorted((n for n in names if _DAY.search(n)), key=lambda n: _DAY.search(n).group(0), reverse=True)
+    stamped = sorted((n for n in names if _stamp(n)), key=lambda n: _stamp(n).group(0), reverse=True)
     kept = set(stamped[:keep])
     days: list[str] = []
     for name in stamped:  # newest first: the first one seen for a day is that day's newest
-        day = _DAY.search(name).group(1)
+        day = _stamp(name).group(1)
         if day not in days:
             days.append(day)
             if len(days) <= keep:

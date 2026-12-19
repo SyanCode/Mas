@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import ipaddress
 import json
 import logging
 import os
 import re
+import socket
 import tempfile
 import threading
 import urllib.error
@@ -27,7 +29,7 @@ from urllib.parse import quote, urlsplit
 from mas import sealedfile
 from mas.db import Database
 from mas.envcrypt import EnvError
-from mas.notify import Notifier, internal_address
+from mas.notify import Notifier, _resolve
 
 log = logging.getLogger(__name__)
 
@@ -102,10 +104,52 @@ def sign_v4(method: str, url: str, headers: dict[str, str], payload_hash: str, a
             f"Signature={signature}")
 
 
+def _not_offsite(address: str) -> bool:
+    """This server or the cloud metadata service: a NAS on the LAN (10/8, 192.168/16) is a fine off-site copy."""
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0].strip("[]"))
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    elif ip.version == 6 and (ip in ipaddress.ip_network("64:ff9b::/96") or int(ip) >> 32 == 0):
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)  # NAT64 and IPv4-compatible forms reach the IPv4 inside
+    return (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast
+            or ip in ipaddress.ip_network("0.0.0.0/8"))
+
+
+class _CheckedHTTPS(http.client.HTTPSConnection):
+    """Checks the address really reached, right after the TCP connection and before TLS or any byte of the
+    request, not only the one the name gave when it was configured: a later DNS answer would otherwise send the
+    signed requests to 127.0.0.1 or the metadata service."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = self._checked
+
+    def _checked(self, address, *args, **kwargs):
+        sock = socket.create_connection(address, *args, **kwargs)
+        if self._tunnel_host:  # through a proxy, the proxy resolves the name
+            return sock
+        try:
+            peer = sock.getpeername()[0]
+        except (OSError, IndexError):
+            peer = ""
+        if _not_offsite(peer):
+            sock.close()
+            raise OSError(f"{self.host} now points to {peer}, this server or a link-local address")
+        return sock
+
+
+class _CheckedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_CheckedHTTPS, req, context=self._context)
+
+
 class Offsite:
     def __init__(self, db: Database, notifier: Notifier) -> None:
         self.db, self.notifier = db, notifier
-        self.opener = urllib.request.build_opener(_NoRedirect).open  # replaced in tests
+        self.opener = urllib.request.build_opener(_NoRedirect, _CheckedHTTPSHandler).open  # replaced in tests
         self.work_dir = WORK_DIR
         self._checking = threading.Lock()  # one read-back at a time: two would download the same copy twice
 
@@ -133,9 +177,13 @@ class Offsite:
             parts = urlsplit(endpoint)
             if parts.scheme != "https" or not parts.hostname or parts.path not in ("", "/") or parts.query:
                 raise OffsiteError("endpoint: an https:// address with no path (https://s3.fr-par.scw.cloud)")
-            near = internal_address(parts.hostname)
-            ip = ipaddress.ip_address(near) if near else None  # ::1 comes back as 0.0.0.1 (IPv4-compatible)
-            if ip and (ip.is_loopback or ip.is_link_local or ip in ipaddress.ip_network("0.0.0.0/8")):
+            try:
+                ipaddress.ip_address(parts.hostname.strip("[]"))
+                addresses = [parts.hostname]
+            except ValueError:
+                addresses = _resolve(parts.hostname)
+            near = next((a for a in addresses if _not_offsite(a)), None)  # every address, not only the first
+            if near:
                 # this server itself or the cloud metadata service is not an off-site copy (a NAS on the LAN is)
                 raise OffsiteError(f"endpoint: {parts.hostname} is this server or a link-local address ({near})")
             if not REGION_RE.fullmatch(region):

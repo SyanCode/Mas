@@ -17,7 +17,7 @@ class ReplacementError(Exception):
     pass
 
 
-REMOTE_RE = re.compile(r"^[A-Za-z0-9_.-]+@[A-Za-z0-9.-]+$")
+REMOTE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.-]*$")  # never an ssh option
 
 # Full Mas state plus nginx and TLS material. Paths are explicit to avoid
 # copying unrelated operating-system state or SSH credentials.

@@ -3,7 +3,8 @@
 A backup is ``/var/lib/mas/backups/stacks/<id>/<id>-<date>.tar.gz`` holding ``data/``. The service is
 stopped during the copy (a Minecraft world or a mailbox copied while written could not be restored),
 then started again; the nightly one runs between 3 and 5 a.m. (server time), at most once a day.
-Restoring puts the current data aside in ``data.before-restore`` first. Backups outlive the service:
+Restoring puts the current data aside in ``data.before-restore`` first (an older copy there is renamed with its date,
+never deleted). Backups outlive the service:
 removing it keeps them.
 """
 
@@ -180,7 +181,13 @@ class StackBackups:
                 self.stacks.compose(app, ["stop"], timeout=600)
             except StackError as exc:
                 log.info("stopping %s before the restore: %s", app_id, exc)
-            self.host.remove(aside)  # only the last one is kept
+            if self.host.exists(aside) or self.host.is_symlink(aside):
+                # an earlier restore's copy is kept under its own date, never deleted here
+                stamp = datetime.fromtimestamp(self.host.real(aside).lstat().st_mtime).strftime("%Y%m%d-%H%M%S")
+                older, n = f"{aside}-{stamp}", 1
+                while self.host.exists(older) or self.host.is_symlink(older):
+                    older, n = f"{aside}-{stamp}-{n}", n + 1
+                self.host.rename(aside, older)
             if self.host.exists(data):
                 self.host.rename(data, aside)
             try:

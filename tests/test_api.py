@@ -243,6 +243,11 @@ def test_maintenance_page_import_and_preview(env):
 def test_remove_the_site_of_a_stopped_service(env):
     client, db, _, host = env
     csrf = login(client)
+    token = auth.new_api_token()
+    db.create_api_token("ci", auth.hash_token(token), db.get_user("admin")["id"], "write", None)
+    denied = client.post("/api/services/shop.example.com/remove-site", json={"delete_certificate": True},
+                         headers={"Authorization": f"Bearer {token}"})
+    assert denied.status_code == 403  # certbot delete cannot be undone: never from a token
     assert client.get("/api/services/shop.example.com/remove-site").json()["possible"] is True
     running = client.get("/api/services/api.example.com/remove-site").json()
     assert running["possible"] is False and "stop it first" in running["reason"]

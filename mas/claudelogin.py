@@ -19,8 +19,8 @@ import struct
 import subprocess
 import termios
 import threading
+import tempfile
 import time
-from pathlib import Path
 
 from mas.host import Host
 
@@ -226,6 +226,8 @@ class ClaudeLogin:
             os.close(s["fd"])
         except OSError:
             pass
+        if s.get("home"):
+            shutil.rmtree(s["home"], ignore_errors=True)
 
     def _read(self, s: dict, until, timeout: float, view=clean) -> str | None:
         """Read the CLI's output until ``until(text)`` returns something, the CLI exits or the time is up."""
@@ -252,15 +254,19 @@ class ClaudeLogin:
             raise LoginError("Claude Code is not installed on this server")
         with self._lock:
             self._close()
-            Path(self.home).mkdir(parents=True, exist_ok=True)
+            # a fresh, private home for each login, thrown away with it: what the CLI saves there (its settings,
+            # maybe the credential) never stays on disk; what an earlier version left there goes too
+            shutil.rmtree(self.home, ignore_errors=True)
+            os.makedirs(self.home, mode=0o700, exist_ok=True)
+            home = tempfile.mkdtemp(prefix="login-", dir=self.home)
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 1000, 0, 0))  # wide: a long link never wraps
-            env = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": self.home, "TERM": "xterm",
+            env = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": home, "TERM": "xterm",
                    "BROWSER": "true", "NO_COLOR": "1", "CI": ""}
-            proc = subprocess.Popen([path, "setup-token"], stdin=slave, stdout=slave, stderr=slave, env=env, cwd=self.home,
+            proc = subprocess.Popen([path, "setup-token"], stdin=slave, stdout=slave, stderr=slave, env=env, cwd=home,
                                     start_new_session=True, close_fds=True)
             os.close(slave)
-            self._session = {"proc": proc, "fd": master, "buffer": b"", "started": time.monotonic()}
+            self._session = {"proc": proc, "fd": master, "buffer": b"", "started": time.monotonic(), "home": home}
             url = self._read(self._session, lambda text, final: (m := URL_RE.search(text)) and m.group(0), 25)
             if not url:
                 tail = clean(self._session["buffer"]).strip()[-300:]

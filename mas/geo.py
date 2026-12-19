@@ -11,7 +11,6 @@ import gzip
 import ipaddress
 import logging
 import os
-import shutil
 import tempfile
 import urllib.request
 from collections.abc import Callable
@@ -23,6 +22,7 @@ log = logging.getLogger(__name__)
 URL = "https://download.db-ip.com/free/dbip-country-lite-{month}.mmdb.gz"
 ATTRIBUTION = "IP Geolocation by DB-IP"
 MAX_DOWNLOAD = 80 * 1024 * 1024
+MAX_UNPACKED = 300 * 1024 * 1024
 
 
 class GeoError(Exception):
@@ -92,7 +92,12 @@ class Geo:
                 try:
                     self.downloader(URL.format(month=month), gz)
                     with gzip.open(gz, "rb") as src, out.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
+                        unpacked = 0
+                        while chunk := src.read(1 << 20):
+                            unpacked += len(chunk)
+                            if unpacked > MAX_UNPACKED:  # a compressed bomb would fill the disk of the database
+                                raise GeoError("the country database is too big once unpacked")
+                            dst.write(chunk)
                 except Exception as exc:  # noqa: BLE001 - try the previous month
                     last = exc
                     continue

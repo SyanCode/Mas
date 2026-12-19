@@ -70,6 +70,15 @@ def test_restore_keeps_the_current_data_aside(env):
     assert host.read_text("/srv/mas/stacks/mc/data.before-restore/world/level.dat") == "day 2, griefed"
     assert calls == [["stop"], ["up", "-d"]] and "data.before-restore" in out
 
+    # a second restore never deletes the first copy: it is renamed with its date
+    host.write_text("/srv/mas/stacks/mc/data/world/level.dat", "day 3")
+    backups.restore("mc", name)
+    assert host.read_text("/srv/mas/stacks/mc/data.before-restore/world/level.dat") == "day 3"
+    older = [p for p in host.real("/srv/mas/stacks/mc").iterdir() if p.name.startswith("data.before-restore-")]
+    assert len(older) == 1 and (older[0] / "world/level.dat").read_text() == "day 2, griefed"
+    backups.restore("mc", name)
+    assert len([p for p in host.real("/srv/mas/stacks/mc").iterdir() if p.name.startswith("data.before-restore")]) == 3
+
     for bad in ("../../etc/passwd", "other-20260101-000000.tar.gz", "mc-20260101-000000.tar.gz"):
         with pytest.raises(BackupError, match="unknown backup"):
             backups.restore("mc", bad)

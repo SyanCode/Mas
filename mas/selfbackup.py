@@ -5,7 +5,8 @@ snapshot taken with SQLite's backup API while Mas runs), ``files/<name>`` for ea
 ``secret.key`` and ``github-app.pem`` that exists, and ``manifest.json``. The archive contains the keys
 that decrypt the stored secrets: keep it off the server too (``mas backup --output``).
 
-Restoring puts the current files aside as ``<file>.before-restore`` first, and never writes outside the
+Restoring puts the current files aside as ``<file>.before-restore`` first (an older copy there is renamed
+with its date, never deleted), and never writes outside the
 paths of the configuration.
 """
 
@@ -252,7 +253,14 @@ def restore(config: Config, archive: str | Path) -> list[str]:
             dest_path = Path(dest)
             dest_path.parent.mkdir(parents=True, exist_ok=True)
             if dest_path.exists():
-                shutil.copy2(dest_path, f"{dest}.before-restore")
+                aside = Path(f"{dest}.before-restore")
+                if aside.exists() or aside.is_symlink():  # an earlier restore's copy: kept under its own date
+                    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(aside.lstat().st_mtime))
+                    older, n = Path(f"{aside}-{stamp}"), 1
+                    while older.exists() or older.is_symlink():
+                        older, n = Path(f"{aside}-{stamp}-{n}"), n + 1
+                    os.replace(aside, older)
+                shutil.copy2(dest_path, aside)
             staged = f"{dest}.restoring"
             shutil.copyfile(src, staged)
             os.chmod(staged, mode)

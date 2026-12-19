@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import server
 
-from mas.host import FixtureHost
+from mas.host import FixtureHost, Host
 from mas.models import Service, Status
 from mas.removesite import RemoveError, certificates, check, remove
 
@@ -58,3 +58,33 @@ def test_everything_back_when_nginx_refuses(host):
     with pytest.raises(RemoveError, match="nothing changed"):
         remove(host, svc([plain, "/etc/nginx/sites-enabled/map.example.com.conf"]))
     assert host.read_text(plain) == SITE and host.exists("/etc/nginx/sites-enabled/map.example.com.conf")
+
+
+def test_a_certificate_another_server_or_service_names_is_kept(host):
+    path = "/etc/nginx/sites-enabled/map.example.com.conf"
+    # the file a removed link points to is that site, not another user (on a real host: a real link)
+    real = Host(str(host.root))
+    real.remove(path)
+    real.symlink_atomic("../sites-available/map.example.com.conf", path)
+    assert certificates(real, [path]) == ["map.example.com"]
+    real.write_text("/etc/nginx/sites-available/other.conf", SITE.replace("server_name map", "server_name www"))
+    assert certificates(real, [path]) == []
+    real.remove("/etc/nginx/sites-available/other.conf")
+    host.write_text("/etc/apache2/sites-enabled/mas-front-map.conf",
+                    "SSLCertificateFile /etc/letsencrypt/live/map.example.com/fullchain.pem\n")
+    assert certificates(host, [path]) == []
+    host.remove("/etc/apache2/sites-enabled/mas-front-map.conf")
+    host.write_text("/srv/mas/stacks/mail/docker-compose.yml", "hostname: map.example.com\n")
+    assert certificates(host, [path]) == []
+    host.write_text("/srv/mas/stacks/mail/docker-compose.yml", "hostname: mail.map.example.com\n")
+    assert certificates(host, [path]) == ["map.example.com"]
+
+
+def test_two_files_with_one_name_never_meet_in_the_removed_folder(host):
+    a, b = "/etc/nginx/conf.d/map.conf", "/etc/nginx/sites-enabled/map.conf"
+    host.write_text(a, SITE)
+    host.write_text(b, SITE.replace("8100", "8101"))
+    host.symlinks.discard(b)
+    remove(host, svc([a, b]))
+    moved = host.glob("/etc/nginx/mas-removed/*")
+    assert len(moved) == 2 and sorted(host.read_text(m) for m in moved) == sorted([SITE, SITE.replace("8100", "8101")])

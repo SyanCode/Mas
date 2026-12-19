@@ -941,6 +941,8 @@ def create_app(
 
     @app.post("/api/services/{service_id}/remove-site")
     async def remove_site(service_id: str, body: RemoveSiteBody, s: SessionInfo = Depends(current_session)) -> dict:
+        if body.delete_certificate and s.token_id is not None:  # certbot delete cannot be undone: a person does it
+            raise HTTPException(403, "delete the certificate from the dashboard")
         svc = find_service(service_id)
         try:
             done = await asyncio.to_thread(removesite.remove, host, svc, body.delete_certificate)

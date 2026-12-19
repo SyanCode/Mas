@@ -671,3 +671,19 @@ Found by an internal review and fixed:
   - **Files root makes in an app's `.home` are given, never chowned by path**: the PHP sessions and temporary
     folders and `.mas-env.php` are created through descriptors opened without following links, then handed to
     the app's user with `fchown`, so a link or hard link the app leaves there never makes root change another file.
+  - **The secret key is never replaced**: `/etc/mas/secret.key` is made once, when it does not exist (written to a
+    temporary file, flushed to disk, then linked to its name, so it is never seen empty and two processes keep one
+    key). A key that cannot be read, is empty or damaged stops the operation with an error instead of being
+    replaced by a new one, which would have made every stored secret unreadable.
+  - **A restore never deletes the copy an earlier restore kept**: a service's `data.before-restore` and Mas's
+    `<file>.before-restore` are renamed with their date when a new restore needs the name.
+  - **Removing a site keeps a certificate anything else names**: Apache and Caddy sites, every nginx file and the
+    services that pick a certificate by host name (the mail server) count; an API token never deletes a certificate.
+    Two files with one name moved aside by the same removal no longer overwrite each other.
+  - **Off-site copies**: every address of the endpoint is checked when it is saved, and the address really reached
+    is checked again on each connection, before TLS: a later DNS answer cannot send the signed requests to this
+    server or the metadata service. A decrypted archive is always 0600 and never written through a hard link.
+  - **Smaller fixes**: backup rotation reads the date Mas added, not a date-like part of a service's name; a
+    read-only account no longer starts a full-disk `du`; `mas replace` refuses a remote that would be read as an
+    ssh option; the country database stops at 300 MiB once unpacked; the Claude Code sign-in runs in a private home
+    deleted when it ends.

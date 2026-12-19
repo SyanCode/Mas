@@ -13,6 +13,7 @@ import binascii
 import hashlib
 import io
 import os
+import stat
 import struct
 from pathlib import Path
 from typing import BinaryIO
@@ -60,7 +61,18 @@ def _aad(index: int, last: bool) -> bytes:
 
 
 def _private(path: Path) -> BinaryIO:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    """Writing over an existing file must not keep its mode (the plain database readable by all) nor write
+    through a hard link into another file."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)  # a FIFO never blocks
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            raise SealError(f"{path} is not a plain file of its own: choose a new file")
+        os.fchmod(fd, 0o600)
+        os.ftruncate(fd, 0)
+    except BaseException:
+        os.close(fd)
+        raise
     return os.fdopen(fd, "wb")
 
 

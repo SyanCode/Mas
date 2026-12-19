@@ -38,6 +38,11 @@ def test_backup_then_restore(cfg):
     assert Database(config.db_path).get_setting("hello") == "world"
     assert (tmp / "secret.key").read_text() == "key-1"
     assert (tmp / "secret.key.before-restore").read_text() == "key-2"
+    # a second restore keeps the first copy under its date instead of writing over it
+    (tmp / "secret.key").write_text("key-3")
+    selfbackup.restore(config, archive)
+    assert (tmp / "secret.key.before-restore").read_text() == "key-3"
+    assert [p.read_text() for p in tmp.glob("secret.key.before-restore-*")] == ["key-2"]
 
 
 def test_keeps_only_the_latest(cfg):

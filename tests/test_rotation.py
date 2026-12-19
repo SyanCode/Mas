@@ -22,6 +22,11 @@ def test_plain_nightly_rotation_keeps_the_last_n():
     assert to_prune(nights, 0) == [] and to_prune(["other.txt"], 1) == []
 
 
+def test_a_stamp_inside_the_service_name_is_not_read_as_the_date():
+    nights = [f"x20250101-000000-{d}.tar.gz" for d in (f"202612{d:02d}-030000" for d in range(1, 13))]
+    assert to_prune(nights, 7) == sorted(nights, reverse=True)[7:]  # the oldest go, never the newest
+
+
 def test_concurrent_rescans_share_one_scan(monkeypatch):
     from mas import state
     calls = []

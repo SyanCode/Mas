@@ -65,8 +65,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, deployer:
 
     @app.get("/api/disk/usage")
     async def disk_usage(refresh: bool = False, s=Depends(current_session)) -> dict:
-        if refresh and s.token_id is not None:  # du reads the whole disk: a person starts it
-            raise HTTPException(403, "measure the disk from the dashboard")
+        if refresh and (s.token_id is not None or s.role != "admin"):  # du reads the whole disk: an admin starts it
+            raise HTTPException(403, "an administrator measures the disk from the dashboard")
         try:
             return await asyncio.to_thread(disk.get, refresh) or {"tree": None}
         except RuntimeError as exc:

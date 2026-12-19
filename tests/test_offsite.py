@@ -501,3 +501,44 @@ def test_the_storage_test_says_what_a_stolen_key_could_do(tmp_path):
     client.post("/api/self-backup/remote/test", headers=h)
     client.put("/api/self-backup/remote", headers=h, json={**BODY, "bucket": "other-bucket"})
     assert client.get("/api/self-backup/remote").json()["protection"] is None  # another bucket: test again
+
+
+def test_a_decrypted_file_is_private_and_never_written_through_a_link(tmp_path):
+    import os
+    key = sealedfile.new_key()
+    src, enc, out = tmp_path / "a.tar.gz", tmp_path / "a.enc", tmp_path / "out.tar.gz"
+    src.write_bytes(b"secret database")
+    sealedfile.encrypt_file(src, enc, key)
+    out.write_text("old")
+    out.chmod(0o644)
+    sealedfile.decrypt_file(enc, out, key)
+    assert out.read_bytes() == b"secret database" and (out.stat().st_mode & 0o777) == 0o600
+    other = tmp_path / "other"
+    other.write_text("keep")
+    out.unlink()
+    os.link(other, out)
+    with pytest.raises(sealedfile.SealError, match="plain file of its own"):
+        sealedfile.decrypt_file(enc, out, key)
+    assert other.read_text() == "keep"
+
+
+def test_every_address_of_the_endpoint_is_checked_and_again_when_connecting(tmp_path, monkeypatch):
+    import socket
+    import threading
+    from mas import offsite as offsite_mod
+    client, db, sent, h = setup(tmp_path)
+    monkeypatch.setattr(offsite_mod, "_resolve", lambda name: ["10.0.0.5", "127.0.0.1"])
+    r = client.put("/api/self-backup/remote", headers=h, json={**BODY, "endpoint": "https://nas.example.com"})
+    assert r.status_code == 400 and "127.0.0.1" in r.text  # the second address counts too
+    assert offsite_mod._not_offsite("::ffff:169.254.169.254") and offsite_mod._not_offsite("::1")
+    assert not offsite_mod._not_offsite("10.0.0.5") and not offsite_mod._not_offsite("203.0.113.9")
+    # a name that later points to this server: the connection is refused before anything is sent
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    got = []
+    threading.Thread(target=lambda: got.append(server.accept()[0].recv(100)), daemon=True).start()
+    conn = offsite_mod._CheckedHTTPS("127.0.0.1", server.getsockname()[1], timeout=3)
+    with pytest.raises(OSError, match="this server or a link-local address"):
+        conn.request("PUT", "/bucket/x", body=b"signed")
+    server.close()
