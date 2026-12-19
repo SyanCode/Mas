@@ -31,6 +31,9 @@ PAGES = {
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
+        if self.path.startswith("/bounce?to="):  # an open redirect on the audited site itself
+            self.send_response(302); self.send_header("Location", self.path.split("=", 1)[1]); self.end_headers()
+            return
         if "gtag" in self.path:
             self.send_response(200); self.send_header("Content-Type", "text/javascript"); self.end_headers()
             self.wfile.write(b"window.gtagLoaded=true;")
@@ -56,7 +59,7 @@ def site():
 
 
 def run(port: int, path: str) -> dict:
-    audit = BrowserAudit(extra_args=[f"--host-resolver-rules=MAP www.googletagmanager.com 127.0.0.1:{port}"])
+    audit = BrowserAudit(pinned={"www.googletagmanager.com": ["127.0.0.1", port]})
     result = audit.run(f"http://127.0.0.1:{port}{path}")
     result["ids"] = {f["id"]: f["level"] for f in result["findings"]}
     return result
@@ -103,7 +106,12 @@ def test_the_visit_runs_as_nobody_and_cannot_reach_another_private_address(site)
     spy = HTTPServer(("127.0.0.1", 0), Spy)
     threading.Thread(target=spy.serve_forever, daemon=True).start()
     PAGES["/probe"] = (f'<!doctype html><html lang="en"><head><title>P</title></head><body><h1>P</h1>'
-                       f'<img alt="x" src="http://localhost:{spy.server_port}/secret"></body></html>')
+                       f'<img alt="x" src="http://localhost:{spy.server_port}/secret">'
+                       # a hop the browser's own request check never sees, and a WebSocket it never checks
+                       f'<img alt="y" src="/bounce?to=http://localhost:{spy.server_port}/redirected">'
+                       f'<script>try {{ new WebSocket("ws://localhost:{spy.server_port}/ws") }} catch (e) {{}}'
+                       f'fetch("http://[::ffff:7f00:1]:{spy.server_port}/mapped").catch(function(){{}})</script>'
+                       '</body></html>')
     try:
         run(site, "/probe")
     finally:

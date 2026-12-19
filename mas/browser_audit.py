@@ -125,13 +125,16 @@ def _guard(site_host: str):
 
 
 class BrowserAudit:
-    def __init__(self, executable: str | None = None, extra_args: list[str] | None = None) -> None:
+    def __init__(self, executable: str | None = None, extra_args: list[str] | None = None,
+                 pinned: dict[str, list] | None = None) -> None:
         self.executable = executable or find_chromium()
         self.extra_args = extra_args or []
+        self.pinned = {k: (v[0], int(v[1])) for k, v in (pinned or {}).items()}  # tests: name → (ip, port)
 
     # one clean visit; ``act`` may click something after the first settle
     def _visit(self, browser, url: str, act=None) -> tuple[dict, object]:
-        ctx = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US", ignore_https_errors=False)
+        ctx = browser.new_context(viewport={"width": 1280, "height": 900}, locale="en-US", ignore_https_errors=False,
+                                  service_workers="block")
         ctx.route("**/*", _guard(urlsplit(url).hostname or ""))
         page = ctx.new_page()
         requests: list[tuple[str, str, float]] = []
@@ -197,7 +200,8 @@ class BrowserAudit:
             package_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             env = {"HOME": home, "TMPDIR": home, "LANG": "C.UTF-8", "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                    "PYTHONPATH": package_dir}
-            job = json.dumps({"url": base_url, "executable": self.executable, "extra_args": self.extra_args})
+            job = json.dumps({"url": base_url, "executable": self.executable, "extra_args": self.extra_args,
+                              "pinned": self.pinned})
             res = subprocess.run([setpriv, f"--reuid={user.pw_uid}", f"--regid={user.pw_gid}", "--clear-groups", "--",
                                   sys.executable, "-m", "mas.browser_audit", job],
                                  capture_output=True, text=True, timeout=300, env=env, cwd=home)
@@ -207,22 +211,30 @@ class BrowserAudit:
             raise RuntimeError(f"browser audit failed: {(res.stderr or res.stdout).strip()[-500:]}")
         return json.loads(res.stdout.strip().splitlines()[-1])
 
-    def _launch(self, pw):
-        """With Chromium's sandbox when the kernel lets an unprivileged process use it, without otherwise."""
-        common = ["--disable-dev-shm-usage", *self.extra_args]
+    def _launch(self, pw, proxy_url: str | None = None):
+        """With Chromium's sandbox when the kernel lets an unprivileged process use it, without otherwise. Every
+        connection goes through the guard proxy (loopback included: Chromium skips the proxy for it otherwise);
+        QUIC and WebRTC, which a proxy does not carry, are off."""
+        common = ["--disable-dev-shm-usage", "--disable-quic",
+                  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                  "--webrtc-ip-handling-policy=disable_non_proxied_udp", *self.extra_args]
+        kw: dict = {"executable_path": self.executable, "headless": True}
+        if proxy_url:
+            kw["proxy"] = {"server": proxy_url, "bypass": "<-loopback>"}
         if os.geteuid() != 0:
             try:
-                return pw.chromium.launch(executable_path=self.executable, headless=True, args=common)
+                return pw.chromium.launch(args=common, **kw)
             except Exception as exc:  # noqa: BLE001 - no user namespaces: retry unsandboxed, still not root
                 log.info("Chromium sandbox unavailable (%s): running without it as an unprivileged user", exc)
-        return pw.chromium.launch(executable_path=self.executable, headless=True, args=["--no-sandbox", *common])
+        return pw.chromium.launch(args=["--no-sandbox", *common], **kw)
 
     def _run(self, base_url: str) -> dict:
         from playwright.sync_api import sync_playwright
         host = urlsplit(base_url).hostname or ""
         out: list[dict] = []
-        with sync_playwright() as pw:
-            browser = self._launch(pw)
+        from mas.guardproxy import GuardProxy
+        with GuardProxy(host, self.pinned) as proxy, sync_playwright() as pw:
+            browser = self._launch(pw, proxy.url)
             try:
                 first, ctx = self._visit(browser, base_url)
                 out += self._before_consent(base_url, host, first)
@@ -330,5 +342,5 @@ class BrowserAudit:
 
 if __name__ == "__main__":  # the unprivileged side of BrowserAudit.run: one job in, one JSON line out
     job = json.loads(sys.argv[1])
-    result = BrowserAudit(job["executable"], job["extra_args"])._run(job["url"])
+    result = BrowserAudit(job["executable"], job["extra_args"], job.get("pinned"))._run(job["url"])
     print(json.dumps(result))

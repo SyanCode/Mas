@@ -625,3 +625,15 @@ Found by an internal review and fixed:
     an image field only accepts an upload or what it already held, not a text typed in another field; links
     such as `/contact` in generated schemas are checked as links; undoing an image upload is refused while the
     image is used; a `mas.cms.json` with a value of the wrong type gives a clear error instead of a 500.
+  - **Images saved with a CMS page or entry** count against the same caps as the media library (images and MB per
+    folder, additions per day): a loop of draft saves can no longer bloat the repository's history.
+  - **Log files a user chose are read with care**: PM2 reports its log paths from a command run as the app's
+    user, so Mas reads them only when they are regular files of that user, never through a symbolic link (before,
+    a link to `/etc/mas/secret.key` showed the key in the service's logs). Every log file is opened without
+    following a final link.
+  - **Process command lines hide their secrets** (`--requirepass x`, `--token=x`, `-Dapp.password=x`) before any
+    page, read-only account, token or AI tool sees them.
+  - **The browser audit goes through a guard proxy**: Chromium connects only through a local proxy that resolves
+    each name once, checks the address and connects to that address. A redirect, a WebSocket or a name that
+    changes address (DNS rebinding) can no longer reach this server's services or the cloud metadata; QUIC,
+    WebRTC and service workers are off during the audit.

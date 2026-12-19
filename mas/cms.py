@@ -1016,8 +1016,36 @@ class CmsManager:
             return self._commit(gh, app, files, f"cms({page_id})", note, f"update {page['label']}", username, head,
                                 uploads)
 
+    def _media_room(self, gh: GitHubApp, app: dict, head: str, added: dict[str, bytes]) -> None:
+        """Every image added stays in the repository's history for good, even once deleted: a loop of additions
+        (a script, an agent, an author saving drafts) would bloat it forever, so each folder and the day are
+        capped, whether the image comes from the media library or from a page or entry saved with it."""
+        by_folder: dict[str, list[bytes]] = {}
+        for path, data in added.items():
+            by_folder.setdefault(str(PurePosixPath(path).parent), []).append(data)
+        for folder, datas in by_folder.items():
+            try:
+                present = gh.list_dir(app["installation_id"], app["repo"], folder, head)
+            except GitHubError:
+                present = []  # a folder not created yet
+            if len(present) + len(datas) > MEDIA_MAX_FILES or sum(int(f.get("size") or 0) for f in present) \
+                    + sum(len(d) for d in datas) > MEDIA_MAX_MB * 1024 * 1024:
+                raise CmsError(f"this image folder is full ({MEDIA_MAX_FILES} images or {MEDIA_MAX_MB} MB): "
+                               "delete unused images first")
+        day, key = time.strftime("%Y-%m-%d"), f"cms_media_adds:{app['id']}"
+        try:
+            count = json.loads(self.db.get_setting(key) or "{}")
+        except ValueError:
+            count = {}
+        n = count.get("n", 0) if isinstance(count, dict) and count.get("day") == day else 0
+        if n + len(added) > MEDIA_ADDS_PER_DAY:
+            raise CmsError(f"{MEDIA_ADDS_PER_DAY} images were added to this site today: try again tomorrow")
+        self.db.set_setting(key, json.dumps({"day": day, "n": n + len(added)}))
+
     def _commit(self, gh: GitHubApp, app: dict, files: dict[str, bytes | None], scope: str, note: str,
                 default: str, username: str, head: str, uploads: list[str]) -> dict:
+        if uploads:  # images sent with a page or an entry: the same caps as the media library
+            self._media_room(gh, app, head, {p: d for p, d in files.items() if d is not None and detect_image(d)})
         note = " ".join((note or "").split())[:100]
         message = f"{scope}: {note or default}\n\nEdited by {username} with Mas CMS."
         try:
@@ -1613,27 +1641,9 @@ class CmsManager:
             folders = self._media_dirs(schema)
             if folder not in folders:
                 raise CmsError("unknown image folder")
-            # every image added stays in the repository's history for good, even once deleted: a loop of
-            # additions (a script, an agent) would bloat it forever, so the folder and the day are capped
-            try:
-                present = gh.list_dir(app["installation_id"], app["repo"], folder, head)
-            except GitHubError:
-                present = []  # a folder not created yet
-            if len(present) >= MEDIA_MAX_FILES or \
-                    sum(int(f.get("size") or 0) for f in present) + len(data) > MEDIA_MAX_MB * 1024 * 1024:
-                raise CmsError(f"this image folder is full ({MEDIA_MAX_FILES} images or {MEDIA_MAX_MB} MB): "
-                               "delete unused images first")
-            day, key = time.strftime("%Y-%m-%d"), f"cms_media_adds:{app_id}"
-            try:
-                count = json.loads(self.db.get_setting(key) or "{}")
-            except ValueError:
-                count = {}
-            n = count.get("n", 0) if count.get("day") == day else 0
-            if n >= MEDIA_ADDS_PER_DAY:
-                raise CmsError(f"{MEDIA_ADDS_PER_DAY} images were added to this site today: try again tomorrow")
-            self.db.set_setting(key, json.dumps({"day": day, "n": n + 1}))
             stem = re.sub(r"[^a-z0-9]+", "-", PurePosixPath(name or "image").stem.lower()).strip("-")[:40] or "image"
             file = f"{stem}-{secrets.token_hex(3)}.{ext}"
+            self._media_room(gh, app, head, {f"{folder}/{file}": data})
             result = self._commit(gh, app, {f"{folder}/{file}": data}, "cms(media)", "", f"add {file}", username, head, [])
             return {"value": f"{folders[folder]}/{file}", "name": file, **result}
 

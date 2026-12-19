@@ -182,10 +182,20 @@ class Host:
         except OSError:
             return None
 
-    def tail(self, path: str, lines: int, chunk: int = 64 * 1024) -> list[str] | None:
-        """Last ``lines`` lines of a file, reading backwards from the end."""
+    def tail(self, path: str, lines: int, chunk: int = 64 * 1024, owner: int | None = None) -> list[str] | None:
+        """Last ``lines`` lines of a regular file, reading backwards from the end. Never through a symbolic link
+        (the last part of the path); with ``owner``, only a file that user owns, with no other hard link: a path
+        a user chose (a PM2 log) must not make root read /etc/shadow or the secret key."""
         try:
-            with open(self.real(path), "rb") as fh:
+            fd = os.open(self.real(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            return None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or (owner is not None and (st.st_uid != owner or st.st_nlink != 1)):
+                os.close(fd)
+                return None
+            with os.fdopen(fd, "rb") as fh:
                 fh.seek(0, os.SEEK_END)
                 end = pos = fh.tell()
                 data = b""

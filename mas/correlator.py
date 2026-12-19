@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
+from mas.redact import hide_argv
 from mas.collectors import (
     ScanContext,
     docker,
@@ -243,7 +244,7 @@ class Correlator:
         svc = Service(
             id=sid, name=name, manager=b.manager, path=b.path, port=b.port, pid=b.pid,
             user=b.user, status=b.status, unit=b.unit, container_id=b.container_id,
-            cmdline=" ".join(b.cmdline) or None, log_paths=list(b.log_paths), **extra,
+            cmdline=hide_argv(b.cmdline) or None, log_paths=list(b.log_paths), **extra,
         )
         svc.type = detect_type(self.host, b.path, proxy=True, cmdline=b.cmdline)
         return svc

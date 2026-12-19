@@ -33,11 +33,12 @@ def _journal(host: Host, unit: str | None, lines: int) -> LogSource:
     return LogSource(f"journalctl -u {unit}", res.stdout.splitlines()[-lines:])
 
 
-def _files(host: Host, paths: list[str], lines: int) -> list[LogSource]:
+def _files(host: Host, paths: list[str], lines: int, owner: int | None = None) -> list[LogSource]:
     out = []
     for path in paths:
-        content = host.tail(path, lines)
-        out.append(LogSource(path, content or [], None if content is not None else "cannot read file"))
+        content = host.tail(path, lines, owner=owner)
+        out.append(LogSource(path, content or [], None if content is not None else
+                             "cannot read file" if owner is None else "cannot read file (not a file of the app's user)"))
     return out
 
 
@@ -72,9 +73,10 @@ def get_logs(host: Host, svc: Service, lines: int = 200) -> list[LogSource]:
         return [LogSource(f"/var/log/messages ({name})", matched, None if content else "no log file found")]
 
     if svc.manager == Manager.PM2:
-        if svc.log_paths:
-            return _files(host, svc.log_paths, lines)
         user = next((u for u in load_users(host).values() if u.name == svc.user), None)
+        if svc.log_paths:
+            # the paths come from `pm2 jlist`, run as the app's user: only that user's own files are read
+            return _files(host, svc.log_paths, lines, owner=user.uid if user else -1)
         if not user or not svc.unit or not PM2_NAME_RE.fullmatch(svc.unit):
             return [LogSource("pm2", error="pm2 app unknown")]
         argv = pm2_command(host, user, ["logs", svc.unit, "--nostream", "--lines", str(lines)])

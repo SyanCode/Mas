@@ -173,3 +173,16 @@ def test_media_library_is_capped_by_size_and_per_day(env, monkeypatch):
     monkeypatch.setattr(cms_mod, "MEDIA_MAX_MB", 500)
     monkeypatch.setattr(cms_mod, "MEDIA_MAX_FILES", 2)  # no sizes known (GitLab): the count still bounds it
     assert client.post(url, content=PNG, headers=h).status_code == 400
+
+
+def test_images_saved_with_an_entry_count_against_the_same_caps(env, monkeypatch):
+    from mas import cms as cms_mod
+    client, db, gh, h = with_drafts(env)
+    monkeypatch.setattr(cms_mod, "MEDIA_ADDS_PER_DAY", 1)
+    codes = []
+    for n in range(2):
+        upload = client.post("/api/cms/sites/site/uploads?name=cover.png", content=PNG, headers=h).json()["value"]
+        r = client.post(BASE, json={"values": {"title": f"Post {n}", "cover": upload}, "status": "draft"}, headers=h)
+        codes.append(r.status_code)
+    assert codes == [200, 400]
+    assert sum(1 for p in gh.files if p.startswith("public/uploads/")) == 1

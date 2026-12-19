@@ -46,3 +46,27 @@ def _harmless(value: str) -> bool:
     return (v.startswith(("$", "{{", "%", "<", "process.env", "env(", "getenv", "os.environ"))
             or v.lower() in {"changeme", "password", "secret", "your-secret", "xxxx", "none", "null", "true", "false"}
             or v == MARKER or set(v) <= set("x*.-_ ") or " " in v)  # a sentence ("Forgot your password?")
+
+
+_FLAG_NAME = r"(?:" + _NAME + r"|[\w.-]*(?:requirepass|masterauth|credentials?)[\w.-]*)"
+_FLAG_EQ = re.compile(r"^(-{1,2}(?:D)?" + _FLAG_NAME + r"[=:])(.+)$", re.I)
+_FLAG_ALONE = re.compile(r"^-{1,2}" + _FLAG_NAME + r"$", re.I)
+
+
+def hide_argv(argv: list[str]) -> str:
+    """A process's command line, shown to people and tools that may only read: ``--password x``,
+    ``--token=x``, ``-Dapp.secret=x`` and the usual shapes lose their value."""
+    out: list[str] = []
+    masked_next = False
+    for arg in argv:
+        if masked_next:
+            out.append(MARKER)
+            masked_next = False
+            continue
+        m = _FLAG_EQ.match(arg)
+        if m and not _harmless(m.group(2)):
+            out.append(m.group(1) + MARKER)
+            continue
+        masked_next = bool(_FLAG_ALONE.match(arg))
+        out.append(arg)
+    return hide(" ".join(out))
