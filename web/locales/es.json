@@ -588,7 +588,6 @@
   "Renew through nginx": "Renovar con nginx",
   "The renewal file is backed up, switched to the nginx method (no more nginx stop), then a test renewal checks it; it is restored if the test fails.": "Se guarda una copia del archivo de renovación, se cambia al método nginx (sin detener nginx) y una renovación de prueba lo comprueba; se restaura si la prueba falla.",
   "Turn on automatic renewal": "Activar la renovación automática",
-  "Runs systemctl enable --now certbot.timer.": "Ejecuta systemctl enable --now certbot.timer.",
   "Restart nginx under systemd": "Reiniciar nginx con systemd",
   "Every site is down for about a second while the stray nginx is stopped and systemd starts it again.": "Todos los sitios se cortan durante un segundo mientras se detiene el nginx suelto y systemd lo vuelve a arrancar.",
   "Delete the {n} unused certificates": "Eliminar los {n} certificados sin usar",
@@ -2429,5 +2428,8 @@
   "Replace the key": "Reemplazar la clave",
   "Password changed. Other sessions and the API tokens of your account were signed out.": "Contraseña cambiada. Las demás sesiones y los tokens de API de tu cuenta se han cerrado.",
   "Remove these old copies": "Eliminar estas copias antiguas",
-  "The copies listed (data an earlier restore replaced, over 30 days old) are deleted for good. The latest copy of each service and every backup stay.": "Las copias listadas (datos que una restauración reemplazó, de más de 30 días) se eliminan definitivamente. La última copia de cada servicio y todas las copias de seguridad se conservan."
+  "The copies listed (data an earlier restore replaced, over 30 days old) are deleted for good. The latest copy of each service and every backup stay.": "Las copias listadas (datos que una restauración reemplazó, de más de 30 días) se eliminan definitivamente. La última copia de cada servicio y todas las copias de seguridad se conservan.",
+  "Reload after each renewal": "Recargar tras cada renovación",
+  "Adds a certbot hook that reloads nginx (or Apache) after each renewal, so the new certificate is served at once.": "Añade un hook de certbot que recarga nginx (o Apache) tras cada renovación: el nuevo certificado se sirve de inmediato.",
+  "Runs systemctl enable --now on the renewal timer of certbot.": "Ejecuta systemctl enable --now sobre el temporizador de renovación de certbot."
 }

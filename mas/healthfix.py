@@ -30,7 +30,10 @@ ACTIONS: dict[str, dict] = {
                       "confirm": "The renewal file is backed up, switched to the nginx method (no more nginx "
                                  "stop), then a test renewal checks it; it is restored if the test fails."},
     "certbot-timer": {"label": "Turn on automatic renewal", "danger": False,
-                      "confirm": "Runs systemctl enable --now certbot.timer."},
+                      "confirm": "Runs systemctl enable --now on the renewal timer of certbot."},
+    "renewal-hook": {"label": "Reload after each renewal", "danger": False,
+                     "confirm": "Adds a certbot hook that reloads nginx (or Apache) after each renewal, so the new "
+                                "certificate is served at once."},
     "nginx-systemd": {"label": "Restart nginx under systemd", "danger": True,
                       "confirm": "Every site is down for about a second while the stray nginx is stopped and "
                                  "systemd starts it again."},
@@ -382,9 +385,16 @@ class HealthFixer:
         return {"ok": True, "output": f"{size // 1024} GB of swap on {SWAP_FILE}, used only when the memory is full"
                                       f"\n\n{tail(out, 1500)}"}
 
-    def _certbot_timer(self, _target: str) -> dict:
-        ok, out = self._run(["systemctl", "enable", "--now", "certbot.timer"])
-        return {"ok": ok, "output": out or "certbot.timer enabled and started"}
+    def _renewal_hook(self, _target: str) -> dict:
+        from mas import renewal
+        done = renewal.ensure(self.host)
+        return {"ok": self.host.exists(renewal.HOOK), "output": "\n".join(done) or f"{renewal.HOOK} is in place"}
+
+    def _certbot_timer(self, target: str) -> dict:
+        from mas.renewal import TIMERS
+        unit = target if target in TIMERS else "certbot.timer"
+        ok, out = self._run(["systemctl", "enable", "--now", unit])
+        return {"ok": ok, "output": out or f"{unit} enabled and started"}
 
     def _stray_nginx(self) -> list[int]:
         """The host's own nginx run by root and its workers: never an nginx inside a container (another pid

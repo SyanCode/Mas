@@ -726,3 +726,8 @@ Found by an internal review and fixed:
     container; the earlier script is now read and its copy written without following any link below the mounted
     folder, and the copy is root's alone (0600). A script swapped for a link to `/etc/shadow` between the checks and
     the copy no longer brings that file into the mailbox, and no write goes through a planted link.
+  - **Certificates renewed on every system, and served once renewed.** Where the distribution ships no running
+    renewal timer (Fedora, RHEL, Arch leave `certbot-renew.timer` off; openSUSE and Alpine have none), certificates
+    expired after 90 days; Mas now turns the timer on or renews itself, and a deploy hook reloads the web server
+    after each renewal (certbot alone left nginx serving the old certificate). The hook is a fixed script written by
+    Mas, mode 0755 in root's `/etc/letsencrypt`.

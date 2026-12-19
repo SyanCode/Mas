@@ -422,6 +422,15 @@ acme_eab_kid = "kid-from-the-provider"
 acme_eab_hmac_key = "hmac-from-the-provider"
 ```
 
+**Renewals on every system.** Debian and Ubuntu renew with `certbot.timer`; Fedora, RHEL and Arch ship
+`certbot-renew.timer` but leave it off (or not started until the next boot): Mas turns it on with the first certificate.
+openSUSE and Alpine ship no renewal at all: there Mas runs `certbot renew` itself twice a day (through `systemd-run`
+on systemd) and the Health page reports a failed run. On every system a certbot deploy hook
+(`/etc/letsencrypt/renewal-hooks/deploy/50-mas-reload`) reloads nginx, Apache or httpd after a renewal, with
+systemd or OpenRC: certbot itself reloads nothing once the new certificate is written, so nginx kept serving the old
+one. Checked on Debian 12 and Alpine (the hook reloads nginx), Fedora 41 (the timer found, started, the warning gone)
+and Alpine (Mas's own run, its failure reported).
+
 Renewals go back to the same server (certbot keeps it in the renewal file), and the Health page's renewal test asks
 that server too (`certbot renew --dry-run` alone would ask Let's Encrypt's test server). Checked on Debian 12 through nginx with step-ca
 (a certificate obtained, then the Health page's renewal test passing) and with Pebble, the test server of Let's
@@ -937,7 +946,8 @@ SSH are left alone.
 | Expired / expiring certificates | renewal is failing somewhere |
 | Certificates used by no enabled vhost | leftovers that make `certbot renew` fail |
 | `standalone` renewals with `systemctl stop nginx` hooks | every renewal takes all sites down, and may leave nginx stopped |
-| Missing webroot, inactive `certbot.timer` | renewals cannot succeed |
+| Missing webroot, inactive `certbot.timer` / `certbot-renew.timer` | renewals cannot succeed |
+| No reload hook after a renewal; Mas's own renewal failing (systems with no timer) | nginx serves the old certificate until it expires; the certificates are not renewed |
 | nginx running outside systemd | `systemctl reload` does nothing, restarts fail with "address already in use" |
 | vhost pointing to a missing certificate, `nginx -t` failing | the next reload breaks every site |
 | Domains not resolving, or resolving to another server | site moved elsewhere: its vhost/certificate here are dead weight |

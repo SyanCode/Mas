@@ -38,7 +38,7 @@ from mas import csp as csp_mod
 from mas.compliance import Compliance
 from mas import profile as profile_mod
 from mas.autopilot import Autopilot
-from mas import selfbackup
+from mas import renewal, selfbackup
 from mas.envcrypt import EnvError
 from mas.offsite import Offsite, OffsiteError
 from mas.hostalerts import HostAlerts, device_key, known_device
@@ -304,6 +304,10 @@ def create_app(
                 await asyncio.to_thread(shares_mod.sweep, db)
             except Exception:
                 log.exception("shares sweep failed")
+            try:  # certificates renewed where the system has no timer, and served once renewed (mas.renewal)
+                await asyncio.to_thread(renewal.tick, db, host)
+            except Exception:
+                log.exception("certificate renewal failed")
             try:  # Mas's own backup, once a night
                 made = await asyncio.to_thread(selfbackup.nightly, db, config)
                 if made:

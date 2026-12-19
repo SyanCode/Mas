@@ -155,12 +155,32 @@ def check_certificates(host: Host, sites: list[NginxSite], lineages: list[Lineag
                                         f"{path.strip()} does not exist; the HTTP challenge will fail."))
 
     if lineages:
-        res = host.run(["systemctl", "is-active", "certbot.timer"])
+        from mas import renewal
+        unit = renewal.timer(host)
+        res = host.run(["systemctl", "is-active", unit]) if unit else None
         if res is not None and res.stdout.strip() not in ("active", ""):
-            checks.append(Check("warning", "certificates", "certbot.timer is not active",
+            checks.append(Check("warning", "certificates", f"{unit} is not active",
                                 "Certificates are not renewed automatically.",
-                                "sudo systemctl enable --now certbot.timer", "certbot-timer", "certbot.timer"))
+                                f"sudo systemctl enable --now {unit}", "certbot-timer", unit))
+        if not host.exists(renewal.HOOK):
+            checks.append(Check("warning", "certificates", "nginx is not reloaded after a renewal",
+                                "certbot writes a renewed certificate but reloads nothing: nginx keeps serving the old "
+                                "one until something else reloads it. Mas adds a hook that does it by itself while it "
+                                "runs; one click adds it now.", None, "renewal-hook", "certbot"))
     return checks
+
+
+def check_renewal(host: Host, db) -> list[Check]:
+    """Where no distribution timer exists, Mas renews: its last run must have worked."""
+    from mas import renewal
+    if renewal.timer(host) or not renewal.has_certificates(host):
+        return []
+    failed = db.get_setting(renewal.FAILED)
+    if failed:
+        return [Check("error", "certificates", "The automatic renewal failed",
+                      f"Mas runs certbot renew twice a day here (this system ships no renewal timer); the last run "
+                      f"failed: {failed}", "sudo certbot renew")]
+    return []
 
 
 def check_nginx(host: Host, sites: list[NginxSite], sockets: list[ListeningSocket], front: dict | None = None) -> list[Check]:
@@ -832,7 +852,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     checks += check_ssh(host, sockets) + check_disk(host) + check_restore_copies(host, ctx.config)
     if db is not None:
         from mas.depaudit import checks_from
-        checks += check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)
+        checks += check_renewal(host, db) + check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)
     if dns:
         names = {n for s in sites for n in s.names} | {d for lin in lineages for d in lin.domains}
         checks += check_dns(names, public_ip or ctx.config.public_ip)

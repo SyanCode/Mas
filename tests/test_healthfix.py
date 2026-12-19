@@ -33,6 +33,7 @@ def env(tmp_path):
     lineage("mail.example.com", "authenticator = standalone\npre_hook = systemctl stop nginx\n"
                                 "post_hook = systemctl start nginx\nfullchain = x\n", now + timedelta(days=70))
     host.write_text("/etc/letsencrypt/renewal/gone.example.com.conf", "authenticator = nginx\n")
+    host.write_text("/lib/systemd/system/certbot.timer", "[Timer]\n")  # Debian's
     host._commands = {"nginx -t": {"returncode": 0}, "systemctl is-active certbot.timer": {"output": "inactive\n"},
                       **host._commands}
     db = Database(tmp_path / "mas.db")
@@ -53,7 +54,7 @@ def test_checks_carry_their_fix(env):
     unused = next(c for c in checks if c["title"] == "old.example.com: not used by any enabled site")
     assert unused["action"]["id"] == "cert-delete" and unused["target"] == "old.example.com"
     assert unused["action"]["danger"] and unused["action"]["label"] == "Delete the certificate"
-    assert {"cert-delete", "cert-retire", "renewal-nginx", "certbot-timer"} <= {
+    assert {"cert-delete", "cert-retire", "renewal-nginx", "certbot-timer", "renewal-hook"} <= {
         c["action"]["id"] for c in checks if c["action"]}
 
 
@@ -478,3 +479,51 @@ def test_a_renewal_test_asks_the_authority_that_gave_the_certificate(tmp_path):
     assert "--server" not in fixer._dry_run("a.example.com")  # --dry-run alone: Let's Encrypt's test server
     argv = fixer._dry_run("b.example.com")
     assert argv[-2:] == ["--server", "https://ca.internal.example/acme/acme/directory"]
+
+
+def test_renewal_hook_and_the_timer_of_each_distribution(env):
+    from mas import renewal
+    client, host, db, h = env
+    # the hook that reloads nginx after a renewal: reported, then added in one click
+    assert fix(client, h, "renewal-hook", "certbot").json()["ok"]
+    hook = host.read_text(renewal.HOOK)
+    assert "systemctl reload" in hook and "rc-service" in hook and hook.startswith("#!/bin/sh")
+    assert oct(host.real(renewal.HOOK).stat().st_mode & 0o777) == "0o755"
+    titles = [c["title"] for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]]
+    assert "nginx is not reloaded after a renewal" not in titles
+    # Fedora, RHEL, Arch: certbot-renew.timer, off by default: the check names it, the fix turns it on
+    host.remove("/lib/systemd/system/certbot.timer")
+    host.write_text("/usr/lib/systemd/system/certbot-renew.timer", "[Timer]\n")
+    host._commands["systemctl is-active certbot-renew.timer"] = {"output": "inactive\n"}
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    timer = next(c for c in checks if c["action"] and c["action"]["id"] == "certbot-timer")
+    assert timer["title"] == "certbot-renew.timer is not active" and timer["target"] == "certbot-renew.timer"
+    host._commands["systemctl enable --now certbot-renew.timer"] = {"returncode": 0}
+    assert fix(client, h, "certbot-timer", "certbot-renew.timer").json()["ok"]
+    assert ["systemctl", "enable", "--now", "certbot-renew.timer"] in host.executed
+
+
+def test_without_a_timer_mas_renews_twice_a_day(env):
+    from mas import renewal
+    client, host, db, h = env
+    host.remove("/lib/systemd/system/certbot.timer")  # openSUSE, or Alpine with OpenRC: nothing renews
+    host._commands["certbot renew --non-interactive --quiet"] = {"returncode": 1, "stderr": "rate limited"}
+    assert renewal.tick(db, host, now=1_000_000) == {"ok": False, "detail": "rate limited"}
+    assert host.exists(renewal.HOOK)  # and the hook is in place
+    assert renewal.tick(db, host, now=1_000_000 + 3600) is None  # not again within 12 hours
+    checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
+    failed = next(c for c in checks if c["title"] == "The automatic renewal failed")
+    assert failed["level"] == "error" and "rate limited" in failed["detail"]
+    host._commands["certbot renew --non-interactive --quiet"] = {"returncode": 0}
+    assert renewal.tick(db, host, now=1_000_000 + renewal.EVERY) == {"ok": True}
+    titles = [c["title"] for c in client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]]
+    assert "The automatic renewal failed" not in titles
+    # a distribution timer: Mas leaves the renewals to it
+    host.write_text("/lib/systemd/system/certbot.timer", "[Timer]\n")
+    host._commands["systemctl is-enabled certbot.timer"] = {"output": "enabled\n"}
+    host._commands["systemctl is-active certbot.timer"] = {"output": "inactive\n"}  # enabled, never started
+    host._commands["systemctl enable --now certbot.timer"] = {"returncode": 0}
+    host.executed.clear()
+    assert renewal.tick(db, host, now=1_000_000 + 3 * renewal.EVERY) is None
+    assert ["systemctl", "enable", "--now", "certbot.timer"] in host.executed
+    assert not any(a[:2] == ["certbot", "renew"] for a in host.executed)

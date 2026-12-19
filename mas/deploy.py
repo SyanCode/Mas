@@ -1314,6 +1314,9 @@ class Deployer:
             rlog.line(f"warning: no certificate for {domain} (DNS must point to this server); "
                       "the site is served over HTTP, the next deploy will retry")
             return False
+        from mas import renewal
+        for line in renewal.ensure(self.host):  # renewed by the system (or by Mas), served once renewed
+            rlog.line(f"certificate: {line}")
         return True
 
     def _certbot_said(self, domain: str) -> str | None:
