@@ -467,3 +467,16 @@ Found by an internal review and fixed:
   - Known and kept: `mas.service` may write `/etc/systemd/system` and `/root` (it installs units and timers and reads
     users' folders for adopted apps): its sandbox limits mistakes, it does not contain a compromised Mas. OpenRC has
     no sandbox. Node.js downloaded by the installer is checked against nodejs.org's SHA-256 list (same host, no GPG).
+  - **The shared Supabase handed its master keys to every site**: connecting a site wrote the `service_role` key and
+    the `postgres` connection string into its environment, so code of one site (a dependency, a collaborator) could
+    read and change every other site's tables. They are now written only for a site whose code reads those names
+    (found in its repository); the URL and anon key are still written. A token can no longer queue a connect through
+    `POST /api/supabase`, and nothing is queued when the install does not start.
+  - **A dev-database import could drop another site's tables**: "replace them" dropped any table of the same name.
+    A table recorded for another site is now refused; while other sites use the same Supabase, so is a table with
+    no known owner and a function, view or type that already exists (their RLS policies may call it). Imported
+    tables are recorded for the importing site, and tables left without row level security are named after the
+    import (the public anon key reads and writes them).
+  - **Limits that remain**: migrations and `seed.sql` still run as the database owner, and one GoTrue serves every
+    site (a user of site A holds an `authenticated` token valid on site B). The deploy log warns when the Supabase
+    is shared. One Supabase per site, or one role per site, is the way to full isolation.

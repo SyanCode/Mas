@@ -111,7 +111,7 @@ case "$FAMILY" in
                 "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${VERSION_ID%%.*}.noarch.rpm" >/dev/null
         fi
         # shellcheck disable=SC2086
-        dnf install -y -q git certbot python3-certbot-nginx tar findutils $NEED >/dev/null
+        dnf install -y -q git certbot python3-certbot-nginx tar findutils util-linux $NEED >/dev/null
         python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || dnf install -y -q python3.12 >/dev/null \
             || dnf install -y -q python3.11 >/dev/null ;;
     arch)
@@ -119,7 +119,7 @@ case "$FAMILY" in
         pacman -Sy --needed --noconfirm python git certbot certbot-nginx $NEED >/dev/null ;;
     suse)
         # shellcheck disable=SC2086
-        zypper --non-interactive --quiet install -y python3 git certbot python3-certbot-nginx $NEED >/dev/null
+        zypper --non-interactive --quiet install -y python3 git certbot python3-certbot-nginx util-linux $NEED >/dev/null
         python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || zypper --non-interactive --quiet \
             install -y python312 >/dev/null || zypper --non-interactive --quiet install -y python311 >/dev/null ;;
     alpine)

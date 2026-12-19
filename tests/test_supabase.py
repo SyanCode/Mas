@@ -262,7 +262,7 @@ def test_connect_supabase_to_an_app(tmp_path):
     assert r.status_code == 200 and queued == ["web"]
     env = decrypt_env(fernet, db.get_app("web")["env"])
     assert env["NEXT_PUBLIC_SUPABASE_URL"] == "https://db.example.com"
-    assert env["SUPABASE_SERVICE_ROLE_KEY"] == s["SERVICE_ROLE_KEY"]
+    assert s["SERVICE_ROLE_KEY"] not in env.values()  # shared key: only for code that reads it
     status = client.get("/api/supabase").json()
     assert status["instance"]["api_url"] == "https://db.example.com" and "secrets" not in status["instance"]
 

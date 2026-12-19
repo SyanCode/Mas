@@ -2410,5 +2410,6 @@
   "Installed programs": "Programmes installés",
   "Programs installed by hand": "Programmes installés à la main",
   "Temporary files": "Fichiers temporaires",
-  "Swap file": "Fichier d'échange (swap)"
+  "Swap file": "Fichier d'échange (swap)",
+  "Row level security is off on {tables}: anyone with the public key can read and change them.": "La sécurité au niveau des lignes est désactivée sur {tables} : toute personne ayant la clé publique peut les lire et les modifier."
 }

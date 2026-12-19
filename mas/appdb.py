@@ -56,6 +56,8 @@ ROLES = (
 STANDARD = {"SUPABASE_URL": "url", "NEXT_PUBLIC_SUPABASE_URL": "url", "SUPABASE_ANON_KEY": "anon_key",
             "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon_key", "SUPABASE_SERVICE_ROLE_KEY": "service_role_key",
             "DATABASE_URL": "database_url"}
+# The Supabase of this server is shared by every site: its service_role key and Postgres URL reach every site's
+# tables. They go only to a site whose code reads them (a name found in its repository), never by default.
 # Frameworks that only give the browser variables with a prefix.
 PREFIXES = {"vite": "VITE_", "astro": "PUBLIC_", "@sveltejs/kit": "PUBLIC_", "expo": "EXPO_PUBLIC_"}
 PUBLIC_PREFIXES = ("NEXT_PUBLIC_", "VITE_", "PUBLIC_", "EXPO_PUBLIC_", "NUXT_PUBLIC_", "REACT_APP_", "GATSBY_")
@@ -64,13 +66,17 @@ MIGRATION_RE = re.compile(r"^(\d+)_([A-Za-z0-9_.-]+)\.sql$")
 SOURCE_URL_RE = re.compile(r"^postgres(ql)?://[^\s'\"`$\\]+$")
 TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]{0,62}$")
 QUEUE_KEY = "supabase_connect_queue"
+TABLE_OWNERS = "supabase:tables"  # the same setting as mas.cms: JSON {table: app id}
 # Objects of the dev database a "replace" import drops first (tables are dropped on their own).
 OTHER_OBJECTS_SQL = ("select 'view ' || viewname from pg_views where schemaname = 'public' "
                      "union all select 'materialized view ' || matviewname from pg_matviews "
                      "where schemaname = 'public' "
                      "union all select 'sequence ' || sequencename from pg_sequences where schemaname = 'public' "
                      "union all select 'type ' || t.typname from pg_type t join pg_namespace n "
-                     "on n.oid = t.typnamespace where n.nspname = 'public' and t.typtype in ('e', 'd')")
+                     "on n.oid = t.typnamespace where n.nspname = 'public' and t.typtype in ('e', 'd') "
+                     "union all select case p.prokind when 'p' then 'procedure ' else 'function ' end || p.proname "
+                     "from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' "
+                     "and p.prokind in ('f', 'p')")
 MIGRATIONS_TABLE = ("create schema if not exists supabase_migrations; create table if not exists "
                     "supabase_migrations.schema_migrations (version text primary key, statements text[], name text);")
 
@@ -136,7 +142,7 @@ def detect(files: dict[str, str], paths: list[str], root: str = "") -> dict:
 
 def connection_variables(found: dict, creds: dict[str, str]) -> tuple[dict[str, str], list[str]]:
     """(variables to set, names refused): the usual names, the framework ones and the ones the code reads."""
-    wanted = dict(STANDARD)
+    wanted = {k: r for k, r in STANDARD.items() if r not in SECRET_ROLES}
     for prefix in found.get("prefixes", []):
         wanted.update({f"{prefix}SUPABASE_URL": "url", f"{prefix}SUPABASE_ANON_KEY": "anon_key"})
     wanted.update(found.get("variables", {}))
@@ -264,7 +270,8 @@ class AppDatabases:
         self.db.audit(actor, "supabase-connect", True, service_id=app_id, detail=", ".join(sorted(variables)))
         release_id = self.deployer.enqueue(app_id, "manual", actor) if deploy else None
         return {"variables": sorted(variables), "refused": refused, "release_id": release_id,
-                "migrations": len(found["migrations"])}
+                "migrations": len(found["migrations"]),
+                "secrets": sorted(n for n in variables if role_of(n) in SECRET_ROLES or STANDARD.get(n) in SECRET_ROLES)}
 
     def _queue(self) -> list[str]:
         try:
@@ -311,6 +318,11 @@ class AppDatabases:
         if not found and not seed:
             return
         rlog.step("Database migrations")
+        others = [a["id"] for a in self.db.list_apps() if a["id"] != app["id"] and a["mode"] == "managed"
+                  and self.connection(a) == "local"]
+        if others:
+            rlog.line(f"warning: these migrations run as the database owner, in the Supabase shared with "
+                      f"{', '.join(sorted(others))}: whoever can push to this repository can change their tables")
         with self._lock:
             try:
                 done = self.applied()
@@ -332,6 +344,14 @@ class AppDatabases:
                 raise DeployError(f"migration failed, the site stays on its current version: {exc}") from None
 
     # -- importing a dev database --------------------------------------------------------
+
+    def _owners(self) -> dict[str, str]:
+        try:
+            owners = json.loads(self.db.get_setting(TABLE_OWNERS) or "{}")
+        except ValueError:
+            return {}
+        return {k: v for k, v in owners.items() if isinstance(k, str) and isinstance(v, str)} \
+            if isinstance(owners, dict) else {}
 
     @staticmethod
     def _env(url: str) -> dict[str, str]:
@@ -364,18 +384,37 @@ class AppDatabases:
                 raise AppDbError("the dev database has no table in its public schema")
             here = set(self.supabase.run_sql(f"{tables_sql};", rows=True).split())
             clash = [t for t in source_tables if t in here]
+            owners = self._owners()
+            shared = sorted(a["id"] for a in self.db.list_apps() if a["id"] != app_id and a["mode"] == "managed"
+                            and self.connection(a) == "local")
+            # The Supabase is shared: never drop another site's table, nor one nobody is known to own while
+            # other sites use this database (their migrations create tables Mas does not record).
+            theirs = sorted(f"{t} ({owners.get(t, 'unknown owner')})" for t in clash
+                            if owners.get(t, app_id if not shared else None) != app_id)
+            if theirs:
+                raise AppDbError(f"these tables may belong to another site here: {', '.join(theirs)}. Rename them "
+                                 "in the dev database first")
             if clash and not replace:
                 raise AppDbError(f"these tables already exist here: {', '.join(clash)}. Tick “replace them” to "
                                  "drop them first")
+            if replace:  # what the dump creates besides tables: functions and views are replaced in place
+                objects = [(kind, name) for kind, _, name in (line.rpartition(" ") for line in
+                                                             self._psql_source(url, OTHER_OBJECTS_SQL).splitlines())
+                           if kind in ("view", "materialized view", "sequence", "type", "function", "procedure")
+                           and TABLE_RE.fullmatch(name)]
+                if shared:  # another site's view or function of the same name would be replaced
+                    existing = set(self.supabase.run_sql(f"{OTHER_OBJECTS_SQL};", rows=True).splitlines())
+                    taken = sorted(f"{k} {n}" for k, n in objects if f"{k} {n}" in existing)
+                    if taken:
+                        raise AppDbError(f"the Supabase here is shared with {', '.join(shared)} and already "
+                                         f"has {', '.join(taken)}: rename them in the dev database, or import "
+                                         "without “replace them”")
+                drops = [f'drop {kind} if exists public."{name}" cascade;' for kind, name in objects
+                         if kind in ("view", "materialized view", "sequence", "type")]
             if clash:
                 self.supabase.run_sql(" ".join(f'drop table if exists public."{t}" cascade;' for t in clash))
-            if replace:  # what the dump creates besides tables: functions and views are replaced in place
-                drops = [f'drop {kind} if exists public."{name}" cascade;'
-                         for kind, _, name in (line.rpartition(" ") for line in
-                                               self._psql_source(url, OTHER_OBJECTS_SQL).splitlines())
-                         if kind in ("view", "materialized view", "sequence", "type") and TABLE_RE.fullmatch(name)]
-                if drops:
-                    self.supabase.run_sql(" ".join(drops))
+            if replace and drops:
+                self.supabase.run_sql(" ".join(drops))
             major = int(self._psql_source(url, "show server_version_num").strip() or "0") // 10000
             dump = ('pg_dump "$SRC" --schema=public --no-owner --no-privileges --no-publications '
                     '--no-subscriptions' + ("" if with_data else " --schema-only"))
@@ -395,9 +434,18 @@ class AppDatabases:
                 text = "\n".join(lines)[-800:].replace(url, "<connection string>")
                 raise AppDbError(f"import failed: {text or 'no output'}")
             self.supabase.run_sql("notify pgrst, 'reload schema';")
+            owners = self._owners()
+            owners.update({t: app_id for t in source_tables if t not in owners})
+            self.db.set_setting(TABLE_OWNERS, json.dumps(owners, sort_keys=True))
+            names = ", ".join(f"'{t}'" for t in source_tables)
+            open_tables = sorted(self.supabase.run_sql(
+                "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where "
+                f"n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity and c.relname in ({names});",
+                rows=True).split())
         self.db.audit(actor, "supabase-import", True, service_id=app_id,
                       detail=f"{source_host(url)}: {len(source_tables)} table(s){' with data' if with_data else ''}")
-        result: dict = {"tables": source_tables, "replaced": clash, "connected": None}
+        # Without row level security the anon key (public in the browser) reads and writes these tables.
+        result: dict = {"tables": source_tables, "replaced": clash, "connected": None, "no_rls": open_tables}
         if self.connection(app) != "local" and app["mode"] == "managed":
             result["connected"] = self.connect(app_id, actor)
         return result

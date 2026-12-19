@@ -322,10 +322,14 @@ function ImportDevDatabase({ appId, onDone }: { appId: string; onDone: (releaseI
     setError("");
     setDone("");
     try {
-      const r = await api<{ tables: string[]; connected: { release_id: number | null } | null }>(
+      const r = await api<{ tables: string[]; no_rls?: string[]; connected: { release_id: number | null } | null }>(
         `/apps/${encodeURIComponent(appId)}/database/import`, { method: "POST", body: { url, with_data: withData, replace } });
       setUrl("");
-      setDone(t("{n} table(s) imported.", { n: r.tables.length }));
+      const open = r.no_rls ?? [];
+      setDone(t("{n} table(s) imported.", { n: r.tables.length }) + (open.length
+        ? " " + t("Row level security is off on {tables}: anyone with the public key can read and change them.",
+          { tables: open.join(", ") })
+        : ""));
       onDone(r.connected?.release_id ?? null);
     } catch (e) {
       const detail = (e as ApiError).detail;

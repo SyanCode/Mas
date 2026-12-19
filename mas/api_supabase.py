@@ -91,9 +91,15 @@ def register(app: FastAPI, *, host: Host, db: Database, current_session: Callabl
         domain = (body.domain or "").strip().lower() or None
         if domain and not DOMAIN_RE.fullmatch(domain):
             raise HTTPException(400, f"invalid domain: {domain}")
+        if body.connect and s.token_id is not None:  # connecting writes the server's keys into an app
+            raise HTTPException(403, "API tokens cannot connect apps to Supabase: do it from the dashboard")
         if body.connect:
-            call(appdb.queue, body.connect, seed=body.seed)  # checked before anything starts
+            for app_id in body.connect:  # checked before anything starts
+                if db.get_app(app_id) is None:
+                    raise HTTPException(400, f"unknown app {app_id}")
         call(manager.start_install, domain, _check_components(body.components))
+        if body.connect:
+            call(appdb.queue, body.connect, seed=body.seed)
         db.audit(s.username, "supabase-install", True, detail=domain or "no domain")
         return {"ok": True}
 

@@ -84,6 +84,9 @@ def build_web(src: Path, log=print) -> None:
         raise UpdateError("npm not found: install nodejs/npm to build the dashboard")
     drop = unprivileged()
     if drop is None:  # not root (a developer's machine), or no setpriv / nobody here
+        if os.geteuid() == 0:
+            log("warning: setpriv or the nobody user is missing: the dashboard is built as root "
+                "(install util-linux to build it unprivileged)")
         _run([npm, "ci", "--no-audit", "--no-fund"], cwd=web, log=log)
         _run([npm, "run", "build"], cwd=web, log=log)
         return

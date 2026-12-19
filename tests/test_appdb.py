@@ -16,6 +16,7 @@ from mas.db import Database
 from mas.deploy import DeployError, ReleaseLog
 from mas.envcrypt import decrypt_env, encrypt_env, load_fernet
 from mas.host import FixtureHost
+from mas.supabase import SupabaseError
 
 PASSWORD = "correct horse battery"
 PACKAGE = json.dumps({"dependencies": {"@supabase/supabase-js": "^2.45.0", "react": "^19"},
@@ -209,6 +210,7 @@ def test_import_a_dev_database(env):
     host._commands["docker exec supabase-db psql * -c drop *"] = {"returncode": 0}
     host._commands["docker exec supabase-db psql * -c notify*"] = {"returncode": 0}
     host._commands["bash -o pipefail -c *"] = {"returncode": 0}
+    host._commands["docker exec supabase-db psql * -qAt -c select c.relname*"] = {"output": "profiles\n"}
 
     bad = client.post("/api/apps/web/database/import", json={"url": "mysql://x@y/z"}, headers=h)
     assert bad.status_code == 400
@@ -228,6 +230,60 @@ def test_import_a_dev_database(env):
     assert any('drop type if exists public."mood" cascade; drop view if exists public."recent" cascade;'
                in " ".join(a) for a in host.executed)
     assert "CREATE OR REPLACE" in script  # functions of the dev database replace the ones already here
+    assert r.json()["no_rls"] == ["profiles"]  # readable with the public anon key: shown to the user
+    assert json.loads(db.get_setting("supabase:tables")) == {"posts": "web", "profiles": "web"}
     history = db.history(None, 20)
     assert any(e["action"] == "supabase-import" and e["ok"] and "pooler.supabase.com" in e["detail"]
                and "s3cret" not in e["detail"] for e in history)
+
+
+def test_shared_supabase_keys_only_where_the_code_reads_them():
+    found = detect({"package.json": PACKAGE}, ["package.json"])
+    creds = {"url": "https://db.example.com", "anon_key": "anon", "service_role_key": "service",
+             "database_url": "postgresql://postgres:pw@127.0.0.1:7102/postgres"}
+    env, _ = connection_variables(found, creds)
+    assert env["SUPABASE_URL"] == "https://db.example.com" and env["SUPABASE_ANON_KEY"] == "anon"
+    assert "service" not in env.values() and not any(v.startswith("postgresql://") for v in env.values())
+
+
+def test_tokens_cannot_queue_a_connect(env):
+    client, db, host, config, appdb, queued, h = env
+    started = []
+    appdb.supabase.start_install = lambda domain, components=None: started.append(domain)
+    token = auth.new_api_token()
+    db.create_api_token("ci", auth.hash_token(token), db.get_user("admin")["id"], "write", None)
+    th = {"Authorization": f"Bearer {token}"}
+    r = client.post("/api/supabase", json={"connect": ["web"]}, headers=th)
+    assert r.status_code == 403 and not started and not db.get_setting("supabase_connect_queue")
+    # a failed install queues nothing either
+    appdb.supabase.start_install = lambda domain, components=None: (_ for _ in ()).throw(
+        SupabaseError("already installed"))
+    r = client.post("/api/supabase", json={"connect": ["web"]}, headers=h)
+    assert r.status_code == 409 and not db.get_setting("supabase_connect_queue")
+
+
+def test_import_never_drops_another_sites_objects(env):
+    client, db, host, config, appdb, queued, h = env
+    run_supabase(db, host, config)
+    url = "postgresql://postgres:x@dev.example.com:5432/postgres"
+    host._commands["docker exec -e SRC supabase-db sh -c *pg_tables*"] = {"output": "posts\n"}
+    host._commands["docker exec -e SRC supabase-db sh -c *pg_views*"] = {"output": "function is_admin\n"}
+    host._commands["docker exec supabase-db psql * -qAt -c select tablename*"] = {"output": "posts\n"}
+    host._commands["docker exec supabase-db psql * -qAt -c select 'view '*"] = {"output": "function is_admin\n"}
+    db.set_setting("supabase:tables", json.dumps({"posts": "shop"}))
+    r = client.post("/api/apps/web/database/import", json={"url": url, "replace": True}, headers=h)
+    assert r.status_code == 400 and "posts (shop)" in r.json()["detail"]
+    assert not any("drop" in " ".join(a) for a in host.executed)
+
+    # another site uses this Supabase: an unrecorded table, or a function it may call, is not replaced either
+    db.set_setting("supabase:tables", None)
+    db.create_app("shop", name="shop", repo="acme/shop", branch="main", installation_id=7, type="static",
+                  mode="managed")
+    fernet = load_fernet(host, config.secret_key_path)
+    db.update_app("shop", env=encrypt_env(fernet, {"SUPABASE_URL": "https://db.example.com"}))
+    r = client.post("/api/apps/web/database/import", json={"url": url, "replace": True}, headers=h)
+    assert r.status_code == 400 and "posts (unknown owner)" in r.json()["detail"]
+    host._commands["docker exec supabase-db psql * -qAt -c select tablename*"] = {"output": ""}
+    r = client.post("/api/apps/web/database/import", json={"url": url, "replace": True}, headers=h)
+    assert r.status_code == 400 and "function is_admin" in r.json()["detail"]
+    assert not any("drop" in " ".join(a) for a in host.executed)
