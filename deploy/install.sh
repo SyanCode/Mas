@@ -383,13 +383,9 @@ else
         fi
     done
     install -m 755 "$SRC/deploy/mas.openrc" /etc/init.d/mas
-    # OpenRC writes Mas's output to /var/log/mas.log and each app's to /var/log/mas/ (systemd keeps them in the
-    # journal, which has its own limit): copytruncate, since supervise-daemon keeps the files open.
+    # Rotation of /var/log/mas.log and the apps' logs (OpenRC has no journal); yours stays if you edited it.
     if [ -d /etc/logrotate.d ] && { [ ! -e /etc/logrotate.d/mas ] || grep -q '^# Written by Mas' /etc/logrotate.d/mas; }; then
-        printf '%s\n' '# Written by Mas (install.sh): rewritten at each update.' '/var/log/mas.log /var/log/mas/*.log {' \
-            '    weekly' '    rotate 4' '    compress' '    missingok' '    notifempty' '    copytruncate' '}' \
-            > /etc/logrotate.d/mas
-        chmod 644 /etc/logrotate.d/mas
+        install -m 644 "$SRC/deploy/mas.logrotate" /etc/logrotate.d/mas
     fi
     rc-update add mas default >/dev/null
     rc-service mas restart >/dev/null 2>&1 || rc-service mas start

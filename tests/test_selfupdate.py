@@ -113,6 +113,27 @@ def test_openrc_script_is_refreshed_with_its_backup_outside_init_d(tmp_path, mon
     assert len(list(etc.iterdir())) == 1
 
 
+def test_logrotate_rule_on_openrc_follows_updates_but_not_your_edits(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from mas import selfupdate
+    init_d, rot = tmp_path / "init.d", tmp_path / "logrotate.d"
+    init_d.mkdir()
+    rot.mkdir()
+    monkeypatch.setattr(selfupdate, "OPENRC_PATH", init_d / "mas")
+    monkeypatch.setattr(selfupdate, "LOGROTATE_PATH", rot / "mas")
+    src = Path(__file__).resolve().parent.parent  # the real deploy/mas.logrotate
+    selfupdate.refresh_logrotate(src, log=lambda _: None)  # systemd: the journal has its own limit
+    assert not (rot / "mas").exists()
+    (init_d / "mas").write_text("#!/sbin/openrc-run\n")
+    selfupdate.refresh_logrotate(src, log=lambda _: None)
+    text = (rot / "mas").read_text()
+    assert "/var/log/mas.log /var/log/mas/*.log {" in text and "copytruncate" in text
+    (rot / "mas").write_text("/var/log/mas.log { daily }\n")  # the administrator's own
+    selfupdate.refresh_logrotate(src, log=lambda _: None)
+    assert (rot / "mas").read_text() == "/var/log/mas.log { daily }\n"
+
+
 def test_installer_keeps_openrc_backups_out_of_init_d():
     from pathlib import Path
     script = (Path(__file__).resolve().parents[1] / "deploy" / "install.sh").read_text()

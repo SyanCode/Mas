@@ -262,6 +262,29 @@ def refresh_openrc(src: Path, log=print) -> None:
     log(f"/etc/init.d/mas updated (previous: {backup})")
 
 
+LOGROTATE_PATH = Path("/etc/logrotate.d/mas")
+
+
+def refresh_logrotate(src: Path, log=print) -> None:
+    """OpenRC: the rotation of /var/log/mas.log and /var/log/mas/*.log, as install.sh writes it. A file without
+    the "# Written by Mas" line is the administrator's and stays."""
+    template = src / "deploy" / "mas.logrotate"
+    if not OPENRC_PATH.is_file() or not template.is_file() or not LOGROTATE_PATH.parent.is_dir():
+        return
+    rendered = template.read_text(encoding="utf-8")
+    try:
+        current = LOGROTATE_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        current = None
+    except OSError:
+        return
+    if current == rendered or (current is not None and not current.startswith("# Written by Mas")):
+        return
+    LOGROTATE_PATH.write_text(rendered, encoding="utf-8")
+    LOGROTATE_PATH.chmod(0o644)
+    log("/etc/logrotate.d/mas updated")
+
+
 CHECK_TTL = 6 * 3600
 CHECK_TIMEOUT = 2
 
@@ -374,6 +397,7 @@ def self_update(config: Config, tarball: Path | None = None, restart: bool = Tru
     refresh_dashboard_vhost(src, log=log)
     refresh_unit(src, log=log)
     refresh_openrc(src, log=log)
+    refresh_logrotate(src, log=log)
     if restart:
         _run(["systemctl", "restart", "mas"], log=log)
 
