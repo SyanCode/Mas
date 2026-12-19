@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -258,3 +259,30 @@ def test_a_share_locks_after_many_wrong_passwords_from_any_address(env):
     r = fresh.post(item["url_path"], data={"password": "s3cret!!"})
     assert r.status_code == 429 and "locked for an hour" in r.text
     assert fresh.get(item["url_path"] + "/file", auth=("", "s3cret!!")).status_code == 429
+
+
+def test_a_second_upload_of_the_same_file_waits_for_the_first(env, monkeypatch):
+    client, db, _, admin = env
+    item = client.post("/api/shares", headers=admin, json={"name": "a.bin", "size": len(DATA)}).json()
+    url, seen, nested = f"/api/shares/{item['id']}/content", [], []
+    real = shares.finish_upload
+
+    def finish(db_, share_id, part, received):  # the first upload is still running: a second one arrives
+        if not nested:  # once, in a thread, bounded: whatever goes wrong, the test ends
+            nested.append(True)
+            other = TestClient(client.app, cookies=client.cookies)
+            t = threading.Thread(target=lambda: seen.append(other.put(url, headers=admin, content=b"x" * len(DATA))),
+                                 daemon=True)
+            t.start()
+            t.join(20)
+            assert seen, "the second upload never answered"
+        return real(db_, share_id, part, received)
+
+    monkeypatch.setattr(shares, "finish_upload", finish)
+    first = client.put(url, headers=admin, content=DATA)
+    assert first.status_code == 200, first.text
+    assert seen[0].status_code == 409 and "already being uploaded" in seen[0].text
+    monkeypatch.setattr(shares, "finish_upload", real)
+    assert TestClient(client.app).get(f"/d/{item['id']}/file").content == DATA
+    # once done, the lock is gone: the next try is told the file is there, not that an upload runs
+    assert "already has its file" in client.put(url, headers=admin, content=DATA).text

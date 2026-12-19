@@ -67,6 +67,7 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip
     LOCKED = "Too many wrong passwords for this link: it is locked for an hour."
     # "address|share" -> (when that address began a counted download, bytes it may still resume for free)
     started: dict[str, tuple[float, int]] = {}
+    uploading: set[str] = set()  # shares whose file is arriving: a second upload would write into the same .part
 
     def public(share_id: str):
         row = shares._raw(db, share_id)
@@ -104,6 +105,15 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, client_ip
             raise HTTPException(404, "unknown share")
         if row["ready"]:
             raise HTTPException(409, "this share already has its file")
+        if share_id in uploading:
+            raise HTTPException(409, "this file is already being uploaded")
+        uploading.add(share_id)
+        try:
+            return await _receive(share_id, row, request, s)
+        finally:
+            uploading.discard(share_id)
+
+    async def _receive(share_id: str, row, request: Request, s) -> dict:
         part = shares.file_path(db, share_id).with_suffix(".part")
         part.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         # Free space was checked when the share was announced, but other uploads (or anything else) may have used it

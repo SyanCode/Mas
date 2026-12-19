@@ -719,3 +719,6 @@ Found by an internal review and fixed:
     link, owned by root, mode 0640 for Caddy's group (0600 without a `caddy` user), and imported by the sites of Mas:
     the key is never in a site file. `acme_server` may not hold spaces, quotes, braces or `#`, so it cannot open a
     new Caddyfile directive (for example an `import` of another file).
+  - **One upload at a time per shared file**: a second upload of the same share while the first runs is refused
+    (409) instead of writing into the same temporary file, which could have turned a mixed, damaged file into the
+    one offered for download.
