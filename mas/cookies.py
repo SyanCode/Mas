@@ -141,6 +141,8 @@ SCRIPT = r"""(function () {
   var s = document.currentScript;
   if (!s || window.masConsent) return;
   var base = new URL(s.src).origin;
+  var previewCfg = null;  // the dashboard's preview passes its settings here: no inline script, which its CSP refuses
+  try { previewCfg = s.getAttribute("data-mas-preview") ? JSON.parse(s.getAttribute("data-mas-preview")) : null; } catch (e) {}
   var COOKIE = "mas_consent", CATS = ["analytics", "marketing", "preferences"];
   var T = {
     en: { title: "We respect your privacy", msg: "We use cookies to measure audience and improve the site. You choose.", accept: "Accept all", reject: "Reject all", custom: "Customize", save: "Save my choices", policy: "Learn more", settings: "Cookies", necessary: "Necessary", necessaryD: "Required for the site to work. Always on.", analytics: "Audience measurement", analyticsD: "Helps us understand how the site is used.", marketing: "Marketing", marketingD: "Lets us show relevant content and measure campaigns.", preferences: "Preferences", preferencesD: "Remembers your settings, such as language." },
@@ -312,7 +314,8 @@ SCRIPT = r"""(function () {
     go();
   }
   function init() {
-    if (window.__MAS_COOKIES_PREVIEW__) return start(Object.assign({ preview: true }, window.__MAS_COOKIES_PREVIEW__));
+    var preview = previewCfg || window.__MAS_COOKIES_PREVIEW__;
+    if (preview) return start(Object.assign({ preview: true }, preview));
     fetch(base + "/t/c?h=" + encodeURIComponent(location.hostname), { credentials: "omit" })
       .then(function (r) { return r.json(); }).then(start).catch(function () {});
   }

@@ -34,8 +34,10 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 function Preview({ config, lang }: { config: Config; lang: string }) {
   const [run, setRun] = useState(0);
   const doc = useMemo(() => {
-    const json = JSON.stringify({ ...config, enabled: true }).replace(/</g, "\\u003c");
-    return `<!doctype html><html lang="${lang}"><body style="margin:0;font-family:system-ui;background:#f4f4f5;color:#71717a"><div style="padding:24px;font-size:13px">Your site</div><script>window.__MAS_COOKIES_PREVIEW__=${json}</script><script src="/cookies.js"></script></body></html>`;
+    // the settings go in an attribute: the frame has the dashboard's policy, which runs no inline script
+    const attr = JSON.stringify({ ...config, enabled: true }).replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return `<!doctype html><html lang="${lang}"><body style="margin:0;font-family:system-ui;background:#f4f4f5;color:#71717a"><div style="padding:24px;font-size:13px">Your site</div><script src="/cookies.js" data-mas-preview="${attr}"></script></body></html>`;
   }, [config, lang, run]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="relative">

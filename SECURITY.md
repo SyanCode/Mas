@@ -639,3 +639,8 @@ Found by an internal review and fixed:
     WebRTC and service workers are off during the audit.
   - **Git details of a service** (branch, commit, remote) are read only from the `.git` of the folder's owner: a
     `.git` link, or a `gitdir:` line pointing to another owner's repository (root's included), is ignored.
+  - **The dashboard's pages no longer allow every inline script**: Mas lists the SHA-256 of the inline scripts of the
+    build it serves in `script-src` (read again after each update), so a script injected into a page (stored
+    text rendered as HTML, a compromised dependency writing one) is refused by the browser. The cookie banner
+    preview passes its settings in an attribute instead of an inline script. Checked with Chromium on every
+    page of the dashboard: no page broken, an injected script blocked.

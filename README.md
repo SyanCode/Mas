@@ -1109,7 +1109,8 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
   `sudo mas user 2fa-reset` on the server.
 - DNS providers other than OVH and Cloudflare are implemented from their API documentation and
   not yet battle-tested: please report issues.
-- The dashboard CSP keeps `'unsafe-inline'` (required by the static Next.js export).
+- The dashboard CSP keeps `'unsafe-inline'` for styles (React's inline styles); scripts are limited to the inline
+  ones of the build, listed by their SHA-256.
 - Resources and traffic need cgroup v2 (Debian 11+): on older systems only Mas apps are measured.
 
 ## Development

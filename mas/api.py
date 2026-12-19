@@ -34,6 +34,7 @@ from mas.github import GitHubApp
 from mas.cms import CmsError, CmsManager
 from mas.restartall import RestartAll, RestartError
 from mas import cookies as cookies_mod
+from mas import csp as csp_mod
 from mas.compliance import Compliance
 from mas import profile as profile_mod
 from mas.autopilot import Autopilot
@@ -92,11 +93,7 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
     "Cross-Origin-Opener-Policy": "same-origin",
-    "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; "
-        "form-action 'self' https://github.com"  # GitHub App manifest form
-    ),
+    "Content-Security-Policy": csp_mod.LOOSE,  # pages of the dashboard get the strict one (mas.csp)
 }
 
 
@@ -560,6 +557,11 @@ def create_app(
         response = await call_next(request)
         if not path.startswith(("/api/", "/_next/static/", "/mcp")) and response.status_code < 400:
             response.headers.setdefault("Cache-Control", "no-cache")  # pages and their data files are revalidated
+        if not path.startswith(("/api/", "/mcp")) and \
+                response.headers.get("content-type", "").startswith("text/html") and \
+                "content-security-policy" not in response.headers:
+            # a page of the dashboard: only the inline scripts of this build run
+            response.headers["Content-Security-Policy"] = await asyncio.to_thread(csp_mod.policy, static_dir)
         for key, value in SECURITY_HEADERS.items():
             response.headers.setdefault(key, value)
         if request.url.path.startswith("/api/"):

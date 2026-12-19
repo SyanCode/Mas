@@ -314,3 +314,28 @@ def test_cms_accounts_land_in_the_cms_and_administrators_reach_both(live):
     page.wait_for_url("**/cms/**")
     page.get_by_role("heading", name="Dashboard").wait_for()
     assert not errors, errors
+
+
+def test_every_page_runs_under_a_policy_without_unsafe_inline_scripts(live):
+    """Only the inline scripts of this build run: an injected one is refused, and no page is broken by it."""
+    ctx, base, *_ = live
+    pages = sorted({"/" + str(p.relative_to(OUT).parent).replace(".", "").strip("/") for p in OUT.rglob("index.html")})
+    page = ctx.new_page()
+    violations: list[str] = []
+    page.on("console", lambda m: violations.append(f"{page.url}: {m.text}")
+            if "Content Security Policy" in m.text else None)
+    for path in pages:
+        url = base + (path.rstrip("/") + "/" if path != "/" else "/")
+        policy = ctx.request.get(url).headers["content-security-policy"]
+        page.goto(url)
+        page.wait_for_load_state("networkidle")
+        script_src = next(d for d in policy.split(";") if d.strip().startswith("script-src"))
+        assert "unsafe-inline" not in script_src and "sha256-" in script_src
+    assert violations == []
+    # a script a page would get from an injection (stored text rendered as HTML), not from the build
+    page.route(base + "/settings/", lambda route: route.fulfill(
+        response=route.fetch(), body=route.fetch().text().replace("</body>", "<script>window.injected=1</script></body>")))
+    page.goto(base + "/settings/")
+    page.wait_for_load_state("networkidle")
+    assert page.evaluate("() => window.injected") is None
+    assert any("Content Security Policy" in v for v in violations)
