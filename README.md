@@ -154,7 +154,7 @@ $ sudo mas platform [--json]    # distribution, init, containers, web servers, a
 $ sudo mas user create [name]   # password + 2FA QR code (--role viewer: read-only account)
 $ sudo mas user 2fa [name]      # set up / replace the authenticator app
 $ sudo mas user 2fa-reset [name]  # lost phone: disable 2FA (root only)
-$ sudo mas user passwd [name]
+$ sudo mas user passwd [name]        # also signs out every session and revokes the account's API tokens
 $ sudo mas user profile [name] --name "Jane Doe" --nickname jane   # full name, nickname, about
 
 $ sudo mas token create claude [--write|--create] [--days 90] [--app shop] [--ip 203.0.113.4]  # API token for scripts / AI agents (shown once)

@@ -537,3 +537,29 @@ def test_write_token_cannot_repoint_an_app_to_another_repository(env):
         r = client.request(method, path, headers=h, json={"project": "attacker/site"})
         assert r.status_code == 403 and "dashboard" in r.json()["detail"], (path, r.text)
     assert db.get_app("site")["repo"] == "acme/site"
+
+
+def test_cli_account_recovery_revokes_api_tokens(tmp_path):
+    """Recovering a stolen account as root (new password, 2FA reset) also kills the tokens the intruder made."""
+    from typer.testing import CliRunner
+
+    from mas.cli import app as cli
+    fx = server.build(tmp_path / "srv")
+    db = Database(tmp_path / "mas.db")
+    uid = db.create_user("admin", auth.hash_password("correct horse battery"))
+    base = ["--fixture", str(fx), "--db", str(tmp_path / "mas.db"), "user"]
+    for args, stdin in ((["passwd", "admin"], "another long passphrase\nanother long passphrase\n"),
+                        (["2fa-reset", "admin"], "y\n")):
+        db.create_api_token("intruder", auth.hash_token("mas_pat_x" + args[0]), uid, "write")
+        r = CliRunner().invoke(cli, [*base, *args], input=stdin)
+        assert r.exit_code == 0, r.output
+        assert "1 API token(s) revoked" in r.output
+        assert db.use_api_token(auth.hash_token("mas_pat_x" + args[0])) is None
+
+
+def test_database_detection_checks_repository_and_branch(env):
+    client, _, _ = env
+    _login(client)
+    for query in ("repo=a/b/../../x&installation_id=1&ref=main", "repo=a%2Fb%3Fx%3D1&installation_id=1&ref=main",
+                  "repo=a/b&installation_id=1&ref=-x", "repo=a/b&installation_id=1&ref=main&root_dir=../..%3F"):
+        assert client.get(f"/api/github/database?{query}").status_code == 400, query

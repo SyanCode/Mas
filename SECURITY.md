@@ -780,3 +780,9 @@ Found by an internal review and fixed:
     port, bind it again, connect to Mas and choose their address, escaping the login and token limits and a token's
     address allowlist (reproduced: one try in three as `nobody`). Only a live connection whose other end is Mas
     itself counts now, and two owners for one port mean "not trusted".
+  - **Recovering an account from the CLI now revokes its API tokens.** `sudo mas user passwd`, `mas user 2fa` and
+    `mas user 2fa-reset` signed out the sessions but left the account's API tokens working, unlike the dashboard:
+    a token minted by someone who stole the password kept deploying after the owner took the account back. They
+    revoke every API token of the account now (counted in the output and the audit log).
+  - **`/api/github/database` checks the repository, branch and folder** like the other GitHub routes, so a viewer
+    cannot steer Mas's GitHub token to other API paths (`../`, `?`).

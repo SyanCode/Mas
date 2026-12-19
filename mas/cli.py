@@ -448,13 +448,14 @@ def user_list(ctx: typer.Context) -> None:
 
 @user_app.command("passwd")
 def user_passwd(ctx: typer.Context, username: Annotated[str, typer.Argument()] = "admin") -> None:
-    """Set a new password (signs out every session)."""
+    """Set a new password (signs out every session and revokes the account's API tokens)."""
     env: Env = ctx.obj
     user = _get_user(env, username)
     env.db.update_user(user["id"], password_hash=auth.hash_password(_prompt_password()))
     env.db.delete_user_sessions(user["id"])
-    env.db.audit(actor(), "password-change", True, detail=username)
-    console.print("[green]✓[/] password changed")
+    revoked = env.db.delete_user_api_tokens(user["id"])  # as in the dashboard: a token made by an intruder goes too
+    env.db.audit(actor(), "password-change", True, detail=f"{username}, {revoked} API token(s) revoked")
+    console.print(f"[green]✓[/] password changed, every session signed out, {revoked} API token(s) revoked")
 
 
 @user_app.command("2fa")
@@ -466,7 +467,9 @@ def user_2fa(ctx: typer.Context, username: Annotated[str, typer.Argument()] = "a
         typer.confirm("2FA is already enabled. Replace the authenticator?", abort=True)
     if _enroll_totp(env.db, user["id"], username):
         env.db.delete_user_sessions(user["id"])
-        env.db.audit(actor(), "2fa-enable", True, detail=username)
+        revoked = env.db.delete_user_api_tokens(user["id"])
+        env.db.audit(actor(), "2fa-enable", True, detail=f"{username}, {revoked} API token(s) revoked")
+        console.print(f"Every session signed out, {revoked} API token(s) revoked.")
 
 
 @user_app.command("2fa-reset")
@@ -477,8 +480,9 @@ def user_2fa_reset(ctx: typer.Context, username: Annotated[str, typer.Argument()
     typer.confirm(f"Disable two-factor authentication for {username}?", abort=True)
     env.db.update_user(user["id"], totp_secret=None, totp_pending=None, totp_last_step=0)
     env.db.delete_user_sessions(user["id"])
-    env.db.audit(actor(), "2fa-reset", True, detail=username)
-    console.print(f"[green]✓[/] 2FA disabled. Run `mas user 2fa {username}` to set it up again.")
+    revoked = env.db.delete_user_api_tokens(user["id"])
+    env.db.audit(actor(), "2fa-reset", True, detail=f"{username}, {revoked} API token(s) revoked")
+    console.print(f"[green]✓[/] 2FA disabled, {revoked} API token(s) revoked. Run `mas user 2fa {username}` to set it up again.")
 
 
 @user_app.command("delete")

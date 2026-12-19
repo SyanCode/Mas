@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from mas.appdb import AppDatabases, AppDbError
 from mas.db import Database
-from mas.deploy import DOMAIN_RE, Deployer
+from mas.deploy import BRANCH_RE, DOMAIN_RE, REPO_RE, Deployer
 from mas.host import Host
 from mas.supabase import (
     COMPONENTS, CORE_RAM, LOCAL_NETWORKS, MAX_STUDIO_ACCESS, PRESETS, SupabaseError, SupabaseManager, estimate_ram,
@@ -248,6 +248,13 @@ def register(app: FastAPI, *, host: Host, db: Database, current_session: Callabl
     async def repo_database(repo: str, installation_id: int, ref: str, root_dir: str = "",
                             _=Depends(current_session)) -> dict:
         """Detection before the app exists (new app page)."""
+        # All three end up in GitHub API paths, as in /api/github/branches: no "../", "?" or "&" smuggling.
+        if not REPO_RE.fullmatch(repo) or ".." in repo:
+            raise HTTPException(400, "invalid repository")
+        if not BRANCH_RE.fullmatch(ref):
+            raise HTTPException(400, "invalid branch")
+        if root_dir and (not BRANCH_RE.fullmatch(root_dir.strip("/")) or root_dir.startswith("-")):
+            raise HTTPException(400, "invalid folder")
         found = await asyncio.to_thread(appdb.scan, {"id": repo, "repo": repo, "installation_id": installation_id,
                                                      "branch": ref, "root_dir": root_dir})
         inst = manager.get()
