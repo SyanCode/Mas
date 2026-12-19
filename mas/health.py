@@ -826,6 +826,22 @@ def check_ssh(host: Host, sockets: list[ListeningSocket]) -> list[Check]:
                   "and: sudo systemctl reload sshd")]
 
 
+def check_stack_certificates(host: Host, config: Config, db) -> list[Check]:
+    """Mail servers written before Mas mounted their own certificate only see /etc/letsencrypt whole: the private key
+    of every site of the server, in a container that faces the internet."""
+    from pathlib import PurePosixPath
+    root = str(PurePosixPath(config.apps_dir).parent / "stacks")
+    found = [a["id"] for a in db.list_apps() if a["mode"] == "stack"
+             and "/etc/letsencrypt:/etc/letsencrypt" in (host.read_text(f"{root}/{a['id']}/docker-compose.yml") or "")]
+    if not found:
+        return []
+    return [Check("warning", "security", "A mail server sees the private key of every site",
+                  f"{', '.join(found)}: written by an older version, the container reads all of /etc/letsencrypt (the "
+                  "keys of every site and of the Let's Encrypt account). Updating the service mounts its own "
+                  "certificate only; the mail server restarts for a few seconds.",
+                  "in the dashboard, open the service, then: Save and redeploy")]
+
+
 def check_php_pools(host: Host, db) -> list[Check]:
     """PHP sites left in the server's shared pool: their code runs as the server's PHP user (www-data, apache…),
     the group that can read every other site's release."""
@@ -912,6 +928,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_renewal(host, db) + check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)
+        checks += check_stack_certificates(host, ctx.config, db)
     if dns:
         names = {n for s in sites for n in s.names} | {d for lin in lineages for d in lin.domains}
         checks += check_dns(names, public_ip or ctx.config.public_ip)

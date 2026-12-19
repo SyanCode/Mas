@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 import server
@@ -25,7 +25,7 @@ RUNNING = '[{"Service": "minecraft", "State": "running", "Health": ""}]'
 def ctx(template: str, options: dict, **kw) -> Ctx:
     return Ctx(kw.get("id", "x"), check_options(TEMPLATES[template], options), kw.get("secrets", {}),
                "/srv/mas/stacks/x/data", "/srv/mas/stacks/x/data", kw.get("web_port"), kw.get("ports", {}),
-               kw.get("domain"))
+               kw.get("domain"), cert=kw.get("cert"))
 
 
 def test_options_are_checked():
@@ -61,10 +61,25 @@ def test_compose_files():
     assert kuma["services"]["uptime-kuma"]["ports"] == ["127.0.0.1:7105:3001"]  # nginx only
     assert kuma["services"]["uptime-kuma"]["logging"]["options"]["max-size"] == "10m"  # Docker logs rotated
     mail = TEMPLATES["mail"].compose(ctx("mail", {"mail_domain": "example.com"}, domain="mail.example.com",
-                                         ports={"smtp": 25, "submissions": 465, "submission": 587, "imaps": 993}))
+                                         ports={"smtp": 25, "submissions": 465, "submission": 587, "imaps": 993},
+                                         cert="mail.example.com"))
     svc = mail["services"]["mailserver"]
     assert svc["hostname"] == "mail.example.com" and "25:25" in svc["ports"]
-    assert "/etc/letsencrypt:/etc/letsencrypt:ro" in svc["volumes"] and svc["environment"]["SSL_TYPE"] == "letsencrypt"
+    # its own certificate only: never the key of every site of the server
+    assert not any(v.startswith("/etc/letsencrypt:") for v in svc["volumes"])
+    assert "/etc/letsencrypt/live/mail.example.com:/etc/letsencrypt/live/mail.example.com:ro" in svc["volumes"]
+    assert "/etc/letsencrypt/archive/mail.example.com:/etc/letsencrypt/archive/mail.example.com:ro" in svc["volumes"]
+    assert svc["environment"]["SSL_TYPE"] == "letsencrypt"
+    # behind a wildcard certificate: its folder, seen at the name the mail server looks for
+    wild = TEMPLATES["mail"].compose(ctx("mail", {"mail_domain": "example.com"}, domain="mail.example.com",
+                                         ports={"smtp": 25, "submissions": 465, "submission": 587, "imaps": 993},
+                                         cert="mas-wildcard-example.com"))["services"]["mailserver"]["volumes"]
+    assert "/etc/letsencrypt/live/mas-wildcard-example.com:/etc/letsencrypt/live/mail.example.com:ro" in wild
+    assert "/etc/letsencrypt/archive/mas-wildcard-example.com:/etc/letsencrypt/archive/mas-wildcard-example.com:ro" in wild
+    # no certificate yet: nothing mounted (Docker would make an empty folder where certbot must create it)
+    none = TEMPLATES["mail"].compose(ctx("mail", {"mail_domain": "example.com"}, domain="mail.example.com",
+                                         ports={"smtp": 25, "submissions": 465, "submission": 587, "imaps": 993}))
+    assert not any("letsencrypt" in v for v in none["services"]["mailserver"]["volumes"])
     custom = TEMPLATES["custom"].compose(ctx("custom", {"image": "nginx:alpine", "web_port": 80,
                                                         "public_ports": "2222:22"}, web_port=7106))
     assert custom["services"]["app"]["ports"] == ["127.0.0.1:7106:80", "2222:22"]
@@ -324,7 +339,7 @@ def test_sxnmail(env):
     assert mail["image"] == "mas-x-server:local" and mail["build"] == {"context": "/srv/mas/stacks/x/src/server"}
     assert web["build"] == {"context": "/srv/mas/stacks/x/src"} and "25:25" in mail["ports"]
     assert mail["environment"]["TLS_CERT"] == "/etc/letsencrypt/live/mail.example.com/fullchain.pem"
-    assert "/etc/letsencrypt:/etc/letsencrypt:ro" in mail["volumes"]
+    assert not any(v.startswith("/etc/letsencrypt:") for v in mail["volumes"])
     assert mail["cap_add"] == ["NET_ADMIN"] and "cap_add" not in web  # fail2ban, in the mail container only
     assert web["ports"] == ["127.0.0.1:7110:3000"]  # the webmail only behind nginx
     assert web["environment"]["IMAP_HOST"] == "mail" and web["environment"]["SESSION_SECRET"] == "ss"
@@ -779,3 +794,18 @@ def test_a_token_cannot_put_a_gitlab_runner_on_the_server(env):
     assert db.get_app("runner") is None
     r = client.post("/api/apps/box/stack/actions/register", json={"values": {"token": "glrt-" + "a" * 20}}, headers=t)
     assert r.status_code == 403 and "dashboard" in r.json()["detail"]
+
+
+def test_a_mail_server_written_before_sees_every_key_until_it_is_deployed_again(tmp_path):
+    from mas.health import check_stack_certificates
+    host = FixtureHost(tmp_path / "root")
+    db = Database(tmp_path / "mas.db")
+    config = Config()
+    db.create_app("mail", name="mail", repo="", branch="", type="node", mode="stack")
+    root = str(PurePosixPath(config.apps_dir).parent / "stacks")
+    host.write_text(f"{root}/mail/docker-compose.yml", "volumes:\n- /etc/letsencrypt:/etc/letsencrypt:ro\n")
+    [check] = check_stack_certificates(host, config, db)
+    assert check.level == "warning" and "mail" in check.detail
+    host.write_text(f"{root}/mail/docker-compose.yml",
+                    "volumes:\n- /etc/letsencrypt/live/m.example.com:/etc/letsencrypt/live/m.example.com:ro\n")
+    assert check_stack_certificates(host, config, db) == []

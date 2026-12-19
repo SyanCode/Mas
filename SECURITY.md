@@ -743,3 +743,9 @@ Found by an internal review and fixed:
     with a `glrt-` token of its holder's own GitLab project, then run anything on the server through a pipeline.
     Creating a GitLab Runner service and its "Register on GitLab" action are now refused to API tokens (MCP
     included): they are done in the dashboard.
+  - **A mail server sees its own certificate only.** The mail servers of the catalog (docker-mailserver, SXN Mail)
+    mounted all of `/etc/letsencrypt` read-only: the private key of every site of the server and the key of the Let's
+    Encrypt account, in a container that faces the internet all day. They now mount `live/<their name>` and its
+    archive folder only (a wildcard certificate that covers the name is mounted at that name), nothing when there is
+    no certificate yet (Docker would make an empty folder where certbot must create it). Renewals still reach the
+    container. A service written before shows a warning on the Health page until it is deployed again.

@@ -60,6 +60,18 @@ class Ctx:
     domain: str | None
     # /etc/localtime is a file here (Alpine has none without tzdata: Docker would make it a directory on the host)
     localtime: bool = True
+    # The certificate folder of ``domain`` in /etc/letsencrypt/live (its own, or a wildcard one), if it exists
+    cert: str | None = None
+
+
+def cert_mounts(ctx: Ctx) -> list[str]:
+    """The certificate of the service's own name, read-only, at /etc/letsencrypt/live/<domain>: never the whole of
+    /etc/letsencrypt, which holds the private key of every site of the server and of the ACME account (a mail server
+    faces the internet all day). Its archive folder comes along, the files of live/ being links into it."""
+    if not ctx.domain or not ctx.cert:
+        return []
+    return [f"/etc/letsencrypt/live/{ctx.cert}:/etc/letsencrypt/live/{ctx.domain}:ro",
+            f"/etc/letsencrypt/archive/{ctx.cert}:/etc/letsencrypt/archive/{ctx.cert}:ro"]
 
 
 @dataclass
@@ -300,7 +312,7 @@ def _mail(ctx: Ctx) -> dict:
         ports=[f"{ctx.ports[p]}:{c}" for p, c in (("smtp", 25), ("submissions", 465), ("submission", 587),
                                                   ("imaps", 993))],
         volumes=[f"{d}/mail-data:/var/mail", f"{d}/mail-state:/var/mail-state", f"{d}/mail-logs:/var/log/mail",
-                 f"{d}/config:/tmp/docker-mailserver", "/etc/letsencrypt:/etc/letsencrypt:ro",
+                 f"{d}/config:/tmp/docker-mailserver", *cert_mounts(ctx),
                  *(["/etc/localtime:/etc/localtime:ro"] if ctx.localtime else [])])}}
 
 
@@ -329,7 +341,7 @@ def _sxnmail(ctx: Ctx) -> dict:
         environment={"MAIL_HOSTNAME": host, "TLS_CERT": f"{live}/fullchain.pem", "TLS_KEY": f"{live}/privkey.pem",
                      "ADMIN_ADDRESS": ctx.options.get("admin", ""), "ADMIN_PASSWORD": ctx.secrets.get("admin_password", "")},
         ports=[f"{ctx.ports[p.name]}:{p.container}" for p in TEMPLATES["sxnmail"].ports],
-        volumes=[f"{d}:/data", "/etc/letsencrypt:/etc/letsencrypt:ro"])
+        volumes=[f"{d}:/data", *cert_mounts(ctx)])
     # The webmail talks to the mail container over the stack's private network: TLS, not checked against
     # the public name (the certificate may still be the self-signed fallback while Let's Encrypt is pending).
     web = _service(
@@ -1011,7 +1023,19 @@ class StackManager:
         files = f"{self.dir(app['id'])}/data"
         return Ctx(app["id"], spec.get("options", {}), env, str(self.host.real(files)), files, app["port"],
                    {k: int(v) for k, v in spec.get("ports", {}).items()}, app["domain"],
-                   self.host.is_file("/etc/localtime"))
+                   self.host.is_file("/etc/localtime"), self._cert(app["domain"]))
+
+    def _cert(self, domain: str | None) -> str | None:
+        """Its certificate folder, both halves present (a missing source would be made an empty folder by Docker, and
+        certbot then refuses to create the certificate there)."""
+        if not domain:
+            return None
+        find = getattr(self.deployer, "cert_folder", None)
+        folder = find(domain) if find else (domain if self.host.exists(f"/etc/letsencrypt/live/{domain}/fullchain.pem")
+                                            else None)
+        if folder and self.host.is_dir(f"/etc/letsencrypt/archive/{folder}"):
+            return folder
+        return None
 
     def _cmd(self, app: dict, args: list[str]) -> list[str]:
         folder = self.dir(app["id"])
