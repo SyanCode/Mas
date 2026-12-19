@@ -240,3 +240,21 @@ def test_a_copy_cut_short_is_never_listed(env):
     backups._tar = real
     name = backups.backup("mc")
     assert [p.name for p in target.iterdir()] == [name]
+
+
+def test_owners_are_kept_by_number(env):
+    """A container's users (postgres 999, vmail 5000) are not this server's: tar keeps and restores their uids."""
+    import os
+    client, host, db, backups, calls, state, h = env
+    level = host.real("/srv/mas/stacks/mc/data/world/level.dat")
+    if os.geteuid() == 0:
+        os.chown(level, 4242, 4243)
+    seen = []
+    real = backups._tar
+    backups._tar = lambda argv: seen.append(argv) or real(argv)
+    name = backups.backup("mc")
+    backups.restore("mc", name)
+    assert all("--numeric-owner" in argv for argv in seen) and len(seen) == 2
+    if os.geteuid() == 0:
+        st = os.stat(level)
+        assert (st.st_uid, st.st_gid) == (4242, 4243)

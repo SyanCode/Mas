@@ -162,7 +162,7 @@ class StackBackups:
             try:
                 if running:
                     self.stacks.compose(app, ["stop"], timeout=600)
-                self._tar(["tar", "czf", str(partial), "-C", str(self.host.real(folder)), "data"])
+                self._tar(["tar", "czf", str(partial), "--numeric-owner", "-C", str(self.host.real(folder)), "data"])
                 os.replace(partial, target / name)
             except (BackupError, StackError, OSError):
                 partial.unlink(missing_ok=True)
@@ -198,7 +198,9 @@ class StackBackups:
             if self.host.exists(data):
                 self.host.rename(data, aside)
             try:
-                self._tar(["tar", "xzf", str(archive), "-C", str(self.host.real(folder))])
+                # by uid, not by name: a container's postgres (999) or vmail (5000) means nothing to this server's
+                # user list, and on another server a user of the same name may have another uid
+                self._tar(["tar", "xzf", str(archive), "--numeric-owner", "-C", str(self.host.real(folder))])
             except BackupError:
                 self.host.remove(data)
                 if self.host.exists(aside):
