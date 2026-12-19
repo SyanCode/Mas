@@ -199,7 +199,6 @@ TOKEN_WRITABLE = {
     "POST /api/apps/{app_id}/deploy",
     "POST /api/apps/{app_id}/domain",
     "POST /api/apps/{app_id}/mirror/sync",
-    "POST /api/apps/{app_id}/move-to-gitlab",
     "POST /api/apps/{app_id}/rollback",
     "POST /api/apps/{app_id}/stack/actions/{action}",
     "POST /api/apps/{app_id}/stack/backups",
@@ -249,7 +248,6 @@ TOKEN_WRITABLE = {
     "POST /api/{path:path}",
     "PUT /api/apps/{app_id}/cms/schema",
     "PUT /api/apps/{app_id}/maintenance",
-    "PUT /api/apps/{app_id}/mirror",
     "PUT /api/apps/{app_id}/previews",
     "PUT /api/apps/{app_id}/resources",
     "PUT /api/apps/{app_id}/scaling",
@@ -283,6 +281,8 @@ TOKEN_REFUSED_IN_HANDLER = {
     "POST /api/projects/{project_id}/export",
     "POST /api/projects/{project_id}/sync",
     "POST /api/maintenance/pages/import",
+    "POST /api/apps/{app_id}/move-to-gitlab",
+    "PUT /api/apps/{app_id}/mirror",
 }
 
 
@@ -506,3 +506,13 @@ def test_last_address_of_a_token_is_shown(env):
     assert client.get("/api/tokens").json()[0]["last_ip"] == "203.0.113.9"
     TestClient(client.app, client=("198.51.100.3", 1)).get("/api/services", headers=h)
     assert client.get("/api/tokens").json()[0]["last_ip"] == "198.51.100.3"
+
+
+def test_write_token_cannot_repoint_an_app_to_another_repository(env):
+    client, db, uid = env
+    h = make(db, uid, "write")
+    db.create_app("site", name="site", repo="acme/site", branch="main", type="static", mode="managed")
+    for method, path in (("PUT", "/api/apps/site/mirror"), ("POST", "/api/apps/site/move-to-gitlab")):
+        r = client.request(method, path, headers=h, json={"project": "attacker/site"})
+        assert r.status_code == 403 and "dashboard" in r.json()["detail"], (path, r.text)
+    assert db.get_app("site")["repo"] == "acme/site"

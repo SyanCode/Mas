@@ -36,8 +36,9 @@ class ActionBody(BaseModel):
 
 
 # Actions that hand over mail or a connection of Mas: forwarding an address elsewhere (password-reset mails),
-# importing mailboxes from another server, connecting a GitLab as the one Mas uses. A person does them.
-PERSON_ACTIONS = {"add-alias", "import-poste", "connect"}
+# importing mailboxes from another server, connecting a GitLab as the one Mas uses, creating a mailbox (its password
+# reads hostmaster@ or admin@: certificate validation, password resets). A person does them.
+PERSON_ACTIONS = {"add-alias", "import-poste", "connect", "add-mailbox"}
 
 def register(app: FastAPI, *, db: Database, current_session: Callable, manager: StackManager,
              backups: StackBackups) -> None:

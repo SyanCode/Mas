@@ -514,7 +514,8 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
     @mcp.tool(annotations=ACT)
     async def stack_action(ctx: Context, app_id: str, action: str, values: dict | None = None) -> dict:
         """Run one of the predefined actions of a ready-made service (their ids and fields are in
-        `list_stack_templates`, for example add-mailbox on a mail server)."""
+        `list_stack_templates`, for example a restart of a game server). Creating a mailbox or an alias, importing
+        mailboxes and connecting a GitLab are done by a person in the dashboard."""
         async with mas(ctx) as m:
             r = await _call(m.post(f"/api/apps/{app_id}/stack/actions/{action}", json={"values": values or {}}))
         return {"output": UNTRUSTED + str(r.get("output", ""))}

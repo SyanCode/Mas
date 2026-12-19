@@ -1,7 +1,8 @@
 """Several Mas servers working together: one drives, the others run copies of its apps.
 
-Joining: server B creates a join token (shown once, stored hashed); server A adds B with its dashboard
-URL and that token. A token lets its holder deploy code on the server: it is as sensitive as a root
+Joining: server B creates a join token (shown once, stored as its SHA-256, which is also the key that
+signs the calls: whoever reads B's mas.db can drive B, as whoever reads its secret.key could); server A
+adds B with its dashboard URL and that token. A token lets its holder deploy code on the server: it is as sensitive as a root
 password, and travels only over HTTPS.
 
 Load balancing: an app of A can run on servers of the cluster too. When A deploys it, every chosen

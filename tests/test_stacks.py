@@ -762,6 +762,6 @@ def test_a_token_cannot_forward_mail_import_mailboxes_or_connect_gitlab(env):
     r = client.post("/api/stacks", json={"template": "custom", "id": "box", "options": {"image": "nginx:alpine"}}, headers=h)
     assert r.status_code == 200, r.text
     t = _token(client, db)
-    for action in ("add-alias", "import-poste", "connect"):
+    for action in ("add-alias", "import-poste", "connect", "add-mailbox"):
         r = client.post(f"/api/apps/box/stack/actions/{action}", json={"values": {}}, headers=t)
         assert r.status_code == 403 and "dashboard" in r.json()["detail"], action

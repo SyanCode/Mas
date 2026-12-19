@@ -248,6 +248,8 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
 
     @app.put("/api/apps/{app_id}/mirror")
     async def put_mirror(app_id: str, body: MirrorBody, s=Depends(current_session)) -> dict:
+        if s.token_id is not None:  # the code that runs with the app's variables is chosen in the dashboard
+            raise HTTPException(403, "the repository of an app is chosen in the dashboard, not with an API token")
         target = find(app_id)
         try:
             state = await asyncio.to_thread(mirror.configure, target, (body.project or "").strip() or None)
@@ -263,6 +265,8 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
         """Deploy an app from GitLab instead of GitHub, without a rebuild nor a second of downtime: the repository is
         copied (every branch and tag), Mas checks that GitLab has the very commit that is live, then the app follows
         GitLab (webhook added). The previews of GitHub pull requests are removed; the GitHub repository is not touched."""
+        if s.token_id is not None:  # the code that runs with the app's variables is chosen in the dashboard
+            raise HTTPException(403, "the repository of an app is chosen in the dashboard, not with an API token")
         target = find(app_id)
         if (target.get("source") or "github") == "gitlab":
             raise HTTPException(409, "this app is already deployed from GitLab")

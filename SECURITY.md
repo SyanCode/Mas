@@ -565,3 +565,11 @@ Found by an internal review and fixed:
     follow it.
   - **Off-site endpoint** (defence in depth, administrators only): this server's loopback and link-local addresses
     (cloud metadata) are refused; a NAS on the local network is still accepted.
+  - **A write API token could repoint an app's repository**: choosing a GitLab mirror or moving an app to GitLab
+    (which changes the repository it deploys from, and copies its private code into the chosen project) is now
+    done in the dashboard only, like the other repository fields.
+  - **A write API token could create a mailbox** on a mail server stack and read its password (hostmaster@ or
+    admin@ validate TLS certificates and receive password resets): mailboxes are now created by a person, like
+    aliases.
+  - Known limit: a cluster join token is stored as its SHA-256, which also keys the signed calls; reading a
+    server's `mas.db` lets one drive that server, as reading its `secret.key` already does. Protect backups.
