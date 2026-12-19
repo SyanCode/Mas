@@ -72,10 +72,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
 
     def peer(request: Request) -> dict:
         """Another Mas holding a join token of this server."""
-        auth = request.headers.get("authorization", "")
         sealed = request.headers.get("x-mas-peer")  # only mas.clusterseal sets it, after checking the signature
-        found = cluster.check_sealed(sealed) if sealed else \
-            cluster.check_token(auth[7:].strip() if auth.lower().startswith("bearer ") else None)
+        found = cluster.check_sealed(sealed)  # a join token sent in clear (Mas before sealed calls) is refused
         if found is None:
             raise HTTPException(401, "invalid cluster token")
         try:
@@ -161,7 +159,10 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
             raise HTTPException(400, "invalid state") from None
         if not isinstance(state, dict) or not isinstance(state.get("apps"), list):
             raise HTTPException(400, "invalid state")
-        await asyncio.to_thread(cluster.store_state, state)
+        try:
+            await asyncio.to_thread(cluster.store_state, state)
+        except ClusterError as exc:
+            raise HTTPException(400, str(exc)) from None
         return {"ok": True}
 
     @app.put("/api/cluster/copies/{app_id}")

@@ -901,3 +901,20 @@ Found by an internal review and fixed:
   - **Wildcard certificates leave other tools' DNS challenges alone**: the certbot hook of Mas reuses a TXT record at
     `_acme-challenge` only when Mas wrote its value before (remembered across reboots); a record another ACME
     client or a person put there is never overwritten, so their validation does not fail.
+  - **No more join token in clear, even for old servers**: a server answering "invalid cluster token" to a signed
+    call got the token as a bearer, so anyone able to answer that (a man in the middle on `http://`, a server at
+    a reused address) received the root of every key. The fallback is gone on both sides: a server must run a Mas
+    with signed calls, and the primary says so instead of sending the token.
+  - **The primary's epoch is required and may not leap**: a signed call without `X-Mas-Primary` is refused, and an
+    epoch more than 10 ahead of the latest one seen too, so one bad call cannot lock the real primary out forever.
+  - **The state a primary sends is checked like the dashboard's input** before it is stored and again at
+    promotion: app ids, repositories, branches, domains and aliases, commands, folder to serve, variables, account
+    names and roles, server addresses, GitHub App, Let's Encrypt e-mail. A primary that was taken over can no
+    longer slip a second line into a unit or an nginx site through `mas agent promote`.
+  - **A server cannot take the address of another**: the Servers page follows a server whose private address
+    changed (audited), but refuses an address that is this server's or another server's, where its copies'
+    traffic would go.
+  - **What a server says about itself is whitelisted**: known fields only, texts made printable and capped
+    (names went to logs as they came), GitLab addresses `http(s)://` only.
+  - **The GitHub token lent to the other servers for a build is revoked when this server's build fails**, not
+    left to expire within the hour.

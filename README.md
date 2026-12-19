@@ -1034,6 +1034,7 @@ The **Servers** page turns several Mas servers into one cluster, driven from one
   The state holds every secret: untick **Can take over** on a server you trust less and it receives
   nothing (what it had is erased). Calls between servers are signed and encrypted with keys derived from
   the join token, which itself never travels: a plain `http://` private network does not expose them.
+  Every server of a cluster must run a Mas with signed calls: an older one is refused, update it first.
 - `sudo mas agent leave` turns an agent back into a normal Mas with its dashboard.
 
 ## How detection works

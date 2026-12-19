@@ -19,6 +19,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -37,8 +38,9 @@ from cryptography.fernet import InvalidToken
 from mas import __version__, clusterseal
 from mas.config import Config, save_section
 from mas.db import Database
-from mas.deploy import PROXY_TYPES, DeployError, Deployer, ReleaseLog, allocate_port, app_instances
-from mas.envcrypt import decrypt_env, encrypt_env, load_fernet
+from mas.deploy import (DOMAIN_RE, PROXY_TYPES, DeployError, Deployer, ReleaseLog, allocate_port, app_instances,
+                        validate_app, validate_commands)
+from mas.envcrypt import ENV_KEY_RE, decrypt_env, encrypt_env, load_fernet
 from mas.host import Host
 from mas.models import ServiceType
 
@@ -46,6 +48,7 @@ log = logging.getLogger(__name__)
 
 TOKEN_PREFIX = "masc_"
 EPOCH_SETTING = "cluster_epoch"
+MAX_EPOCH_LEAP = 10  # promotions a server may have missed while it was off
 PRIMARY_SETTING = "cluster_primary"
 STATE_SETTING = "cluster_state"
 PROMOTED_SETTING = "cluster_promoted_deploys"
@@ -103,6 +106,92 @@ def validate_url(url: str) -> str:
 
 
 Opener = Callable[[str, str, dict, bytes | None, float], tuple[int, Any]]
+
+
+USERNAME_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,31}$")  # as mas.auth
+ROLES = ("admin", "editor", "author", "viewer")  # as mas.db
+LINE_RE = re.compile(r"^[^\x00-\x1f\x7f]{0,500}$")
+
+
+def check_state(state: Any) -> dict:
+    """The state a primary sends, checked like the same data typed in the dashboard: it becomes apps, units,
+    nginx sites and accounts on promotion, and a primary that was taken over sends what it wants."""
+    def fail(what: str):
+        raise ClusterError(f"invalid state: {what}")
+
+    def line(value, what, optional=True):
+        if value is None and optional:
+            return
+        if not isinstance(value, str) or not LINE_RE.fullmatch(value):
+            fail(what)
+
+    if not isinstance(state, dict) or not isinstance(state.get("apps", []), list):
+        fail("not an object")
+    if state.get("cleared"):
+        return state
+    epoch = state.get("epoch", 1)
+    if not isinstance(epoch, int) or isinstance(epoch, bool) or not 1 <= epoch < 2 ** 31:
+        fail("epoch")
+    primary = state.get("primary") or {}
+    if not isinstance(primary, dict):
+        fail("primary")
+    line(primary.get("name"), "primary name")
+    if primary.get("address") is not None:
+        try:
+            validate_address(primary["address"])
+        except (ClusterError, TypeError, AttributeError):
+            fail("primary address")
+    for srv in state.get("servers") or []:
+        if not isinstance(srv, dict):
+            fail("server")
+        line(srv.get("name"), "server name", optional=False)
+        line(srv.get("token"), "server token")
+        if srv.get("token") is not None and not srv["token"].startswith(TOKEN_PREFIX):
+            fail("server token")
+        try:
+            validate_url(srv.get("url"))
+            if srv.get("address") is not None:
+                validate_address(srv["address"])
+        except (ClusterError, TypeError, AttributeError):
+            fail(f"server {srv.get('name')}")
+    for a in state.get("apps") or []:
+        if not isinstance(a, dict) or not all(isinstance(a.get(k), str) for k in ("id", "name", "repo", "branch",
+                                                                                     "type")):
+            fail("app")
+        try:
+            validate_app(a["id"], a["repo"], a["branch"], a.get("domain"), a["type"])
+            validate_commands(a.get("build_command"), a.get("start_command"), a.get("root_dir"))
+        except (DeployError, TypeError) as exc:
+            fail(f"app {a['id']}: {exc}")
+        line(a["name"], f"app {a['id']} name")
+        aliases = a.get("aliases") or []
+        if not isinstance(aliases, list) or not all(isinstance(d, str) and DOMAIN_RE.fullmatch(d) for d in aliases):
+            fail(f"app {a['id']} aliases")
+        env = a.get("env") or {}
+        if not isinstance(env, dict) or not all(isinstance(k, str) and ENV_KEY_RE.fullmatch(k) and isinstance(v, str)
+                                                and "\n" not in v and "\r" not in v for k, v in env.items()):
+            fail(f"app {a['id']} variables")
+        if not isinstance(a.get("cluster") or [], list):
+            fail(f"app {a['id']} servers")
+    for u in state.get("users") or []:
+        if not isinstance(u, dict) or not isinstance(u.get("username"), str) \
+                or not USERNAME_RE.fullmatch(u["username"]) or u.get("role", "admin") not in ROLES:
+            fail("account")
+        line(u.get("password_hash"), "account password", optional=False)
+        line(u.get("totp_secret"), "account two-factor secret")
+    gh = state.get("github")
+    if gh is not None:
+        if not isinstance(gh, dict) or not isinstance(gh.get("app_id"), int) \
+                or not isinstance(gh.get("private_key"), str) or "PRIVATE KEY" not in gh["private_key"] \
+                or len(gh["private_key"]) > 20_000:
+            fail("GitHub App")
+        line(gh.get("app_slug"), "GitHub App name")
+        line(gh.get("webhook_secret"), "GitHub webhook secret")
+    email = state.get("letsencrypt_email")
+    line(email, "Let's Encrypt e-mail")
+    if email is not None and "@" not in email:
+        fail("Let's Encrypt e-mail")
+    return state
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -213,15 +302,6 @@ class Cluster:
         self.db.create_cluster_token(name.strip()[:60] or "cluster", hash_token(token))
         return token
 
-    def check_token(self, token: str | None) -> dict | None:
-        """A bearer join token (servers before sealed calls); refused once its holder has called sealed."""
-        if not token or not token.startswith(TOKEN_PREFIX):
-            return None
-        token_hash = hash_token(token)
-        if token_hash in self._set(SEALED_TOKENS):
-            return None  # the token went over the network in clear: someone replays it
-        return self.db.use_cluster_token(token_hash)
-
     def check_sealed(self, token_hash: str | None) -> dict | None:
         """The join token that signed a sealed call (checked by mas.clusterseal)."""
         if not token_hash:
@@ -257,11 +337,10 @@ class Cluster:
             status, payload = self.opener(method, f"{server['url']}{path}", headers, data, timeout)
             if status == 401 and isinstance(payload, dict) and payload.get("detail") == "invalid cluster token" \
                     and server["url"] not in self._set(SEALED_PEERS):
-                # a server not updated yet: the token as a bearer (never for one that answered sealed once)
-                headers["Authorization"] = f"Bearer {token}"
-                data = None if body is None else json.dumps(body).encode()
-                status, payload = self.opener(method, f"{server['url']}{path}", headers, data, timeout)
-            elif status < 500 and clusterseal.is_sealed(payload):
+                # the join token is never sent in clear: a Mas before sealed calls must be updated first
+                raise ClusterError(f"{server['name']}: refused the signed call (update Mas on that server, or "
+                                   "create a new join token there)")
+            if status < 500 and clusterseal.is_sealed(payload):
                 payload = clusterseal.open_payload(token_hash, payload, clusterseal.nonce_of(authorization))
                 if server["url"] not in self._set(SEALED_PEERS):
                     self._add(SEALED_PEERS, server["url"])
@@ -278,17 +357,37 @@ class Cluster:
         info = self._call(server, "GET", "/api/cluster/self", timeout=timeout)
         if not isinstance(info, dict):
             raise ClusterError(f"{server['name']}: an answer that is not an object")
-        out = dict(info)
-        if not isinstance(out.get("address"), (str, type(None))):
-            out["address"] = None
-        memory = out.get("memory")
-        out["memory"] = {k: v for k, v in memory.items() if isinstance(v, (int, float)) and not isinstance(v, bool)} \
+        def text(value, limit=120):  # shown on the Servers page and written to the logs
+            if not isinstance(value, str):
+                return None
+            return "".join(c for c in value if c.isprintable())[:limit] or None
+
+        def number(value):
+            return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+        out: dict = {"name": text(info.get("name"), 60), "version": text(info.get("version"), 40),
+                     "role": text(info.get("role"), 20), "cpus": number(info.get("cpus")),
+                     "uptime_s": number(info.get("uptime_s")),
+                     "address": info["address"] if isinstance(info.get("address"), str) else None}
+        load = info.get("load")
+        out["load"] = [x for x in load[:3] if number(x) is not None] if isinstance(load, list) else []
+        memory, disk = info.get("memory"), info.get("disk")
+        out["memory"] = {k: v for k, v in memory.items() if k in ("total_mb", "available_mb") and number(v) is not None} \
             if isinstance(memory, dict) else {}
-        apps = out.get("apps")
-        out["apps"] = [a for a in apps if isinstance(a, dict) and isinstance(a.get("id"), str)] \
+        out["disk"] = {k: v for k, v in disk.items() if k in ("total_gb", "free_gb") and number(v) is not None} \
+            if isinstance(disk, dict) else None
+        apps = info.get("apps")
+        out["apps"] = [{"id": a["id"][:60], "name": text(a.get("name"), 60), "type": text(a.get("type"), 20),
+                        "domain": text(a.get("domain"), 253), "replica_of": text(a.get("replica_of"), 60),
+                        "sha": text(a.get("sha"), 64), "status": text(a.get("status"), 20)}
+                       for a in apps[:500] if isinstance(a, dict) and isinstance(a.get("id"), str)] \
             if isinstance(apps, list) else []
-        found = out.get("gitlab")
-        out["gitlab"] = [g for g in found if isinstance(g, dict)] if isinstance(found, list) else []
+        found = info.get("gitlab")
+        out["gitlab"] = [{"kind": text(g.get("kind"), 20), "name": text(g.get("name"), 60),
+                          "image": text(g.get("image"), 200), "version": text(g.get("version"), 40),
+                          "url": g["url"][:300] if isinstance(g.get("url"), str)
+                          and re.fullmatch(r"https?://[^\s<>\"'\\]+", g["url"]) else None}
+                         for g in found[:10] if isinstance(g, dict)] if isinstance(found, list) else []
         return out
 
     def add_server(self, url: str, token: str) -> dict:
@@ -340,9 +439,15 @@ class Cluster:
                 out["info"] = self.self_info(server, timeout=6)
                 out["latency_ms"] = round((time.monotonic() - started) * 1000)
                 if out["info"].get("address") and out["info"]["address"] != server["address"]:
-                    out["info"]["address"] = peer_address(out["info"]["address"])
-                    self.db.update_cluster_server(server["id"], address=out["info"]["address"])
-                    out["address"] = out["info"]["address"]
+                    moved = peer_address(out["info"]["address"])
+                    taken = {self.address()} | {s["address"] for s in servers if s["id"] != server["id"]}
+                    if moved in taken:  # its copies' traffic would go to this server or another one
+                        raise ClusterError(f"{server['name']} says its address is {moved}, the address of another "
+                                           "server: kept the known one, check that server")
+                    self.db.update_cluster_server(server["id"], address=moved)
+                    self.db.audit("cluster", "server-address", True, detail=f"{server['name']}: {server['address']} "
+                                  f"→ {moved}")
+                    out["info"]["address"] = out["address"] = moved
             except ClusterError as exc:
                 out["error"] = str(exc)
             return out
@@ -364,21 +469,26 @@ class Cluster:
             return 1
 
     def accept_primary(self, header: str | None) -> None:
-        """On a driven server: refuse calls from a primary older than the latest one seen."""
-        if not header or ":" not in header:
-            return
-        epoch_text, _, name = header.partition(":")
+        """On a driven server: refuse calls from a primary older than the latest one seen. The header is signed
+        with the call (mas.clusterseal), it is required, and the epoch may not leap ahead: a single bad call
+        must not lock the real primary out with a huge epoch."""
+        epoch_text, _, name = (header or "").partition(":")
+        name = "".join(c for c in name if c.isprintable()).strip()[:60]
         try:
             epoch = int(epoch_text)
         except ValueError:
-            return
+            epoch = 0
+        if epoch < 1 or not name:
+            raise ClusterError("a call without the primary's epoch: update Mas on the primary server")
         seen = self.epoch()
         if epoch < seen:
             raise ClusterError(f"{name} is not the primary anymore (a newer primary took over): "
                                "remove the servers from its Servers page or promote it again")
+        if epoch > seen + MAX_EPOCH_LEAP:
+            raise ClusterError(f"{name} claims epoch {epoch} while this server knows {seen}: refused")
         if epoch > seen:
             self.db.set_setting(EPOCH_SETTING, str(epoch))
-        self.db.set_setting(PRIMARY_SETTING, name[:60])
+        self.db.set_setting(PRIMARY_SETTING, name)
 
     def state(self) -> dict:
         fernet = self._fernet()
@@ -455,6 +565,7 @@ class Cluster:
         if state.get("cleared"):  # the primary no longer trusts this server to take over
             self.db.set_setting(STATE_SETTING, None)
             return
+        check_state(state)
         self.db.set_setting(STATE_SETTING, self._fernet().encrypt(json.dumps(state).encode()).decode())
 
     def stored_state(self) -> dict | None:
@@ -472,6 +583,7 @@ class Cluster:
         state = self.stored_state()
         if state is None:
             raise ClusterError("no state received from a primary yet: this server cannot take over")
+        check_state(state)  # kept by an older Mas that did not check it on receipt
         old = state.get("primary") or {}
         if not force and old.get("address") and (probe or _answers)(old["address"]):
             raise ClusterError(f"{old.get('name')} ({old['address']}) still answers: promote with --force only if "
@@ -731,10 +843,19 @@ class Cluster:
         for t in threads:
             t.start()
 
+        revoked = threading.Event()
+
+        def revoke_once() -> None:
+            if not revoked.is_set():
+                revoked.set()
+                revoke()
+
         def wait() -> list[str]:
-            for t in threads:
-                t.join()
-            revoke()
+            try:
+                for t in threads:
+                    t.join()
+            finally:
+                revoke_once()
             backends = []
             for s in servers:
                 ok, error, ports = results.get(s["id"], (False, "no answer", []))
@@ -747,6 +868,7 @@ class Cluster:
                     rlog.line(f"warning: {s['name']}: copy not available ({error}); left out of the load balancer")
             return backends
 
+        wait.abandon = revoke_once  # type: ignore[attr-defined] - this build failed: the copies' token goes now
         return wait
 
     # -- copies of an app of another server (this server is driven) ---------------------

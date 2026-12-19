@@ -51,7 +51,7 @@ def mas(tmp_path: Path, name: str, opener=None):
     return client, app, db, host, {"X-CSRF-Token": csrf}
 
 
-def sealed(client, token, method, path, body=None, primary=""):
+def sealed(client, token, method, path, body=None, primary="1:a"):
     """A call signed like the primary's (mas.clusterseal): (status, opened answer)."""
     h = auth_hash(token)
     authorization, data = clusterseal.seal_request(h, method, path, primary, body)
@@ -144,6 +144,10 @@ def test_join_overview_and_a_copy(pair):
     assert pair["b_app"].state.deployer.sources[rid].token(0) == "ghs_clone_token_for_b"
     pair["b_db"].update_release(rid, status="live")  # B built it
     assert wait() == [f"10.0.0.2:{copy['port']}"] and FakeGitHub.revoked == 1  # revoked once built
+    # a build that fails here gives the lent token back at once, and only once
+    lent = pair["a_app"].state.deployer.spread({**db.get_app("web"), "cluster": "[]"}, SHA, log)
+    lent.abandon()
+    assert FakeGitHub.revoked == 2 and lent() == [] and FakeGitHub.revoked == 2
 
     # B refuses to overwrite one of its own apps, and to delete it
     pair["b_db"].create_app("own", name="own", repo="acme/own", branch="main", type="node", port=7200)
@@ -222,8 +226,9 @@ def test_an_agent_has_no_dashboard(tmp_path):
     for path in ("/api/services", "/api/apps", "/api/cluster", "/", "/api/session"):
         assert client.get(path).status_code == 404  # nothing but the calls of the primary server
     token = app.state.cluster.create_token("primary")
-    info = client.get("/api/cluster/self", headers={"Authorization": f"Bearer {token}"}).json()
-    assert info["address"] == "10.0.0.7"
+    assert client.get("/api/cluster/self", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    code, info = sealed(client, token, "GET", "/api/cluster/self")
+    assert code == 200 and info["address"] == "10.0.0.7"
     assert validate_url("http://10.0.0.7:7070") == "http://10.0.0.7:7070"
     for bad in ("http://203.0.113.4:7070", "http://mas.example.com", "ftp://10.0.0.7"):
         with pytest.raises(ClusterError):
@@ -328,6 +333,47 @@ def test_a_server_takes_over_when_the_primary_is_gone(pair):
     assert code == 409 and "not the primary anymore" in answer["detail"]
 
 
+def test_a_hostile_state_is_refused(pair):
+    """The state becomes apps, units, nginx sites and accounts on promotion: checked like the dashboard does."""
+    from mas.cluster import check_state
+    b, bh, b_app = pair["b"], pair["bh"], pair["b_app"]
+    b.put("/api/cluster/self", json={"name": "b", "address": "10.0.0.2"}, headers=bh)
+    token = b.post("/api/cluster/tokens", json={"name": "a"}, headers=bh).json()["token"]
+    app = {"id": "web", "name": "web", "repo": "acme/web", "branch": "main", "type": "nextjs",
+           "domain": "web.example.com", "root_dir": "", "build_command": None, "start_command": None}
+    assert sealed(b, token, "PUT", "/api/cluster/state", {"apps": [app]})[0] == 200
+    bad = [{"apps": [{**app, "start_command": "node a\nExecStartPre=/bin/sh -c id"}]},
+           {"apps": [{**app, "domain": "x.com;\n}"}]},
+           {"apps": [{**app, "aliases": ["a.com\nserver {"]}]},
+           {"apps": [{**app, "env": {"A": "1\nB=2"}}]},
+           {"apps": [{**app, "root_dir": "../../etc"}]},
+           {"apps": [], "users": [{"username": "../root", "password_hash": "x", "role": "admin"}]},
+           {"apps": [], "users": [{"username": "eve", "password_hash": "x", "role": "god"}]},
+           {"apps": [], "servers": [{"name": "c", "url": "http://203.0.113.4:7070", "token": "masc_x"}]},
+           {"apps": [], "letsencrypt_email": "a@b.c\n[github]"},
+           {"apps": [], "epoch": 2 ** 40}]
+    for state in bad:
+        code, answer = sealed(b, token, "PUT", "/api/cluster/state", state)
+        assert code == 400 and "invalid state" in answer["detail"], state
+    assert b_app.state.cluster.stored_state()["apps"][0]["id"] == "web"  # the good one is kept
+    with pytest.raises(ClusterError):
+        check_state(bad[0])
+
+
+def test_a_server_cannot_take_the_address_of_another(pair):
+    a, b, ah, bh = pair["a"], pair["b"], pair["ah"], pair["bh"]
+    a.put("/api/cluster/self", json={"name": "a", "address": "10.0.0.1"}, headers=ah)
+    b.put("/api/cluster/self", json={"name": "b", "address": "10.0.0.2"}, headers=bh)
+    token = b.post("/api/cluster/tokens", json={"name": "a"}, headers=bh).json()["token"]
+    assert a.post("/api/cluster/servers", json={"url": "https://mas-b.example.com", "token": token},
+                  headers=ah).status_code == 200
+    b.put("/api/cluster/self", json={"name": "b", "address": "10.0.0.1"}, headers=bh)  # A's own address
+    view = a.get("/api/cluster").json()["servers"][0]
+    assert "another server" in view["error"] and pair["a_db"].list_cluster_servers()[0]["address"] == "10.0.0.2"
+    b.put("/api/cluster/self", json={"name": "b", "address": "10.0.0.5"}, headers=bh)  # it really moved
+    assert a.get("/api/cluster").json()["servers"][0]["address"] == "10.0.0.5"
+
+
 def test_a_hostile_server_cannot_write_into_nginx(tmp_path):
     """Addresses and ports another server answers end up in nginx: anything but host:port is refused."""
     from mas.cluster import peer_address, peer_ports
@@ -392,54 +438,43 @@ def test_sealed_calls_cannot_be_replayed_or_altered(pair):
     b.put("/api/cluster/self", json={"name": "b", "address": "10.0.0.2"}, headers=bh)
     token = b.post("/api/cluster/tokens", json={"name": "a"}, headers=bh).json()["token"]
     h = auth_hash(token)
-    authorization, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)
-    first = b.get("/api/cluster/self", headers={"Authorization": authorization})
+    authorization, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "1:a", None)
+    first = b.get("/api/cluster/self", headers={"Authorization": authorization, "X-Mas-Primary": "1:a"})
     assert first.status_code == 200 and set(first.json()) == {"sealed", "v"}  # the answer is encrypted too
     assert clusterseal.open_payload(h, first.json(), clusterseal.nonce_of(authorization))["name"] == "b"
     # an older answer sent back for another request (someone on the network) does not open
-    other, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)
+    other, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "1:a", None)
     with pytest.raises(ValueError, match="not the answer"):
         clusterseal.open_payload(h, first.json(), clusterseal.nonce_of(other))
     assert b.get("/api/cluster/self", headers={"Authorization": authorization}).status_code == 401  # replayed
-    authorization, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)
+    authorization, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "1:a", None)
     assert b.get("/api/cluster/copies", headers={"Authorization": authorization}).status_code == 401  # other path
     authorization, data = clusterseal.seal_request(h, "PUT", "/api/cluster/state", "", {"apps": []})
     tampered = data.replace(b'"sealed": "', b'"sealed": "x')
     assert b.put("/api/cluster/state", headers={"Authorization": authorization}, content=tampered).status_code == 401
-    old = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)[0].split(".")
+    old = clusterseal.seal_request(h, "GET", "/api/cluster/self", "1:a", None)[0].split(".")
     old[1] = str(int(old[1]) - 3600)
     assert b.get("/api/cluster/self", headers={"Authorization": ".".join(old)}).status_code == 401  # stale
     forged = b.get("/api/cluster/self", headers={"x-mas-peer": h})  # only the middleware may set it
     assert forged.status_code == 401
+    # the primary's epoch is required, signed, and may not leap ahead (that would lock the real primary out)
+    assert sealed(b, token, "GET", "/api/cluster/self", primary="")[0] == 409
+    assert sealed(b, token, "GET", "/api/cluster/self", primary="99999:evil")[0] == 409
+    assert sealed(b, token, "GET", "/api/cluster/self", primary="3:a")[0] == 200
+    assert sealed(b, token, "GET", "/api/cluster/self", primary="1:a")[0] == 409  # older than the latest seen
 
 
-def test_old_servers_get_a_bearer_until_they_answer_sealed(tmp_path):
+def test_the_join_token_never_goes_in_clear(tmp_path):
     calls: list[str] = []
-    upgraded = {"on": False}
 
     def peer(method, url, headers, body, timeout):
         calls.append(headers["Authorization"].split()[0])
-        if headers["Authorization"].startswith("Bearer "):
-            return (200, {"name": "old", "address": "10.0.0.9"}) if not upgraded["on"] else \
-                (401, {"detail": "invalid cluster token"})
-        if not upgraded["on"]:
-            return 401, {"detail": "invalid cluster token"}  # a Mas before sealed calls
-        h = auth_hash("masc_" + "t" * 43)
-        return 200, {"sealed": clusterseal.keys(h)[1].encrypt(b'{"name": "old", "address": "10.0.0.9"}').decode()}
+        return 401, {"detail": "invalid cluster token"}  # a Mas before sealed calls, or someone in the middle
 
     a, a_app, a_db, a_host, ah = mas(tmp_path, "a", opener=peer)
     r = a.post("/api/cluster/servers", json={"url": "https://old.example.com", "token": "masc_" + "t" * 43}, headers=ah)
-    assert r.status_code == 200, r.text
-    assert calls == ["MasSeal", "Bearer"]  # tried sealed, then the old way
-    upgraded["on"] = True
-    calls.clear()
-    assert a.get("/api/cluster").json()["servers"][0]["error"] is None
-    assert calls == ["MasSeal"]
-    # it answered sealed once: a 401 asking for the old way (someone in the middle) gets no bearer
-    upgraded["on"] = False
-    calls.clear()
-    assert a.get("/api/cluster").json()["servers"][0]["error"]
-    assert calls == ["MasSeal"]
+    assert r.status_code == 400 and "update Mas" in r.json()["detail"]
+    assert calls == ["MasSeal"]  # no second try with the token as a bearer
 
 
 def test_nonces_outlive_a_restart(tmp_path):
@@ -463,10 +498,16 @@ def test_a_server_answering_odd_shapes_breaks_nothing(tmp_path):
     a, a_app, db, a_host, ah = mas(tmp_path, "a")
     cluster = a_app.state.cluster
     answers = iter([{"memory": "lots", "apps": ["x", {"id": 3}, {"id": "ok"}], "gitlab": "no", "address": 7},
+                    {"name": "b\x1b[2J\nfake log line", "secret": "x", "load": ["1", 0.5],
+                     "gitlab": [{"name": "gl", "url": "javascript:alert(1)"}, {"url": "https://gitlab.example.com"}]},
                     ["not", "an", "object"]])
     cluster._call = lambda server, method, path, body=None, timeout=15: next(answers)
     info = cluster.self_info({"name": "evil"})
-    assert info["memory"] == {} and info["apps"] == [{"id": "ok"}] and info["gitlab"] == [] and info["address"] is None
+    assert info["memory"] == {} and [a["id"] for a in info["apps"]] == ["ok"] and info["gitlab"] == [] \
+        and info["address"] is None
+    info = cluster.self_info({"name": "evil"})  # fields it does not know are dropped, texts made printable
+    assert info["name"] == "b[2Jfake log line" and "secret" not in info and info["load"] == [0.5]
+    assert [g["url"] for g in info["gitlab"]] == [None, "https://gitlab.example.com"]
     with pytest.raises(ClusterError, match="not an object"):
         cluster.self_info({"name": "evil"})
 

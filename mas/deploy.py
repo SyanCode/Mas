@@ -1631,7 +1631,12 @@ class Deployer:
         copies = self.spread(app, sha, rlog) if self.spread and json.loads(app.get("cluster") or "[]") \
             and app_type in PROXY_TYPES else None
         rlog.step("Building")
-        self._build(app, app_type, rel, user, {**env_vars, "HOME": self._r(paths.home)}, rlog)
+        try:
+            self._build(app, app_type, rel, user, {**env_vars, "HOME": self._r(paths.home)}, rlog)
+        except BaseException:
+            if copies is not None:  # the token lent to the other servers does not wait for its hour to expire
+                getattr(copies, "abandon", lambda: None)()
+            raise
         export = self._static_export(app, app_type, rel)
         if export:
             rlog.line("Next.js static export (output: 'export'): serving out/ with nginx")
