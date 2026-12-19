@@ -1362,3 +1362,23 @@ def test_backends_are_other_servers_never_this_one():
         with pytest.raises(DeployError, match="not another server"):
             validate_backends([bad])
     assert validate_backends(["10.0.0.12:3000", "[2001:db8::5]:3000"]) == ["10.0.0.12:3000", "[2001:db8::5]:3000"]
+
+
+def test_another_acme_server_and_its_account_key_never_in_the_log(env):
+    host, db, deployer, calls = env["host"], env["db"], env["deployer"], env["calls"]
+    deployer.config.acme_server = "https://ca.internal.example/acme/acme/directory"
+    deployer.config.acme_eab_kid, deployer.config.acme_eab_hmac_key = "kid-123", "s3cr3t-hmac_KEY"
+    rid, ok = deploy_once(env, SHA1)
+    log = deployer.log_path("web", rid).read_text(encoding="utf-8")
+    assert ok, log
+    certbot = next(a for a, _ in calls if "certonly" in a)
+    assert certbot[certbot.index("--server") + 1] == "https://ca.internal.example/acme/acme/directory"
+    assert certbot[certbot.index("--config") + 1] == "/etc/mas/acme.ini"
+    assert "s3cr3t-hmac_KEY" not in log and "s3cr3t-hmac_KEY" not in " ".join(certbot)
+    ini = host.real("/etc/mas/acme.ini")
+    assert ini.read_text() == "eab-kid = kid-123\neab-hmac-key = s3cr3t-hmac_KEY\n" and ini.stat().st_mode & 0o777 == 0o600
+    calls.clear()
+    deployer.config.acme_server = "http://plain.example/directory"  # never without TLS
+    rid, ok = deploy_once(env, SHA2)
+    assert ok and not [a for a, _ in calls if "certonly" in a]
+    assert "acme_server must be an https:// address" in deployer.log_path("web", rid).read_text(encoding="utf-8")

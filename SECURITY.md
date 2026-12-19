@@ -712,3 +712,6 @@ Found by an internal review and fixed:
     can't set attribute" for every error of the ACME server; Mas reads the real one (only about the requested name)
     in certbot's own log, shows it in the deploy log, and holds a refusal a retry cannot change. Checked on Debian 12
     behind Apache with a real refusal of Let's Encrypt.
+  - **Another ACME server** (`acme_server` in `config.toml`) must be an `https://` address; its External Account
+    Binding HMAC key is written to `/etc/mas/acme.ini` (0600) and handed to certbot with `--config`, so it never
+    appears on a command line, in `ps` or in a deploy log.

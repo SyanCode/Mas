@@ -464,3 +464,17 @@ def test_old_copies_kept_by_restores_are_reported_and_removed_on_request(env):
     assert not host.exists("/etc/mas/secret.key.before-restore-20261001-120000")
     assert host.exists("/srv/mas/stacks/mc/data.before-restore") and host.exists(
         "/srv/mas/stacks/mc/data.before-restore-20261215-030000")
+
+
+def test_a_renewal_test_asks_the_authority_that_gave_the_certificate(tmp_path):
+    from mas.healthfix import HealthFixer
+    from mas.host import Host
+    host = Host(str(tmp_path))
+    fixer = HealthFixer(host, Config(), tmp_path / "backups", lambda: "", None)
+    host.write_text("/etc/letsencrypt/renewal/a.example.com.conf", "[renewalparams]\nserver = "
+                    "https://acme-v02.api.letsencrypt.org/directory\n")
+    host.write_text("/etc/letsencrypt/renewal/b.example.com.conf", "[renewalparams]\nserver = "
+                    "https://ca.internal.example/acme/acme/directory\n")
+    assert "--server" not in fixer._dry_run("a.example.com")  # --dry-run alone: Let's Encrypt's test server
+    argv = fixer._dry_run("b.example.com")
+    assert argv[-2:] == ["--server", "https://ca.internal.example/acme/acme/directory"]

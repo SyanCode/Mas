@@ -39,6 +39,7 @@ from typing import Any
 
 from mas import phpfpm, selinux
 from mas import templates
+from mas.acme import AcmeError, certbot_options
 from mas.actions import ActionError, available_actions, run_action
 from mas.collectors import ScanContext
 from mas.collectors import nginx as nginx_collector
@@ -1272,21 +1273,27 @@ class Deployer:
                       "served over HTTP, Mas asks again in an hour")
             return True
 
-        if self.behind():  # Caddy gets its own; Apache through certbot's apache plugin
-            if self.front.get()["server"] == "caddy":
-                return False
+        if self.behind() and self.front.get()["server"] == "caddy":  # Caddy gets its own
+            return False
+        try:
+            acme = certbot_options(self.host, self.config)
+        except AcmeError as exc:
+            rlog.line(f"warning: no certificate for {domain}: {exc} (config.toml, [deploy])")
+            return False
+        if self.behind():  # Apache through certbot's apache plugin
             rlog.step(f"Requesting a certificate for {', '.join(names)} (Apache)")
             got = self.front.certificate(names, self.config.letsencrypt_email, lambda argv: self._cmd(
                 _Tee(), ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit",  # type: ignore[arg-type]
                          f"mas-certbot-{int(time.time())}", *argv]
-                if self.host.run(["systemctl", "is-system-running"]) is not None else argv, timeout=300, check=False))
+                if self.host.run(["systemctl", "is-system-running"]) is not None else argv, timeout=300, check=False),
+                acme)
             if not got and not refused_for_good():
                 rlog.line(f"warning: no certificate for {domain} yet; the next deploy will retry")
             return got
         rlog.step(f"Requesting a certificate for {', '.join(names)}")
         contact = ["-m", self.config.letsencrypt_email] if self.config.letsencrypt_email else \
             ["--register-unsafely-without-email"]
-        certbot = ["certbot", "certonly", "--nginx", "--non-interactive", "--agree-tos", *contact,
+        certbot = ["certbot", "certonly", "--nginx", "--non-interactive", "--agree-tos", *contact, *acme,
                    "--cert-name", domain, "--expand", *(a for n in names for a in ("-d", n))]
         # mas.service has a read-only /etc (ProtectSystem=full): certbot's nginx plugin
         # checkpoints and restores files it cannot write from inside the sandbox, so it

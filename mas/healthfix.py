@@ -331,9 +331,18 @@ class HealthFixer:
         self.host.rename(src, dest)
         return {"ok": True, "output": f"{src} moved to {dest}"}
 
+    def _dry_run(self, name: str) -> list[str]:
+        """certbot renew --dry-run, against the authority that gave the certificate: --dry-run alone asks the test
+        server of Let's Encrypt, which refuses a name another authority (step-ca, ZeroSSL) issues."""
+        from mas.health import parse_renewal
+        server = parse_renewal(self.host.read_text(f"{RENEWAL_DIR}/{name}.conf") or "").get("server", "")
+        other = server.startswith("https://") and "api.letsencrypt.org" not in server and not any(
+            c.isspace() for c in server)
+        return ["certbot", "renew", "--cert-name", name, "--dry-run", "--non-interactive",
+                *(["--server", server] if other else [])]
+
     def _cert_renew_test(self, name: str) -> dict:
-        ok, out = self._run(["certbot", "renew", "--cert-name", name, "--dry-run", "--non-interactive"],
-                            timeout=300)
+        ok, out = self._run(self._dry_run(name), timeout=300)
         return {"ok": ok, "output": tail(out)}
 
     def _renewal_nginx(self, name: str) -> dict:
@@ -345,8 +354,7 @@ class HealthFixer:
         after = re.sub(r"^authenticator = standalone$", "authenticator = nginx", before, flags=re.M)
         after = re.sub(r"^(pre_hook|post_hook) = .*\n?", "", after, flags=re.M)
         self.host.write_text(path, after, mode=0o644)
-        ok, out = self._run(["certbot", "renew", "--cert-name", name, "--dry-run", "--non-interactive"],
-                            timeout=300)
+        ok, out = self._run(self._dry_run(name), timeout=300)
         if not ok:
             self.host.write_text(path, before, mode=0o644)
             return {"ok": False, "output": f"the test renewal failed, {path} is restored as it was:\n{tail(out)}"}

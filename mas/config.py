@@ -69,6 +69,9 @@ class Config:
     stacks_keep_backups: int = 7  # backups kept per ready-made service
     keep_releases: int = 5
     letsencrypt_email: str | None = None
+    acme_server: str | None = None  # another ACME server than Let's Encrypt (mas.acme)
+    acme_eab_kid: str | None = None
+    acme_eab_hmac_key: str | None = None
     port_min: int = 7100
     port_max: int = 7999
     healthcheck_timeout: int = 60
@@ -132,7 +135,8 @@ def load_config(host: Host, path: str = CONFIG_PATH) -> Config:
             setattr(cfg, attr, gh[key])
 
     deploy = data.get("deploy", {})
-    for key, typ in (("apps_dir", str), ("keep_releases", int), ("letsencrypt_email", str),
+    for key, typ in (("apps_dir", str), ("keep_releases", int), ("letsencrypt_email", str), ("acme_server", str),
+                     ("acme_eab_kid", str), ("acme_eab_hmac_key", str),
                      ("port_min", int), ("port_max", int), ("healthcheck_timeout", int),
                      ("supabase_keep_backups", int), ("stacks_keep_backups", int)):
         if isinstance(deploy.get(key), typ):

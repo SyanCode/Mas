@@ -294,13 +294,13 @@ class Front:
                 return ", ".join(f for f in s.files if f not in ours)
         return None
 
-    def certificate(self, names: list[str], email: str | None, run) -> bool:
+    def certificate(self, names: list[str], email: str | None, run, extra: list[str] = ()) -> bool:
         """Caddy: nothing to do (automatic HTTPS). Apache: certbot's apache plugin, through ``run(argv)`` → rc."""
         cfg = self.get()
         if cfg is None or cfg["server"] == "caddy":
             return False
         contact = ["-m", email] if email else ["--register-unsafely-without-email"]
-        return run(["certbot", "certonly", "--apache", "--non-interactive", "--agree-tos", *contact,
+        return run(["certbot", "certonly", "--apache", "--non-interactive", "--agree-tos", *contact, *extra,
                     "--cert-name", names[0], "--expand", *(a for n in names for a in ("-d", n))]) == 0
 
 

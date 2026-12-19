@@ -411,6 +411,21 @@ Every push to the branch then deploys automatically:
 
 The last 5 releases are kept; **Rollback** puts any of them back in one click (`mas rollback <app>`).
 
+**Another certificate authority.** Certificates come from Let's Encrypt unless `config.toml` names another ACME
+server: an internal step-ca, ZeroSSL, Buypass… With External Account Binding when the authority asks for it (the HMAC
+key goes to certbot through `/etc/mas/acme.ini`, readable by root only, never on a command line or in a deploy log):
+
+```toml
+[deploy]
+acme_server = "https://ca.internal.example/acme/acme/directory"
+acme_eab_kid = "kid-from-the-provider"
+acme_eab_hmac_key = "hmac-from-the-provider"
+```
+
+Renewals go back to the same server (certbot keeps it in the renewal file), and the Health page's renewal test asks
+that server too (`certbot renew --dry-run` alone would ask Let's Encrypt's test server). Checked with Pebble, the test server of
+Let's Encrypt, with External Account Binding required: a real certificate obtained through nginx on Debian 12.
+
 **What your app receives.** Mas assigns each instance a loopback port and writes it into the unit as
 `Environment="PORT=<port>"` (plus `HOST`, `HOSTNAME`, `NODE_ENV=production`). Extra instances
 (`mas-app-<app>.2.service`, …) each get their own port. Listen on `process.env.PORT`, bound to
