@@ -864,3 +864,8 @@ Found by an internal review and fixed:
   - **CMS staging room.** The authors of one site cannot take more than a quarter of the room for images waiting to
     be published, so they cannot block the other sites; the room is counted and taken in one step. The Markdown
     preview of the editor does not load images of other sites (the dashboard's CSP already blocked them).
+  - **MCP and DNS.** Site statistics reach an AI client with visitors' paths, referrers and utm values reduced to
+    inert names (no spaces or sentences), so a crafted request cannot carry instructions to the model. A name that
+    holds only MX, NS, SRV or CAA records counts as taken for an API token, the `www` of an apex is added by a
+    token only where it has no record, and a token limited to some apps writes no DNS record on the registrar's
+    zones when it links a domain.

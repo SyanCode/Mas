@@ -28,6 +28,8 @@ LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 RECORD_LABEL_RE = re.compile(r"^(?:\*|_?[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?)$")  # _dmarc, s1._domainkey, *
 RECORD_TYPES = ("A", "AAAA", "CNAME")  # what pointing a name at this server looks at
 WRITABLE_TYPES = ("A", "AAAA", "CNAME", "TXT")  # what set_record can write
+# what makes a name "taken" for an API token (a name with only MX or NS records is in use all the same)
+ANY_TYPES = (*WRITABLE_TYPES, "MX", "NS", "SRV", "CAA")
 TXT_MAX = 4096
 TTL = 300
 

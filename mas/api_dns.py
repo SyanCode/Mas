@@ -17,7 +17,7 @@ from mas.deploy import DOMAIN_RE, Deployer, domain_conflict, vhost_paths
 from mas.dns import IPV4_KEY, IPV6_KEY, load_providers, save_providers, server_ips, zone_index
 from mas.domains import aliases_for, point_www
 from mas.dnsproviders import (
-    PROVIDERS, WRITABLE_TYPES, DnsConflict, DnsError, Opener, Provider, catalog, fqdn, make_provider, point_domain,
+    ANY_TYPES, PROVIDERS, WRITABLE_TYPES, DnsConflict, DnsError, Opener, Provider, catalog, fqdn, make_provider, point_domain,
     set_record, validate_record_name, validate_subdomain, validate_target, validate_zone,
 )
 from mas.health import guess_public_ip
@@ -247,17 +247,23 @@ def register(
             sub = validate_record_name(subdomain)
         except DnsError as exc:
             raise HTTPException(400, str(exc)) from None
-        found = await asyncio.to_thread(dns_call, provider.records, zone, sub, WRITABLE_TYPES)
+        found = await asyncio.to_thread(dns_call, provider.records, zone, sub, ANY_TYPES)
         if found:
             kinds = ", ".join(sorted({r["type"] for r in found}))
             raise HTTPException(403, f"{fqdn(zone, sub)} already has {kinds} records: an API token only writes names "
                                      "that have none yet (change this one from the dashboard)")
 
-    async def create_records(zone: str, subdomain: str, overwrite: bool) -> dict:
+    async def create_records(zone: str, subdomain: str, overwrite: bool, s=None) -> dict:
         zone, provider = await asyncio.to_thread(provider_for, zone)
         ipv4, ipv6 = ips()
         result = await asyncio.to_thread(dns_call, point_domain, provider, zone, subdomain, ipv4, ipv6, overwrite)
         # A root domain brings its www (never overwritten: a www pointing elsewhere is reported, not changed).
+        if s is not None and s.token_id is not None and not subdomain.strip().strip("."):
+            try:  # an API token adds a www only where there is none (not an A beside a www served elsewhere)
+                await token_new_name_only(s, zone, "www")
+            except HTTPException:
+                result["changes"].append("www: already has records (not changed with an API token)")
+                return result
         result["changes"] += await asyncio.to_thread(point_www, provider, zone, subdomain.strip().strip("."),
                                                      ipv4, ipv6)
         return result
@@ -343,10 +349,14 @@ def register(
 
         if body.zone and body.overwrite and s.token_id is not None:
             raise HTTPException(403, "an API token cannot replace the records of a name: overwrite from the dashboard")
+        if body.zone and s.token_id is not None and getattr(s, "apps", None):
+            # a token limited to some apps stays off the registrar's zones (names unrelated to its apps)
+            raise HTTPException(403, "a token limited to some apps links a domain without writing DNS records: "
+                                     "create the records, or link it from the dashboard")
         changes: list[str] = []
         if body.zone:
             await token_new_name_only(s, body.zone, body.subdomain)
-            changes = (await create_records(body.zone, body.subdomain, body.overwrite))["changes"]
+            changes = (await create_records(body.zone, body.subdomain, body.overwrite, s))["changes"]
         aliases = aliases_for(db, app_id, name, json.loads(target.get("aliases") or "[]"), old_domain=target["domain"])
         db.update_app(app_id, domain=name, aliases=json.dumps(aliases) if aliases else None)
         db.audit(s.username, "app-domain", True,

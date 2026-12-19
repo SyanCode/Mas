@@ -576,3 +576,27 @@ def test_a_wildcard_request_cut_by_a_restart_says_so(tmp_path):
     jobs = client.get("/api/dns/wildcard").json()["jobs"]
     assert jobs["example.com"]["state"] == "failed" and "restarted" in jobs["example.com"]["detail"]
     assert jobs["sxn.fr"]["state"] == "ok"
+
+
+def test_tokens_see_every_kind_of_record_and_stay_off_zones_when_limited(api):
+    client, db, fake, queued, h = api
+    connect(client, h)
+    db.set_setting(IPV4_KEY, IP)
+    fake.add("sxn.fr", "mx", "MX", "10 mail.example.net.")  # a name in use by its MX alone
+    fake.add("sxn.fr", "www", "AAAA", "2a00:1450:4007::66")  # the www of the apex, served elsewhere over IPv6
+    token = auth.new_api_token()
+    db.create_api_token("ci", auth.hash_token(token), db.get_user("admin")["id"], "write", None)
+    th = {"Authorization": f"Bearer {token}"}
+    client.cookies.clear()
+    r = client.post("/api/dns/record", json={"zone": "sxn.fr", "subdomain": "mx", "type": "A"}, headers=th)
+    assert r.status_code == 403 and "MX" in r.json()["detail"]
+    r = client.post("/api/apps/web/domain", json={"zone": "sxn.fr", "subdomain": ""}, headers=th)
+    assert r.status_code == 200, r.text
+    www = [r["fieldType"] for r in fake.records.values() if r["zone"] == "sxn.fr" and r["subDomain"] == "www"]
+    assert www == ["AAAA"]  # no A added beside it
+    # a token limited to one app writes no record on the registrar's zones
+    limited = auth.new_api_token()
+    db.create_api_token("one", auth.hash_token(limited), db.get_user("admin")["id"], "write", None, apps=["web"])
+    r = client.post("/api/apps/web/domain", json={"zone": "sxn.fr", "subdomain": "other"},
+                    headers={"Authorization": f"Bearer {limited}"})
+    assert r.status_code == 403 and "limited" in r.json()["detail"]
