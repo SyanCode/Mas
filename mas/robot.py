@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 from mas import auth, polish
 from mas import healthfix as healthfix_mod
+from mas import redact
 from mas import skills as skills_mod
 from mas.ai import AiError, AiPool, add_usage
 from mas.db import Database
@@ -356,7 +357,7 @@ class Robot:
                                          finished_at=time.time())
 
     def _note(self, run_id: int, steps: list[dict], kind: str, text: str, **extra: Any) -> None:
-        steps.append({"at": time.time(), "kind": kind, "text": clip(text, MAX_STEP_TEXT), **extra})
+        steps.append({"at": time.time(), "kind": kind, "text": clip(redact.hide(text), MAX_STEP_TEXT), **extra})
         del steps[:-150]
         self.db.update_robot_run(run_id, steps=steps)
 
@@ -473,6 +474,9 @@ class Robot:
             self._note(run_id, steps, "approved", label)
         else:
             self._note(run_id, steps, "tool", f"{label}" + (f": {self._describe(name, args)}" if spec["gated"] else ""))
+        if spec["gated"] and redact.MARKER in json.dumps(args, ensure_ascii=False):
+            return (f"error: this change carries “{redact.MARKER}”, which stands for a secret the robot was not shown: "
+                    "committing it would replace the real value. Leave those lines out of your change.")
         try:
             out = await self._execute(name, args, app_id, mas)
         except (MasError, ValueError, AiError) as exc:
@@ -480,6 +484,7 @@ class Robot:
         except Exception as exc:  # noqa: BLE001 - GitHub, network…
             log.warning("robot tool %s failed: %s", name, exc)
             out = f"error: {exc}"
+        out = redact.hide(out)  # sent to the AI provider, and kept in the run's steps
         self._note(run_id, steps, "result", out[:300])
         seen[key] = {"n": 1, "out": out}
         state["errors"] = state.get("errors", 0) + 1 if out.startswith("error") else 0

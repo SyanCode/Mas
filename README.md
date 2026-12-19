@@ -248,6 +248,8 @@ script is backed up before each change.
   and rolls back by itself. The robot has no shell and no secret: it works through about twenty tools with a short-lived token of its own
   (deleted when the run ends) that cannot reach accounts, tokens or environment variables, only the repositories of your
   apps, and never `.env`, keys or CI workflows. Audit texts and files are treated as data, never as instructions.
+  Secrets in what it reads (passwords in config files or URLs, API keys, private keys) are hidden before the text
+  reaches the AI provider or the run's history, and a change that would put the placeholder back is refused.
 - **Mascot.** The robot lives on the edge of every page (and of the desktop view) as a small robot whose face and
   antenna show what it does: ready, working, waiting for your go-ahead, done, failed, asleep when the monthly budget is
   spent. Drag it up, down or to the other side; hide it to a small tab. Click it to **ask** a question about the server

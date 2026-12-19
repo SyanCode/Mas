@@ -587,3 +587,7 @@ Found by an internal review and fixed:
     wait for an administrator. The approval preview marks every part it does not show, the autopilot hands the
     advisor's proposals to the robot as quoted data, the robot cannot read `wp-config.php`, `database.yml`,
     `appsettings*.json` and similar files, and the token of a run on one site is limited to that site.
+  - **Secrets the robot read went to the AI provider and into the run's history** (and so into backups): a config
+    file with a password, a database URL, an API key in build output. They are now hidden (`mas/redact.py`: known
+    token formats, private keys, passwords in URLs, values of names such as `PASSWORD` or `API_KEY`) before the text
+    leaves Mas or is stored, and a commit carrying the placeholder back is refused, so no file loses its value.

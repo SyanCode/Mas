@@ -564,3 +564,21 @@ def test_held_in_auto_and_cut_previews():
     for name in ("wp-config.php", "config/database.yml", "appsettings.Production.json"):
         with pytest.raises(ValueError):
             safe_path(name)
+
+
+def test_secrets_are_hidden_from_the_model_and_the_history_and_never_committed_back(env):
+    robot, db, pool, gh, mas, uid = env
+    gh.read_file = lambda inst, repo, path, ref: (b"<?php define('DB_PASSWORD', 'S3cr3tP@ss'); $site = 'shop';", "s")
+    pool.opener = script(
+        [tool("repo_read", app_id="shop", path="config.php")],
+        [tool("repo_commit", app_id="shop", message="m", files={
+            "notes.md": "<?php define('DB_PASSWORD', '[secret hidden by Mas]');"})],
+        [{"type": "text", "text": "done"}])
+
+    async def go():
+        return await finish(robot, robot.start("Look at the configuration of the site", "shop", "auto", uid), db)
+    run = asyncio.run(go())
+    sent = json.dumps(pool.opener.seen[1]["messages"])
+    assert "S3cr3tP@ss" not in sent and "secret hidden by Mas" in sent
+    assert "S3cr3tP@ss" not in json.dumps(run["steps"])
+    assert gh.commits == [] and "would replace the real value" in json.dumps(pool.opener.seen[2]["messages"])
