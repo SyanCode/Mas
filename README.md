@@ -423,8 +423,9 @@ acme_eab_hmac_key = "hmac-from-the-provider"
 ```
 
 Renewals go back to the same server (certbot keeps it in the renewal file), and the Health page's renewal test asks
-that server too (`certbot renew --dry-run` alone would ask Let's Encrypt's test server). Checked with Pebble, the test server of
-Let's Encrypt, with External Account Binding required: a real certificate obtained through nginx on Debian 12.
+that server too (`certbot renew --dry-run` alone would ask Let's Encrypt's test server). Checked on Debian 12 through nginx with step-ca
+(a certificate obtained, then the Health page's renewal test passing) and with Pebble, the test server of Let's
+Encrypt, with External Account Binding required (obtained, renewed, test-renewed).
 
 **What your app receives.** Mas assigns each instance a loopback port and writes it into the unit as
 `Environment="PORT=<port>"` (plus `HOST`, `HOSTNAME`, `NODE_ENV=production`). Extra instances
