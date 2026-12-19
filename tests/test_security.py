@@ -91,6 +91,34 @@ def test_password_checks_are_rate_limited_inside_a_session(api):
     assert client.post("/api/account/totp/setup", json={"password": PASSWORD}, headers=h).status_code == 429
 
 
+def test_no_name_typed_at_sign_in_locks_the_password_checks_of_a_session(api):
+    """A sign-in with the name "session-password:1" once shared the count of the owner's password checks."""
+    client, db, uid, h = api
+    for name in (f"session-password:{uid}", f"session-otp:{uid}"):
+        for _ in range(5):
+            client.post("/api/login", json={"username": name, "password": "x"},
+                        headers={"X-Real-IP": "198.51.100.7"})
+    r = client.post("/api/account/totp/setup", json={"password": PASSWORD}, headers=h)
+    assert r.status_code == 200, r.text
+
+
+def test_a_flood_of_names_does_not_push_an_account_lockout_out(api, monkeypatch):
+    """The per-name count forgets the oldest names when full; an existing account keeps a count of its own."""
+    client, db, uid, h = api
+    user = db.get_user_by_id(uid)["username"]
+    from mas import auth as auth_mod
+    real_blocked = auth_mod.RateLimiter.blocked
+
+    def forgetful(self, key):  # the per-name limiter after a flood: it forgot every name
+        return False if getattr(self, "evict", False) and str(key).startswith("login:") else real_blocked(self, key)
+    stranger = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:120.0) Gecko/20100101 Firefox/120.0"}
+    for _ in range(5):
+        client.post("/api/login", json={"username": user, "password": "wrong"}, headers=stranger)
+    monkeypatch.setattr(auth_mod.RateLimiter, "blocked", forgetful)
+    r = client.post("/api/login", json={"username": user, "password": PASSWORD}, headers=stranger)
+    assert r.status_code == 429  # the account's own count still holds
+
+
 def test_health_does_not_disclose_the_version(api):
     client, *_ = api
     assert client.get("/api/health").json() == {"ok": True}

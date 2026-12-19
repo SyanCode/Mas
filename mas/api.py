@@ -226,6 +226,12 @@ def create_app(
     ip_limiter = auth.RateLimiter(max_hits=10, window_seconds=15 * 60, evict=True)
     login_net_limiter = auth.RateLimiter(max_hits=60, window_seconds=15 * 60, evict=True)
     user_limiter = auth.RateLimiter(max_hits=5, window_seconds=15 * 60, evict=True)
+    # Never evicted, keyed by the id of an existing account: a flood of made-up names cannot push an account's
+    # count out (as it can in user_limiter, which every name typed reaches). Bounded by the number of accounts.
+    account_limiter = auth.RateLimiter(max_hits=5, window_seconds=15 * 60)
+    # The password or code asked again on a signed-in route: its own counts, which no name typed in the sign-in
+    # form can reach (a name "session-password:1" would lock the owner out of changing their password).
+    recheck_limiter = auth.RateLimiter(max_hits=5, window_seconds=15 * 60)
     signup_limiter = auth.RateLimiter(max_hits=5, window_seconds=3600)
     token_limiter = auth.RateLimiter(max_hits=20, window_seconds=15 * 60, evict=True)  # wrong API tokens, per IP
     session_ttl = config.session_hours * 3600
@@ -768,17 +774,22 @@ def create_app(
         # Wrong passwords lock an account for 15 minutes, but only for the devices it never signed in from:
         # whoever knows an administrator's name must not keep them out. A known device (same network, same
         # browser) has its own count, and the per-address limit still applies to everyone.
-        known = db.get_user(username)
-        known = bool(known) and known_device(db, known["id"], ip, agent)
-        user_key = f"{username}|{device_key(ip, agent)}" if known else username
+        account = db.get_user(username)
+        known = bool(account) and known_device(db, account["id"], ip, agent)
+        user_key = f"login:{username}|{device_key(ip, agent)}" if known else f"login:{username}"
+        # an existing account from a device it never signed in from: also counted where eviction cannot reach
+        account_key = f"{account['id']}" if account and not known else None
         net = auth.network_key(ip)
-        if ip_limiter.blocked(ip) or user_limiter.blocked(user_key) or login_net_limiter.blocked(net):
+        if ip_limiter.blocked(ip) or user_limiter.blocked(user_key) or login_net_limiter.blocked(net) \
+                or (account_key and account_limiter.blocked(account_key)):
             raise HTTPException(429, "too many attempts, retry in 15 minutes")
         # Counted before the password is checked (it takes a while): parallel requests cannot all pass the check
         # above before the first wrong one is counted. A right one takes its count back.
         ip_limiter.hit(ip)
         user_limiter.hit(user_key)
         login_net_limiter.hit(net)
+        if account_key:
+            account_limiter.hit(account_key)
         try:
             user = auth.authenticate(db, username, body.password, body.otp)
         except auth.AuthError as exc:
@@ -786,12 +797,16 @@ def create_app(
                 ip_limiter.undo(ip)
                 user_limiter.undo(user_key)
                 login_net_limiter.undo(net)
+                if account_key:
+                    account_limiter.undo(account_key)
             else:
                 db.audit(username or "?", "login", False, detail=f"{exc.code} from {ip}")
             raise HTTPException(401, exc.code) from None
         ip_limiter.undo(ip)
         login_net_limiter.undo(net)
         user_limiter.reset(user_key)
+        if account_key:
+            account_limiter.reset(account_key)
         new = auth.create_session(db, user["id"], session_ttl, ip, agent)
         announce = functools.partial(sign_in_alert, user["id"], username, user["role"], ip, agent)
         if background:  # e-mail and webhook can take seconds: not on the way of the sign-in
@@ -1060,25 +1075,25 @@ def create_app(
     def require_password(s: SessionInfo, password: str):
         # Same budget as the login form: a stolen session cannot brute-force the password.
         key = f"session-password:{s.user_id}"
-        if user_limiter.blocked(key):
+        if recheck_limiter.blocked(key):
             raise HTTPException(429, "too many attempts, retry in 15 minutes")
-        user_limiter.hit(key)  # before the check: parallel guesses are all counted
+        recheck_limiter.hit(key)  # before the check: parallel guesses are all counted
         user = db.get_user_by_id(s.user_id)
         if not auth.verify_password(user["password_hash"], password):
             raise HTTPException(403, "wrong password")
-        user_limiter.undo(key)
+        recheck_limiter.undo(key)
         return user
 
     def require_code(s: SessionInfo, user: dict, code: str | None) -> bool:
         """The second factor on a signed-in route, with the same budget as the sign-in form: a stolen session and
         password cannot try the six digits until one fits."""
         key = f"session-otp:{s.user_id}"
-        if user_limiter.blocked(key):
+        if recheck_limiter.blocked(key):
             raise HTTPException(429, "too many attempts, retry in 15 minutes")
-        user_limiter.hit(key)
+        recheck_limiter.hit(key)
         if not auth.verify_totp(db, user, code or ""):
             return False
-        user_limiter.undo(key)
+        recheck_limiter.undo(key)
         return True
 
     @app.post("/api/account/password")

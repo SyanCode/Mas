@@ -1031,3 +1031,7 @@ Found by an internal review and fixed:
   - **Restoring a service's backup** reads the whole archive first, as *Verify* does: one with an entry outside
     `data/`, a link to go through or a device never reaches `tar` as root, and the service is not stopped for it.
   - **nftables** rules are only read (`nft -j list ruleset`), never written: they are the person's own file.
+  - **Sign-in limits**: the password and code asked again inside a session (password change, 2FA, API tokens)
+    have their own counts: a sign-in typed with the name `session-password:1` no longer locks the owner out of
+    them. An existing account's failed sign-ins from a device it never used are also counted where no flood of
+    made-up names can push them out.
