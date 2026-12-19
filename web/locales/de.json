@@ -1905,7 +1905,6 @@
   "Autonomy": "Autonomie",
   "Ask me before each change": "Vor jeder Änderung fragen",
   "Fully automatic: change, deploy, check": "Vollautomatisch: ändern, deployen, prüfen",
-  "In automatic mode the robot commits and deploys alone. Mas still checks nginx, health-checks the new release and rolls back by itself; every commit is in your repository history.": "Im Automatikmodus committet und deployt der Roboter allein. Mas prüft weiterhin nginx, testet die neue Version und rollt selbst zurück; jeder Commit steht in der Historie Ihres Repositorys.",
   "The robot reads and audits freely, but every commit, deployment and fix waits for your click.": "Der Roboter liest und prüft frei, aber jeder Commit, jedes Deployment und jede Korrektur wartet auf Ihren Klick.",
   "Automatic maintenance": "Automatische Wartung",
   "Every": "Alle",
@@ -2423,5 +2422,6 @@
   "Full service key: it reaches every site's tables.": "Vollständiger Service-Schlüssel: Er erreicht die Tabellen aller Sites.",
   "Use the full key": "Vollständigen Schlüssel verwenden",
   "Limit it to this site": "Auf diese Site beschränken",
-  "Only an administrator can choose another folder.": "Nur ein Administrator kann einen anderen Ordner wählen."
+  "Only an administrator can choose another folder.": "Nur ein Administrator kann einen anderen Ordner wählen.",
+  "In automatic mode the robot commits texts, styles and pictures and deploys alone; a change of code or markup, and a fix that cuts something off, still waits for your click (the robot reads pages and logs that others write). Mas checks nginx, health-checks each release and rolls back by itself.": "Im automatischen Modus committet der Roboter Texte, Stile und Bilder selbst und stellt bereit; eine Änderung an Code oder Markup und eine Korrektur, die etwas abschaltet, warten weiterhin auf Ihren Klick (der Roboter liest Seiten und Logs, die andere schreiben). Mas prüft nginx, kontrolliert jede Version und kehrt von selbst zurück."
 }

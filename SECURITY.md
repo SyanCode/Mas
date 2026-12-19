@@ -580,3 +580,10 @@ Found by an internal review and fixed:
     A/AAAA record, and `POST /api/dns/record` let it add an AAAA beside an A served elsewhere (IPv6 visitors and a
     certificate authority checking over IPv6 then reach the token holder) or a verification TXT on a used name.
     A token now writes only names that have no record yet, A/AAAA only to this server's IPs, never with overwrite.
+  - **The robot in automatic mode could be steered by what it reads**: page texts and CMS fields (editors), visited
+    paths and logs (any visitor) and build output reach it as data; in automatic mode it could then commit code that
+    runs with the app's variables or in visitors' browsers, and deploy it. Automatic runs (and the autopilot) now
+    commit only texts, styles, data and pictures alone; code and markup, and the health fixes that cut something off,
+    wait for an administrator. The approval preview marks every part it does not show, the autopilot hands the
+    advisor's proposals to the robot as quoted data, the robot cannot read `wp-config.php`, `database.yml`,
+    `appsettings*.json` and similar files, and the token of a run on one site is limited to that site.

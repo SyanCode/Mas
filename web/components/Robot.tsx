@@ -209,7 +209,7 @@ export function RobotPanel({ apps, goal, onGoalUsed }: { apps: App[]; goal?: { t
                 </label>
               )}
             </div>
-            <p className="text-xs text-zinc-500">{autonomy === "auto" ? t("In automatic mode the robot commits and deploys alone. Mas still checks nginx, health-checks the new release and rolls back by itself; every commit is in your repository history.") : t("The robot reads and audits freely, but every commit, deployment and fix waits for your click.")}</p>
+            <p className="text-xs text-zinc-500">{autonomy === "auto" ? t("In automatic mode the robot commits texts, styles and pictures and deploys alone; a change of code or markup, and a fix that cuts something off, still waits for your click (the robot reads pages and logs that others write). Mas checks nginx, health-checks each release and rolls back by itself.") : t("The robot reads and audits freely, but every commit, deployment and fix waits for your click.")}</p>
           </div>
         </Card>
       )}

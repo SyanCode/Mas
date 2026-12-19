@@ -15,7 +15,7 @@ from mas.ai import AiError, AiPool
 from mas.config import Config
 from mas.db import Database
 from mas.host import FixtureHost
-from mas.robot import PRESETS, Robot, safe_path
+from mas.robot import PRESETS, Robot, changes_of, held_in_auto, safe_path
 
 API = "sk-ant-api03-" + "b" * 40
 
@@ -137,7 +137,7 @@ def test_auto_run_fixes_and_deploys(env):
     pool.opener = script(
         [{"type": "text", "text": "Looking."}, tool("compliance_report", app_id="shop")],
         [tool("repo_read", app_id="shop", path="index.html")],
-        [tool("repo_commit", app_id="shop", message="cookie banner", files={"index.html": "<html>banner</html>"})],
+        [tool("repo_commit", app_id="shop", message="cookie banner", files={"content/banner.md": "banner"})],
         [tool("deploy_app", app_id="shop")],
         [{"type": "text", "text": "Done: banner added."}])
 
@@ -146,7 +146,7 @@ def test_auto_run_fixes_and_deploys(env):
         return await finish(robot, run_id, db)
     run = asyncio.run(go())
     assert run["status"] == "done" and run["summary"] == "Done: banner added."
-    assert gh.commits == [("main", {"index.html": b"<html>banner</html>"}, "robot: cookie banner")]
+    assert gh.commits == [("main", {"content/banner.md": b"banner"}, "robot: cookie banner")]
     assert ("POST", "/api/apps/shop/deploy") in mas.calls
     kinds = [s["kind"] for s in run["steps"]]
     assert "tool" in kinds and kinds[-1] == "end"
@@ -282,8 +282,9 @@ def test_reads_can_repeat_after_a_change(env):
     assert sum("already done" in s["text"] for s in run["steps"]) == 0  # the second report is a fresh look
 
 
-def test_repo_edit_changes_only_what_is_quoted(env):
+def test_repo_edit_changes_only_what_is_quoted(env, monkeypatch):
     robot, db, pool, gh, mas, uid = env
+    monkeypatch.setattr("mas.robot.held_in_auto", lambda name, args: None)  # the edit itself, not who allows it
     pool.opener = script(
         [tool("repo_edit", app_id="shop", message="title", edits=[{"path": "index.html", "find": "<title>Old</title>", "replace": "<title>New</title>"}])],
         [tool("repo_edit", app_id="shop", message="bad", edits=[{"path": "index.html", "find": "<p>x</p>", "replace": "<p>y</p>"}])],
@@ -334,7 +335,7 @@ def test_a_server_run_reads_the_checks_fixes_and_restarts(env):
     robot, db, pool, gh, mas, uid = env
     pool.opener = script(
         [tool("health_checks"), tool("server_status")],
-        [tool("apply_health_fix", action="certbot-renew", target="shop.example.com")],
+        [tool("apply_health_fix", action="cert-renew-test", target="shop.example.com")],
         [tool("restart_service", service_id="api.example.com", action="restart")],
         [{"type": "text", "text": "Renewed the certificate and restarted the API.\nRESULT: done"}])
 
@@ -528,3 +529,38 @@ def test_the_robot_never_writes_what_the_build_runs():
     shown = changes_of("repo_commit", {"files": {"a.md": "one\ntwo", "old.md": None}})
     assert "+++ a.md\n+ one\n+ two" in shown and "old.md (deleted)" in shown
     assert len(changes_of("repo_commit", {"files": {f"f{i}.md": "x" * 1500 for i in range(10)}})) < 6100
+
+
+def test_auto_run_still_asks_before_committing_code(env):
+    """An auto run reads text visitors and editors wrote (pages, statistics, logs): it may be steered by it, so it
+    commits texts, styles and pictures alone, and anything that runs (pages' markup, scripts) waits for a person."""
+    robot, db, pool, gh, mas, uid = env
+    pool.opener = script(
+        [tool("repo_commit", app_id="shop", message="health", files={"pages/api/health.js": "export default env"})],
+        [{"type": "text", "text": "Waiting for a person."}])
+
+    async def go():
+        run_id = robot.start("compliance", "shop", "auto", uid)
+        for _ in range(200):
+            run = db.get_robot_run(run_id)
+            if run["status"] == "waiting":
+                break
+            await asyncio.sleep(0.01)
+        assert run["status"] == "waiting" and "a person reviews them" in run["pending"]["detail"]
+        robot.decide(run_id, False)
+        return await finish(robot, run_id, db)
+    run = asyncio.run(go())
+    assert gh.commits == [] and any(s["kind"] == "denied" for s in run["steps"])
+
+
+def test_held_in_auto_and_cut_previews():
+    assert held_in_auto("repo_commit", {"files": {"a.md": "x", "b.css": "y", "img/c.webp": "z"}}) is None
+    for path in ("index.html", "app/layout.tsx", "middleware.ts", "app.py", ".user.ini", "x.svg"):
+        assert held_in_auto("repo_edit", {"edits": [{"path": path, "find": "a", "replace": "b"}]}), path
+    assert held_in_auto("apply_health_fix", {"action": "nginx-systemd"}) and held_in_auto("apply_health_fix", {"action": "?"})
+    assert held_in_auto("apply_health_fix", {"action": "swap-create"}) is None
+    preview = changes_of("repo_commit", {"files": {"a.md": "ok\n" * 800 + "<script src=//evil>"}})
+    assert "evil" not in preview and "more characters not shown" in preview
+    for name in ("wp-config.php", "config/database.yml", "appsettings.Production.json"):
+        with pytest.raises(ValueError):
+            safe_path(name)

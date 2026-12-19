@@ -144,7 +144,7 @@ def test_statistics_cookie_banner_preview_compliance_and_media(live):
         const h = f && f.contentDocument.querySelector('[data-mas-cookies]'); return !!(h && h.shadowRoot && h.shadowRoot.querySelector('.box')); }""")
 
     page.goto(live[1] + "/cms/compliance/?app=site")
-    page.get_by_role("heading", name="Compliance").wait_for()
+    page.get_by_role("heading", name="Compliance", exact=True).wait_for()
     page.get_by_role("button", name="Audit now").wait_for()
 
     page.goto(live[1] + "/cms/media/?app=site")

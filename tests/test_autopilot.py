@@ -92,7 +92,7 @@ def test_off_by_default_and_the_server_proposals_run_in_server_mode(ap):
     propose(db, "Free some memory", "")  # about the server itself
     propose(db, "Fix the blog", "blog")  # a site the robot cannot reach (no GitHub App): the server tools
     a.tick(1)
-    assert robot.started[1][2] == "" and "Server proposal" in robot.started[1][1] and "Free some memory" in robot.started[1][1]
+    assert robot.started[1][2] == "" and "server proposal" in robot.started[1][1] and "Free some memory" in robot.started[1][1]
     finish(db, robot.started[1][0], "done", "ok")
     a.tick(1)
     assert robot.started[2][2] == "" and "(about: blog)" in robot.started[2][1]
@@ -223,7 +223,7 @@ def test_apply_everything_in_a_row_then_it_stops(ap):
     for _ in range(15):
         a.tick(1)
         if len(robot.started) > len(order):
-            order.append(robot.started[-1][1].split(".")[0])
+            order.append(robot.started[-1][1].split("<proposal>\n")[1].split(".")[0])
             finish(db, robot.started[-1][0], "done", "ok")
     assert order[0] == "Thing 1" and len(order) == 5  # the critical one first, no daily cap
     assert len(db.list_suggestions("done")) == 5  # the server one too

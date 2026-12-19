@@ -242,8 +242,10 @@ script is backed up before each change.
 - **Robot.** Give it a goal ("make the site GDPR compliant", "improve its SEO", "add a FAQ and round the buttons", or one
   of the presets, or a scheduled maintenance round). It audits the site, reads its repository, commits the changes,
   deploys through Mas and audits again, with every step shown live. *Ask me* mode waits for your click before each commit,
-  deployment and fix; *fully automatic* does it all, while Mas still runs `nginx -t`, health-checks the release and rolls
-  back by itself. The robot has no shell and no secret: it works through about twenty tools with a short-lived token of its own
+  deployment and fix; *fully automatic* commits texts, styles, data and pictures and deploys alone, while a change of
+  code or markup, and a fix that cuts something off, still waits for a click (the robot reads pages, statistics and logs
+  that visitors and editors write, which could try to steer it); Mas still runs `nginx -t`, health-checks the release
+  and rolls back by itself. The robot has no shell and no secret: it works through about twenty tools with a short-lived token of its own
   (deleted when the run ends) that cannot reach accounts, tokens or environment variables, only the repositories of your
   apps, and never `.env`, keys or CI workflows. Audit texts and files are treated as data, never as instructions.
 - **Mascot.** The robot lives on the edge of every page (and of the desktop view) as a small robot whose face and
