@@ -142,7 +142,7 @@ export function MirrorCard({ appId, repo }: { appId: string; repo: string }) {
     try { await api(`/apps/${encodeURIComponent(appId)}/mirror`, { method: "PUT", body: { project: value, overwrite } }); await load(); }
     catch (err) {
       // a project that already holds code: its branches would follow GitHub's, a person confirms it
-      if ((err as ApiError).status === 409) setInUse((err as ApiError).detail);
+      if ((err as ApiError).status === 409) setInUse(value || project.trim());
       else setError((err as ApiError).detail);
     } finally { setBusy(false); }
   }
@@ -183,7 +183,8 @@ export function MirrorCard({ appId, repo }: { appId: string; repo: string }) {
           </form>
         )}
       </div>
-      <ConfirmDialog open={!!inUse} danger title={t("Mirror into this existing project?")} message={inUse}
+      <ConfirmDialog open={!!inUse} danger title={t("Mirror into this existing project?")}
+        message={t("{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.", { project: inUse })}
         confirmLabel={t("Mirror into it")} onConfirm={() => save(project.trim(), true)} onCancel={() => setInUse("")} />
       <ConfirmDialog open={moving} title={t("Deploy this app from GitLab?")}
         message={t("Mas copies the repository to GitLab one last time, checks that GitLab has the commit that is live, then follows GitLab: its pushes deploy, its merge requests get previews. Nothing is rebuilt and the site stays up. The previews of GitHub pull requests are removed; the GitHub repository is not touched.")}

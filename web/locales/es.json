@@ -2493,5 +2493,6 @@
   "Mas lets the ports this service publishes through the firewall (firewalld: those ports in the zone of the internet-facing interface, kept after a reboot; ufw: allow port/protocol). Only the ports listed are opened.": "Mas deja pasar por el cortafuegos los puertos que publica este servicio (firewalld: esos puertos en la zona de la interfaz que da a internet, conservados tras un reinicio; ufw: allow puerto/protocolo). Solo se abren los puertos indicados.",
   "A branch rewritten or deleted on GitHub keeps its GitLab version under mas-kept/; tags are never moved nor deleted.": "Una rama reescrita o borrada en GitHub conserva su versión de GitLab en mas-kept/; las etiquetas nunca se mueven ni se borran.",
   "Mirror into this existing project?": "¿Hacer el espejo en este proyecto existente?",
-  "Mirror into it": "Hacer el espejo aquí"
+  "Mirror into it": "Hacer el espejo aquí",
+  "{project} already holds code. From now on its branches follow GitHub's; a branch replaced this way keeps its GitLab version under mas-kept/, and its tags stay as they are.": "{project} ya contiene código. A partir de ahora sus ramas siguen las de GitHub; una rama sustituida así conserva su versión de GitLab en mas-kept/, y sus etiquetas quedan como están."
 }

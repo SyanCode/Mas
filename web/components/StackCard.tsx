@@ -108,7 +108,7 @@ export function BackupsCard({ appId, kind = "stack" }: { appId: string; kind?: "
   return (
     <Card title={title} actions={<Button disabled={running} onClick={() => start("")}>{running && job?.op === "backup" ? <Spinner /> : null}{t("Back up now")}</Button>}>
       <div className="space-y-3 text-sm">
-        <p className="text-xs text-zinc-500">{kept
+        <p className="break-words text-xs text-zinc-500 [overflow-wrap:anywhere]">{kept
           ? t("Every night between 3 and 5 a.m. once the app is deployed, the last {n} kept in {folder}. The app is stopped during the copy only when a SQLite database is among its files.", { n: data.keep, folder: data.folder })
           : t("Every night between 3 and 5 a.m., the last {n} kept in {folder}. The service is stopped during the copy, a few seconds for most.", { n: data.keep, folder: data.folder })}</p>
         {job?.running && <p className="flex items-center gap-2 text-zinc-500"><Spinner /> {job.op === "backup" ? t("Backing up…") : job.op === "verify" ? t("Reading the backup back…") : t("Restoring…")}</p>}
@@ -120,7 +120,7 @@ export function BackupsCard({ appId, kind = "stack" }: { appId: string; kind?: "
             <li key={b.name} className="flex items-center justify-between gap-2">
               <span className="min-w-0">
                 <span className="block text-xs">{new Date(b.created_at).toLocaleString()}</span>
-                <span className="mono block text-[11px] text-zinc-500">{(b.size / 1048576).toFixed(1)} MB</span>
+                <span className="mono block text-[11px] text-zinc-500">{b.size < 1048576 ? `${Math.max(1, Math.round(b.size / 1024))} KB` : `${(b.size / 1048576).toFixed(1)} MB`}</span>
                 {b.check && (b.check.ok
                   ? <span className="block text-[11px] text-emerald-600 dark:text-emerald-400">✓ {t("Read back, {n} files", { n: b.check.files })}</span>
                   : <span className="block text-[11px] text-red-600 dark:text-red-400">{t("Cannot be restored: {error}", { error: b.check.error || "" })}</span>)}
