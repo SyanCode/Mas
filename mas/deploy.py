@@ -984,6 +984,12 @@ class Deployer:
     def _ensure_pages(self) -> None:
         """Status pages served by nginx (deploying / unavailable); readable by its user (www-data, nginx, http…)."""
         self._mkdir_public(self.config.pages_dir)
+        mime = templates.mas_mime(self.host.read_text("/etc/nginx/mime.types") or "")
+        if mime is None:
+            if self.host.exists(templates.MIME_PATH):
+                self.host.remove(templates.MIME_PATH)  # the distribution has them now
+        elif self.host.read_text(templates.MIME_PATH) != mime:
+            self.host.write_text(templates.MIME_PATH, mime, mode=0o644)
         for name in templates.STATUS_PAGES:
             path = f"{self.config.pages_dir}/{name}.html"
             content = templates.status_page(name)
