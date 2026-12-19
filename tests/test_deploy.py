@@ -1545,3 +1545,12 @@ def test_on_openrc_a_crash_loop_shows_as_a_new_process_on_the_port(env):
     pid["n"] = 103
     assert deployer.watch_tick() == ["web"]
     assert "started again 3 times" in db.get_release(rid)["error"]
+
+
+def test_health_says_when_the_watch_is_off(env):
+    from mas import health
+    db = env["db"]
+    assert health.check_deploy_watch(db) == []
+    db.set_setting("deploy:watch:off", "1")
+    [c] = health.check_deploy_watch(db)
+    assert c.level == "info" and "deploy-watch on" in c.fix
