@@ -252,3 +252,19 @@ def test_a_backup_from_a_newer_mas_is_flagged(cfg, monkeypatch):
     monkeypatch.setattr(selfbackup, "__version__", "1.0.0")
     problems = selfbackup.inspect(archive, config)["problems"]
     assert len(problems) == 1 and "newer Mas" in problems[0]
+
+
+def test_create_never_writes_through_a_link_left_in_the_output_folder(cfg):
+    import time as timemod
+    from datetime import datetime, timezone
+    config, db, tmp = cfg
+    out = tmp / "shared"
+    out.mkdir()
+    now = timemod.time()
+    stamp = datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%d-%H%M%S")
+    victim = tmp / "victim.txt"
+    victim.write_text("untouched")
+    (out / f"mas-{stamp}.tar.tmp").symlink_to(victim)  # the name the archive used to be written under
+    archive = selfbackup.create(config, out, now=now)
+    assert victim.read_text() == "untouched" and archive.is_file() and not archive.is_symlink()
+    assert (archive.stat().st_mode & 0o777) == 0o600
