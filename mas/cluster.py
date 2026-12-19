@@ -33,7 +33,7 @@ from typing import Any
 
 from cryptography.fernet import InvalidToken
 
-from mas import __version__
+from mas import __version__, clusterseal
 from mas.config import Config, save_section
 from mas.db import Database
 from mas.deploy import PROXY_TYPES, DeployError, Deployer, ReleaseLog, allocate_port, app_instances
@@ -57,6 +57,8 @@ BUILD_TIMEOUT = 1800
 WINDOW_SHORT, WINDOW_LONG = 60, 900  # seconds: requests of the last minute / quarter of an hour
 UPSTREAM_TAIL = 8 * 1024 * 1024      # read the end of the upstream log only
 TRAFFIC_CACHE_S = 3                  # several open pages share one reading
+SEALED_TOKENS = "cluster_sealed_tokens"  # driven server: join tokens (hashes) seen in a sealed call
+SEALED_PEERS = "cluster_sealed_peers"    # primary: server URLs that answered sealed (never a bearer again)
 STANDBY_SETTING = "cluster_standby"  # JSON list of the server ids that receive the state (absent: all)
 FAILOVER_AFTER = 120                 # seconds a server may be silent before its copies move elsewhere
 
@@ -208,9 +210,32 @@ class Cluster:
         return token
 
     def check_token(self, token: str | None) -> dict | None:
+        """A bearer join token (servers before sealed calls); refused once its holder has called sealed."""
         if not token or not token.startswith(TOKEN_PREFIX):
             return None
-        return self.db.use_cluster_token(hash_token(token))
+        token_hash = hash_token(token)
+        if token_hash in self._set(SEALED_TOKENS):
+            return None  # the token went over the network in clear: someone replays it
+        return self.db.use_cluster_token(token_hash)
+
+    def check_sealed(self, token_hash: str | None) -> dict | None:
+        """The join token that signed a sealed call (checked by mas.clusterseal)."""
+        if not token_hash:
+            return None
+        found = self.db.use_cluster_token(token_hash)
+        if found is not None and token_hash not in self._set(SEALED_TOKENS):
+            self._add(SEALED_TOKENS, token_hash)
+        return found
+
+    def _set(self, key: str) -> set[str]:
+        try:
+            raw = json.loads(self.db.get_setting(key) or "[]")
+        except ValueError:
+            return set()
+        return {x for x in raw if isinstance(x, str)} if isinstance(raw, list) else set()
+
+    def _add(self, key: str, value: str) -> None:
+        self.db.set_setting(key, json.dumps(sorted(self._set(key) | {value})))
 
     # -- the other servers (this server drives) ----------------------------------------
 
@@ -219,14 +244,23 @@ class Cluster:
 
     def _call(self, server: dict, method: str, path: str, body: dict | None = None, timeout: float = 15) -> Any:
         token = decrypt_env(self._fernet(), server["token"]).get("token", "")
-        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json",
-                   "X-Mas-Primary": f"{self.epoch()}:{self.name()}"}
-        data = None
-        if body is not None:
+        token_hash, primary = hash_token(token), f"{self.epoch()}:{self.name()}"
+        authorization, data = clusterseal.seal_request(token_hash, method, path, primary, body)
+        headers = {"Authorization": authorization, "Accept": "application/json", "X-Mas-Primary": primary}
+        if data is not None:
             headers["Content-Type"] = "application/json"
-            data = json.dumps(body).encode()
         try:
             status, payload = self.opener(method, f"{server['url']}{path}", headers, data, timeout)
+            if status == 401 and isinstance(payload, dict) and payload.get("detail") == "invalid cluster token" \
+                    and server["url"] not in self._set(SEALED_PEERS):
+                # a server not updated yet: the token as a bearer (never for one that answered sealed once)
+                headers["Authorization"] = f"Bearer {token}"
+                data = None if body is None else json.dumps(body).encode()
+                status, payload = self.opener(method, f"{server['url']}{path}", headers, data, timeout)
+            elif status < 500 and isinstance(payload, dict) and set(payload) == {"sealed"}:
+                payload = clusterseal.open_payload(token_hash, payload)
+                if server["url"] not in self._set(SEALED_PEERS):
+                    self._add(SEALED_PEERS, server["url"])
         except (OSError, ValueError) as exc:
             raise ClusterError(f"{server['name']}: unreachable ({getattr(exc, 'reason', exc)})") from None
         if status >= 400:

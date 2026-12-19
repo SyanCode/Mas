@@ -938,8 +938,8 @@ The **Servers** page turns several Mas servers into one cluster, driven from one
   the other apps are built there, and it drives the remaining servers. Point the domains to it; if
   the former primary comes back, the others refuse its orders (each promotion raises an epoch).
   The state holds every secret: untick **Can take over** on a server you trust less and it receives
-  nothing (what it had is erased). Between servers, prefer WireGuard or Tailscale to a plain LAN: agents
-  are reached over `http://` on the private network.
+  nothing (what it had is erased). Calls between servers are signed and encrypted with keys derived from
+  the join token, which itself never travels: a plain `http://` private network does not expose them.
 - `sudo mas agent leave` turns an agent back into a normal Mas with its dashboard.
 
 ## How detection works

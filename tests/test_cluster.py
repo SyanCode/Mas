@@ -10,7 +10,7 @@ import pytest
 import server
 from fastapi.testclient import TestClient
 
-from mas import auth
+from mas import auth, clusterseal
 from mas.api import create_app
 from mas.cluster import ClusterError, validate_address
 from mas.config import Config
@@ -45,15 +45,46 @@ def mas(tmp_path: Path, name: str, opener=None):
     return client, app, db, host, {"X-CSRF-Token": csrf}
 
 
+def sealed(client, token, method, path, body=None, primary=""):
+    """A call signed like the primary's (mas.clusterseal): (status, opened answer)."""
+    h = auth_hash(token)
+    authorization, data = clusterseal.seal_request(h, method, path, primary, body)
+    headers = {"Authorization": authorization, "X-Mas-Primary": primary, "Content-Type": "application/json"}
+    r = client.request(method, path, headers=headers, content=data)
+    payload = r.json()
+    return r.status_code, clusterseal.open_payload(h, payload) if r.status_code < 500 else payload
+
+
+def auth_hash(token):
+    from mas.cluster import hash_token
+    return hash_token(token)
+
+
 @pytest.fixture
 def pair(tmp_path):
     b, b_app, b_db, b_host, bh = mas(tmp_path, "b")
     b_app.state.deployer._start_worker = lambda: None  # B's copies are checked, not built
     sent: list = []
 
+    def opened(body):
+        """What B reads: the bodies travel sealed with a key of the join token."""
+        if not body:
+            return None
+        data = json.loads(body)
+        if set(data) != {"sealed"}:
+            return data
+        with b_db.tx() as c:
+            hashes = [r[0] for r in c.execute("SELECT token_hash FROM cluster_tokens")]
+        for h in hashes:
+            try:
+                return clusterseal.open_payload(h, data)
+            except ValueError:
+                continue
+        raise AssertionError("sealed with no token of B")
+
     def to_b(method, url, headers, body, timeout):
         assert url.startswith("https://mas-b.example.com/")
-        sent.append((method, url, json.loads(body) if body else None))
+        sent.append((method, url, opened(body)))
         r = b.request(method, url.removeprefix("https://mas-b.example.com"), headers=headers, content=body)
         return r.status_code, r.json()
 
@@ -110,14 +141,16 @@ def test_join_overview_and_a_copy(pair):
 
     # B refuses to overwrite one of its own apps, and to delete it
     pair["b_db"].create_app("own", name="own", repo="acme/own", branch="main", type="node", port=7200)
-    hdr = {"Authorization": f"Bearer {token}"}
+    # the token itself never travelled: only signatures; it is refused as a bearer from now on
+    assert all(token not in json.dumps(x) for x in pair["sent"])
+    assert b.get("/api/cluster/self", headers={"Authorization": f"Bearer {token}"}).status_code == 401
     body = {**put, "spec": {**put["spec"]}}
-    assert b.put("/api/cluster/copies/own", json=body, headers=hdr).status_code == 400
-    assert b.delete("/api/cluster/copies/own", headers=hdr).status_code == 400
+    assert sealed(b, token, "PUT", "/api/cluster/copies/own", body)[0] == 400
+    assert sealed(b, token, "DELETE", "/api/cluster/copies/own")[0] == 400
     # variables from another server are checked like any others (names, one line each)
     for env in ({"A\nB": "1"}, {"A=B": "1"}, {"A": "x\ny"}):
-        r = b.put("/api/cluster/copies/web2", json={**put, "spec": {**put["spec"], "env": env}}, headers=hdr)
-        assert r.status_code == 400 and "invalid variables" in r.json()["detail"], env
+        code, answer = sealed(b, token, "PUT", "/api/cluster/copies/web2", {**put, "spec": {**put["spec"], "env": env}})
+        assert code == 400 and "invalid variables" in answer["detail"], env
 
     # leaving: the copy goes away on B
     assert a.delete(f"/api/cluster/servers/{added.json()['id']}", headers=ah).status_code == 200
@@ -285,8 +318,8 @@ def test_a_server_takes_over_when_the_primary_is_gone(pair):
     assert set(json.loads(b_db.get_setting("cluster_promoted_deploys"))) == {"web", "blog"}
 
     # the former primary comes back: B refuses its calls
-    r = b.get("/api/cluster/self", headers={"Authorization": f"Bearer {token}", "X-Mas-Primary": "1:a"})
-    assert r.status_code == 409 and "not the primary anymore" in r.json()["detail"]
+    code, answer = sealed(b, token, "GET", "/api/cluster/self", primary="1:a")
+    assert code == 409 and "not the primary anymore" in answer["detail"]
 
 
 def test_a_hostile_server_cannot_write_into_nginx(tmp_path):
@@ -346,3 +379,54 @@ def test_peer_redirects_are_refused():
     finally:
         srv.shutdown()
     assert status == 302 and "refused" in payload["detail"] and seen == ["Bearer masc_secret"]
+
+
+def test_sealed_calls_cannot_be_replayed_or_altered(pair):
+    b, bh = pair["b"], pair["bh"]
+    b.put("/api/cluster/self", json={"name": "b", "address": "10.0.0.2"}, headers=bh)
+    token = b.post("/api/cluster/tokens", json={"name": "a"}, headers=bh).json()["token"]
+    h = auth_hash(token)
+    authorization, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)
+    first = b.get("/api/cluster/self", headers={"Authorization": authorization})
+    assert first.status_code == 200 and set(first.json()) == {"sealed"}  # the answer is encrypted too
+    assert clusterseal.open_payload(h, first.json())["name"] == "b"
+    assert b.get("/api/cluster/self", headers={"Authorization": authorization}).status_code == 401  # replayed
+    authorization, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)
+    assert b.get("/api/cluster/copies", headers={"Authorization": authorization}).status_code == 401  # other path
+    authorization, data = clusterseal.seal_request(h, "PUT", "/api/cluster/state", "", {"apps": []})
+    tampered = data.replace(b'"sealed": "', b'"sealed": "x')
+    assert b.put("/api/cluster/state", headers={"Authorization": authorization}, content=tampered).status_code == 401
+    old = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)[0].split(".")
+    old[1] = str(int(old[1]) - 3600)
+    assert b.get("/api/cluster/self", headers={"Authorization": ".".join(old)}).status_code == 401  # stale
+    forged = b.get("/api/cluster/self", headers={"x-mas-peer": h})  # only the middleware may set it
+    assert forged.status_code == 401
+
+
+def test_old_servers_get_a_bearer_until_they_answer_sealed(tmp_path):
+    calls: list[str] = []
+    upgraded = {"on": False}
+
+    def peer(method, url, headers, body, timeout):
+        calls.append(headers["Authorization"].split()[0])
+        if headers["Authorization"].startswith("Bearer "):
+            return (200, {"name": "old", "address": "10.0.0.9"}) if not upgraded["on"] else \
+                (401, {"detail": "invalid cluster token"})
+        if not upgraded["on"]:
+            return 401, {"detail": "invalid cluster token"}  # a Mas before sealed calls
+        h = auth_hash("masc_" + "t" * 43)
+        return 200, {"sealed": clusterseal.keys(h)[1].encrypt(b'{"name": "old", "address": "10.0.0.9"}').decode()}
+
+    a, a_app, a_db, a_host, ah = mas(tmp_path, "a", opener=peer)
+    r = a.post("/api/cluster/servers", json={"url": "https://old.example.com", "token": "masc_" + "t" * 43}, headers=ah)
+    assert r.status_code == 200, r.text
+    assert calls == ["MasSeal", "Bearer"]  # tried sealed, then the old way
+    upgraded["on"] = True
+    calls.clear()
+    assert a.get("/api/cluster").json()["servers"][0]["error"] is None
+    assert calls == ["MasSeal"]
+    # it answered sealed once: a 401 asking for the old way (someone in the middle) gets no bearer
+    upgraded["on"] = False
+    calls.clear()
+    assert a.get("/api/cluster").json()["servers"][0]["error"]
+    assert calls == ["MasSeal"]

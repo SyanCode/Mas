@@ -497,7 +497,15 @@ Found by an internal review and fixed:
   - **The cluster state went to every server**: every app variable, the GitHub App key, the password hashes and
     2FA secrets. An administrator now chooses which servers can take over; the others receive nothing and what
     they had is erased. A server no longer receives its own join token. Still true: a standby server holds every
-    secret, and agents are reached over plain `http://` on the private network (use WireGuard or Tailscale).
+    secret.
+  - **Calls between servers went in clear** to agents (`http://` on the private network): the bearer join token
+    and every secret of the state could be read by anyone on that network, and the token replayed. Calls are now
+    sealed (`mas/clusterseal.py`): an HMAC over the method, path, epoch header, time (±5 min), a single-use nonce
+    and the body, with keys derived from the token's SHA-256, which the driven server already stores; request
+    and answer bodies are encrypted (Fernet). The token never travels. A driven server refuses a token as a
+    bearer once it has been used sealed, and the primary never falls back to a bearer for a server that answered
+    sealed once; a server not yet updated still gets a bearer, so the first contact with an old server is the
+    only one a man in the middle could downgrade.
   - **Visitors of a hosted site could swell the statistics**: a random user agent and `utm_source` per request
     made a new visitor and a new source each time. A day keeps 200 sources, countries and devices (the rest is
     summed under "other") and 200,000 visitor hashes (past that they are counted, not remembered).

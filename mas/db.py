@@ -844,6 +844,15 @@ class Database:
                 c.execute("UPDATE cluster_tokens SET last_used = ? WHERE id = ?", (_now(), row["id"]))
             return dict(row) if row else None
 
+    def cluster_token_hash(self, prefix: str) -> str | None:
+        """The hash of the join token whose hash starts with ``prefix`` (a sealed call names it so)."""
+        if not prefix or any(ch not in "0123456789abcdef" for ch in prefix):
+            return None
+        with self.tx() as c:
+            rows = c.execute("SELECT token_hash FROM cluster_tokens WHERE substr(token_hash, 1, ?) = ?",
+                             (len(prefix), prefix)).fetchall()
+        return rows[0][0] if len(rows) == 1 else None
+
     def list_cluster_tokens(self) -> list[dict]:
         with self.tx() as c:
             return [dict(r) for r in c.execute("SELECT id, name, created_at, last_used FROM cluster_tokens ORDER BY id")]

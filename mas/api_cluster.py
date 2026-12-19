@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from mas.cluster import Cluster, ClusterError
+from mas.clusterseal import SealMiddleware
 from mas.db import Database
 from mas.deploy import DeployError, Deployer, validate_app, validate_commands
 from mas.envcrypt import ENV_KEY_RE
@@ -60,6 +61,8 @@ class CopyBody(BaseModel):
 
 def register(app: FastAPI, *, db: Database, current_session: Callable | None, cluster: Cluster,
              deployer: Deployer) -> None:
+    # Calls from the primary are signed and encrypted (mas.clusterseal): the token never crosses the network.
+    app.add_middleware(SealMiddleware, lookup=db.cluster_token_hash)
 
     def call(fn, *args):
         try:
@@ -70,7 +73,9 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
     def peer(request: Request) -> dict:
         """Another Mas holding a join token of this server."""
         auth = request.headers.get("authorization", "")
-        found = cluster.check_token(auth[7:].strip() if auth.lower().startswith("bearer ") else None)
+        sealed = request.headers.get("x-mas-peer")  # only mas.clusterseal sets it, after checking the signature
+        found = cluster.check_sealed(sealed) if sealed else \
+            cluster.check_token(auth[7:].strip() if auth.lower().startswith("bearer ") else None)
         if found is None:
             raise HTTPException(401, "invalid cluster token")
         try:
