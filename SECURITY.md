@@ -842,3 +842,6 @@ Found by an internal review and fixed:
   - **GitLab webhook renewal.** A delivery signed with the old shared secret made Mas re-create the hook at the
     address of the request's `Host` header. Mas now only renews the secret of the project's existing Mas hooks,
     at the address they already have. The GitLab token is no longer sent where a redirect points.
+  - **Cluster answers.** A sealed answer now carries, sealed with it, the nonce of its request: an older answer
+    recorded on the private network cannot be sent back in place of a new one. What a server says about itself is
+    checked for shape, so a server taken over cannot break the overview, the failover or the GitLab page.

@@ -258,8 +258,8 @@ class Cluster:
                 headers["Authorization"] = f"Bearer {token}"
                 data = None if body is None else json.dumps(body).encode()
                 status, payload = self.opener(method, f"{server['url']}{path}", headers, data, timeout)
-            elif status < 500 and isinstance(payload, dict) and set(payload) == {"sealed"}:
-                payload = clusterseal.open_payload(token_hash, payload)
+            elif status < 500 and clusterseal.is_sealed(payload):
+                payload = clusterseal.open_payload(token_hash, payload, clusterseal.nonce_of(authorization))
                 if server["url"] not in self._set(SEALED_PEERS):
                     self._add(SEALED_PEERS, server["url"])
         except (OSError, ValueError) as exc:
@@ -269,14 +269,35 @@ class Cluster:
             raise ClusterError(f"{server['name']}: {detail or f'HTTP {status}'}")
         return payload
 
+    def self_info(self, server: dict, timeout: float = 6) -> dict:
+        """What another server says about itself, with the shapes this server relies on checked: a server that
+        was taken over answers what it wants, and must not break the overview or the failover of the others."""
+        info = self._call(server, "GET", "/api/cluster/self", timeout=timeout)
+        if not isinstance(info, dict):
+            raise ClusterError(f"{server['name']}: an answer that is not an object")
+        out = dict(info)
+        if not isinstance(out.get("address"), (str, type(None))):
+            out["address"] = None
+        memory = out.get("memory")
+        out["memory"] = {k: v for k, v in memory.items() if isinstance(v, (int, float)) and not isinstance(v, bool)} \
+            if isinstance(memory, dict) else {}
+        apps = out.get("apps")
+        out["apps"] = [a for a in apps if isinstance(a, dict) and isinstance(a.get("id"), str)] \
+            if isinstance(apps, list) else []
+        found = out.get("gitlab")
+        out["gitlab"] = [g for g in found if isinstance(g, dict)] if isinstance(found, list) else []
+        return out
+
     def add_server(self, url: str, token: str) -> dict:
         url = validate_url(url)
         if any(s["url"] == url for s in self.db.list_cluster_servers()):
             raise ClusterError("this server is already in the cluster")
         sealed = encrypt_env(self._fernet(), {"token": token.strip()})
         probe = {"name": url, "url": url, "token": sealed}
-        info = self._call(probe, "GET", "/api/cluster/self")
-        if not isinstance(info, dict) or not info.get("address"):
+        info = self.self_info(probe)
+        if not isinstance(info.get("name"), (str, type(None))):
+            info["name"] = None
+        if not info.get("address"):
             raise ClusterError(f"{url} has no private address yet: set it on its Servers page")
         info["address"] = peer_address(info["address"])
         if info["address"] == self.address():
@@ -313,7 +334,7 @@ class Cluster:
                    "state_sent_at": self.state_sent.get(server["id"]), "standby": self.is_standby(server["id"])}
             started = time.monotonic()
             try:
-                out["info"] = self._call(server, "GET", "/api/cluster/self", timeout=6)
+                out["info"] = self.self_info(server, timeout=6)
                 out["latency_ms"] = round((time.monotonic() - started) * 1000)
                 if out["info"].get("address") and out["info"]["address"] != server["address"]:
                     out["info"]["address"] = peer_address(out["info"]["address"])
@@ -525,7 +546,7 @@ class Cluster:
 
         def probe(server: dict) -> tuple[dict, dict | None]:
             try:
-                return server, self._call(server, "GET", "/api/cluster/self", timeout=5)
+                return server, self.self_info(server, timeout=5)
             except ClusterError:
                 return server, None
 

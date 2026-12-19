@@ -394,8 +394,12 @@ def test_sealed_calls_cannot_be_replayed_or_altered(pair):
     h = auth_hash(token)
     authorization, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)
     first = b.get("/api/cluster/self", headers={"Authorization": authorization})
-    assert first.status_code == 200 and set(first.json()) == {"sealed"}  # the answer is encrypted too
-    assert clusterseal.open_payload(h, first.json())["name"] == "b"
+    assert first.status_code == 200 and set(first.json()) == {"sealed", "v"}  # the answer is encrypted too
+    assert clusterseal.open_payload(h, first.json(), clusterseal.nonce_of(authorization))["name"] == "b"
+    # an older answer sent back for another request (someone on the network) does not open
+    other, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)
+    with pytest.raises(ValueError, match="not the answer"):
+        clusterseal.open_payload(h, first.json(), clusterseal.nonce_of(other))
     assert b.get("/api/cluster/self", headers={"Authorization": authorization}).status_code == 401  # replayed
     authorization, _ = clusterseal.seal_request(h, "GET", "/api/cluster/self", "", None)
     assert b.get("/api/cluster/copies", headers={"Authorization": authorization}).status_code == 401  # other path
@@ -452,3 +456,16 @@ def test_seen_before_keeps_each_duration(tmp_path):
     assert not db.seen_before(["long"], 7 * 86400)
     assert not db.seen_before(["short"], -1)  # already expired: forgotten at the next call
     assert not db.seen_before(["short"], 60) and db.seen_before(["long"], 1)
+
+
+def test_a_server_answering_odd_shapes_breaks_nothing(tmp_path):
+    """A server that was taken over answers what it wants: the overview and the failover of the others go on."""
+    a, a_app, db, a_host, ah = mas(tmp_path, "a")
+    cluster = a_app.state.cluster
+    answers = iter([{"memory": "lots", "apps": ["x", {"id": 3}, {"id": "ok"}], "gitlab": "no", "address": 7},
+                    ["not", "an", "object"]])
+    cluster._call = lambda server, method, path, body=None, timeout=15: next(answers)
+    info = cluster.self_info({"name": "evil"})
+    assert info["memory"] == {} and info["apps"] == [{"id": "ok"}] and info["gitlab"] == [] and info["address"] is None
+    with pytest.raises(ClusterError, match="not an object"):
+        cluster.self_info({"name": "evil"})

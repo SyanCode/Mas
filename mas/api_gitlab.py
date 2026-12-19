@@ -83,7 +83,7 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
         remote = []
         for server in db.list_cluster_servers():
             try:
-                info = cluster._call(server, "GET", "/api/cluster/self", timeout=6)
+                info = cluster.self_info(server, timeout=6)
             except Exception:  # noqa: BLE001 - an unreachable server simply shows nothing
                 continue
             for g in (info or {}).get("gitlab") or []:

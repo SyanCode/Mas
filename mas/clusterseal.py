@@ -6,7 +6,8 @@ token's SHA-256 (the primary holds the token, the driven server keeps only its h
 
 - a request carries ``Authorization: MasSeal <kid>.<ts>.<nonce>.<mac>``, an HMAC over the method, path,
   the primary's epoch header, the time, a single-use nonce and the body. A copy replayed later or elsewhere fails;
-- request and response bodies are ``{"sealed": "<Fernet token>"}`` (AES-CBC + HMAC).
+- request and response bodies are ``{"sealed": "<Fernet token>"}`` (AES-CBC + HMAC); an answer also seals the
+  nonce of its request (``"v": 2``), so an older answer cannot be sent back in its place.
 
 A driven server that has received one sealed call for a token refuses that token as a bearer afterwards, and the
 primary never falls back for a server that answered sealed once: a downgrade needs a server never reached sealed.
@@ -52,14 +53,36 @@ def seal_request(token_hash: str, method: str, path: str, primary: str, body: di
     return f"{SCHEME} {token_hash[:KID_LEN]}.{ts}.{nonce}.{sig}", data
 
 
-def open_payload(token_hash: str, payload):
-    """A sealed answer opened (anything else is returned as is: an error from a proxy, an older server)."""
-    if isinstance(payload, dict) and set(payload) == {"sealed"} and isinstance(payload["sealed"], str):
-        try:
-            return json.loads(keys(token_hash)[1].decrypt(payload["sealed"].encode()))
-        except (InvalidToken, ValueError):
-            raise ValueError("a sealed answer that does not open with this token") from None
-    return payload
+def nonce_of(authorization: str) -> str:
+    """The nonce of a MasSeal Authorization header (the answer must be sealed for it)."""
+    parts = authorization.split(".")
+    return parts[2] if authorization.startswith(SCHEME + " ") and len(parts) == 4 else ""
+
+
+def is_sealed(payload) -> bool:
+    return isinstance(payload, dict) and isinstance(payload.get("sealed"), str) and (
+        set(payload) == {"sealed"} or (set(payload) == {"sealed", "v"} and payload["v"] == 2))
+
+
+def open_payload(token_hash: str, payload, nonce: str | None = None):
+    """A sealed answer opened (anything else is returned as is: an error from a proxy, an older server).
+
+    An answer of version 2 is sealed with the nonce of its request inside: an older answer of the same server,
+    recorded on the network and sent back for another request, does not open."""
+    if not is_sealed(payload):
+        return payload
+    try:
+        plain = keys(token_hash)[1].decrypt(payload["sealed"].encode())
+    except InvalidToken:
+        raise ValueError("a sealed answer that does not open with this token") from None
+    if payload.get("v") == 2:
+        bound, _, plain = plain.partition(b"\n")
+        if nonce is not None and not hmac.compare_digest(bound, nonce.encode()):
+            raise ValueError("a sealed answer that is not the answer to this request")
+    try:
+        return json.loads(plain)
+    except ValueError:
+        raise ValueError("a sealed answer that does not open with this token") from None
 
 
 class _Nonces:
@@ -110,6 +133,7 @@ class SealMiddleware:
             if not message.get("more_body"):
                 break
         token_hash, plain = self._open(scope, headers, auth, body)
+        nonce = nonce_of(auth).encode()
         if token_hash is None:
             return await _answer(send, 401, {"detail": "invalid cluster signature"})
         _, fernet = keys(token_hash)
@@ -135,7 +159,8 @@ class SealMiddleware:
             elif message["type"] == "http.response.body":
                 chunks.append(message.get("body", b""))
                 if not message.get("more_body"):
-                    sealed = json.dumps({"sealed": fernet.encrypt(b"".join(chunks)).decode()}).encode()
+                    sealed = json.dumps({"sealed": fernet.encrypt(nonce + b"\n" + b"".join(chunks)).decode(),
+                                         "v": 2}).encode()
                     out = [(k, v) for k, v in start.get("headers", []) if k.lower() not in (b"content-length", b"content-type")]
                     await send({"type": "http.response.start", "status": start.get("status", 200),
                                 "headers": out + [(b"content-type", b"application/json"),
