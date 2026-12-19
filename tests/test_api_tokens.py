@@ -74,7 +74,7 @@ def test_unknown_expired_and_revoked(env):
     ("post", "/api/self-backup/remote/verify"), ("post", "/api/self-backup/remote/key"),  # downloads; the key
     ("get", "/api/self-backup/remote"),
     ("post", "/api/apps/x/supabase"), ("post", "/api/apps/x/database/import"),  # Supabase keys; superuser import
-    ("put", "/api/apps/x/database/mode"),  # full rights over the shared database
+    ("put", "/api/apps/x/database/mode"), ("put", "/api/apps/x/database/service-key"),  # full rights
 ])
 def test_token_never_reaches_accounts_or_secrets(env, method, path):
     client, db, uid = env

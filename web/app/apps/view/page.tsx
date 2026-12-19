@@ -306,6 +306,7 @@ interface DbInfo {
   shared_with: string[];
   db_mode: "own" | "owner";
   db_role: string;
+  service_scope: "site" | "all";
 }
 
 /** Copies the public schema of a dev database (supabase.com) here and connects the app. */
@@ -400,6 +401,22 @@ function DatabaseCard({ app, onLinked }: { app: App; onLinked: (releaseId: numbe
     }
   }
 
+  async function setScope(scope: "site" | "all") {
+    if (scope === "all" && !confirm(t("The full service key reads and changes every site's tables in this database, past every rule. Continue?"))) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ connected: { release_id: number | null } | null }>(
+        `/apps/${encodeURIComponent(app.id)}/database/service-key`, { method: "PUT", body: { scope } });
+      if (r.connected?.release_id) onLinked(r.connected.release_id);
+      load();
+    } catch (e) {
+      setError((e as ApiError).detail);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!info) return error ? <Card title={t("Database")}><ErrorText>{error}</ErrorText></Card> : null;
   const pending = info.migrations.filter((m) => m.applied === false).length;
   const uses = info.found.uses_supabase;
@@ -448,6 +465,16 @@ function DatabaseCard({ app, onLinked }: { app: App; onLinked: (releaseId: numbe
               <p className="text-xs text-zinc-500">{info.db_mode === "own"
                 ? t("Migrations, seed, imports and DATABASE_URL use a role that owns this site's tables and cannot touch another site's. Storage policies and the realtime publication need full rights.")
                 : t("Migrations run as postgres, which reaches every site's tables. Its own role keeps the other sites out of reach; its recorded tables are handed over to it.")}</p>
+              {info.db_mode === "own" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/80 pt-2 dark:border-white/[0.06]">
+                  <span className="text-xs text-zinc-500">{info.service_scope === "site"
+                    ? t("Service key limited to this site: user administration (auth.admin) and Storage need the full key.")
+                    : t("Full service key: it reaches every site's tables.")}</span>
+                  <Button onClick={() => setScope(info.service_scope === "site" ? "all" : "site")} disabled={busy}>
+                    {info.service_scope === "site" ? t("Use the full key") : t("Limit it to this site")}
+                  </Button>
+                </div>
+              )}
               <ErrorText>{error}</ErrorText>
             </div>
           </>

@@ -485,9 +485,14 @@ Found by an internal review and fixed:
     session (the image logs DDL). Deleting a site drops its role and keeps its tables. Sites connected before keep
     full rights until an administrator switches them (their recorded tables are then handed to the role); storage
     policies and the realtime publication still need full rights, and the switch is refused to API tokens.
+  - **A service key per site**: a site with its own role gets, under the service key names its code reads, a JWT
+    whose `role` is that role (`authenticator` may switch to it). PostgREST then acts as the owner of the site's
+    tables, past their RLS, and is refused every other site's table (checked on PostgREST 12 with the Supabase
+    image). GoTrue user administration and Storage only accept `service_role`: an administrator can give a site
+    the full key (a confirmation says it reaches every site's tables); tokens cannot.
   - **Limits that remain**: one GoTrue serves every site (a user of site A holds an `authenticated` token valid on
-    site B, so `to authenticated using (true)` policies are open to every site's users), and the `service_role`
-    key, given only to code that reads it, bypasses RLS on every site's tables.
+    site B, so `to authenticated using (true)` policies are open to every site's users); a site given the full
+    key reaches every site's tables.
   - **A driven server could write into the primary's nginx**: the private address and the ports another server
     answered went unchecked into the `upstream` block of a load-balanced app, so a compromised copy server could
     add an nginx `server` or an `access_log` anywhere (root on the primary). Addresses are now checked like

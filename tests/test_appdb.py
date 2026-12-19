@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 
 import pytest
@@ -10,13 +11,13 @@ from fastapi.testclient import TestClient
 
 from mas import auth
 from mas.api import create_app
-from mas.appdb import connection_variables, detect, role_of
+from mas.appdb import connection_variables, detect, role_of, role_sql
 from mas.config import Config
 from mas.db import Database
 from mas.deploy import DeployError, ReleaseLog
 from mas.envcrypt import decrypt_env, encrypt_env, load_fernet
 from mas.host import FixtureHost
-from mas.supabase import SupabaseError
+from mas.supabase import SupabaseError, jwt_hs256
 
 PASSWORD = "correct horse battery"
 PACKAGE = json.dumps({"dependencies": {"@supabase/supabase-js": "^2.45.0", "react": "^19"},
@@ -100,7 +101,7 @@ def run_supabase(db, host, config):
     fernet = load_fernet(host, config.secret_key_path)
     db.save_supabase("supabase", status="running", dir="/srv/mas/supabase/supabase", domain="db.example.com",
                      ports=json.dumps({"kong_http": 7100, "postgres": 7102}),
-                     secrets=encrypt_env(fernet, {"ANON_KEY": "anon", "SERVICE_ROLE_KEY": "service",
+                     secrets=encrypt_env(fernet, {"ANON_KEY": "anon", "SERVICE_ROLE_KEY": "service", "JWT_SECRET": "j" * 64,
                                                   "POSTGRES_PASSWORD": "pw", "DASHBOARD_USERNAME": "u",
                                                   "DASHBOARD_PASSWORD": "p"}))
 
@@ -119,7 +120,11 @@ def test_connect_reads_the_repository(env):
     assert queued == ["web"]
     app_env = decrypt_env(load_fernet(host, config.secret_key_path), db.get_app("web")["env"])
     assert app_env["VITE_SUPABASE_URL"] == "https://db.example.com" and app_env["VITE_SUPABASE_ANON_KEY"] == "anon"
-    assert app_env["SUPABASE_SECRET_KEY"] == "service" and "VITE_SUPABASE_SERVICE_ROLE_KEY" not in app_env
+    # the service key of a site with its own role names that role: its tables only, never service_role
+    claims = json.loads(base64.urlsafe_b64decode(app_env["SUPABASE_SECRET_KEY"].split(".")[1] + "=="))
+    assert claims["role"] == "mas_web" and claims["iss"] == "supabase" and "VITE_SUPABASE_SERVICE_ROLE_KEY" not in app_env
+    assert app_env["SUPABASE_SECRET_KEY"] == jwt_hs256(
+        {"iss": "supabase", "iat": claims["iat"], "exp": claims["exp"], "role": "mas_web"}, "j" * 64)
     host._commands["docker exec supabase-db psql * -qAt -c *schema_migrations*"] = {"output": "20240101000000\n"}
     info = client.get("/api/apps/web/database").json()
     assert info["connected"] == "local" and info["seed_pending"]
@@ -349,3 +354,23 @@ def test_each_site_has_its_own_database_role(env):
     assert appdb.forget("web") == "removed the database role mas_web (its tables are kept)"
     assert "reassign owned by mas_web to postgres" in host.executed[-1][-1]
     assert db.get_setting("supabase_role:web") is None
+
+
+def test_the_full_service_key_is_a_choice(env):
+    client, db, host, config, appdb, queued, h = env
+    run_supabase(db, host, config)
+    client.post("/api/apps/web/supabase", headers=h)
+    fernet = load_fernet(host, config.secret_key_path)
+    assert client.get("/api/apps/web/database").json()["service_scope"] == "site"
+    r = client.put("/api/apps/web/database/service-key", json={"scope": "all"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert decrypt_env(fernet, db.get_app("web")["env"])["SUPABASE_SECRET_KEY"] == "service"
+    assert client.get("/api/apps/web/database").json()["service_scope"] == "all"
+    client.put("/api/apps/web/database/service-key", json={"scope": "site"}, headers=h)
+    assert decrypt_env(fernet, db.get_app("web")["env"])["SUPABASE_SECRET_KEY"] != "service"
+    # full rights over the database: a key limited to the site would reach nothing
+    client.put("/api/apps/web/database/mode", json={"mode": "owner"}, headers=h)
+    assert decrypt_env(fernet, db.get_app("web")["env"])["SUPABASE_SECRET_KEY"] == "service"
+    assert client.put("/api/apps/web/database/service-key", json={"scope": "site"}, headers=h).status_code == 400
+    setup = role_sql("mas_web", "a" * 48)
+    assert "grant mas_web to authenticator" in setup

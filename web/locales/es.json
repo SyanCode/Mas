@@ -2417,5 +2417,10 @@
   "{name} receives the state and can take over.": "{name} recibe el estado y puede tomar el relevo.",
   "{name} no longer receives the state; what it had was erased.": "{name} ya no recibe el estado; lo que tenía se borró.",
   "Can take over if this server is lost: it receives every secret (app variables, GitHub App key, accounts). Untick it for a server you trust less.": "Puede tomar el relevo si se pierde este servidor: recibe todos los secretos (variables de las apps, clave de la app de GitHub, cuentas). Desmárquelo para un servidor menos fiable.",
-  "This server sends its state (apps, servers, GitHub App, accounts), encrypted, to the servers that can take over. On one of them, run:": "Este servidor envía su estado (apps, servidores, app de GitHub, cuentas), cifrado, a los servidores que pueden tomar el relevo. En uno de ellos, ejecute:"
+  "This server sends its state (apps, servers, GitHub App, accounts), encrypted, to the servers that can take over. On one of them, run:": "Este servidor envía su estado (apps, servidores, app de GitHub, cuentas), cifrado, a los servidores que pueden tomar el relevo. En uno de ellos, ejecute:",
+  "The full service key reads and changes every site's tables in this database, past every rule. Continue?": "La clave de servicio completa lee y modifica las tablas de todos los sitios de esta base, sin ninguna regla. ¿Continuar?",
+  "Service key limited to this site: user administration (auth.admin) and Storage need the full key.": "Clave de servicio limitada a este sitio: la administración de usuarios (auth.admin) y Storage requieren la clave completa.",
+  "Full service key: it reaches every site's tables.": "Clave de servicio completa: alcanza las tablas de todos los sitios.",
+  "Use the full key": "Usar la clave completa",
+  "Limit it to this site": "Limitarla a este sitio"
 }

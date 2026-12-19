@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from collections.abc import Callable
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit, urlunsplit
@@ -36,7 +37,7 @@ from mas.deploy import DeployError, ReleaseLog
 from mas.envcrypt import decrypt_env, encrypt_env, load_fernet
 from mas.github import GitHubApp, GitHubError
 from mas.host import Host
-from mas.supabase import DB_CONTAINER, SupabaseError, SupabaseManager
+from mas.supabase import DB_CONTAINER, JWT_TTL, SupabaseError, SupabaseManager, jwt_hs256
 
 log = logging.getLogger(__name__)
 
@@ -114,6 +115,8 @@ do $$ declare s text; begin
     end if;
   end loop;
   if to_regclass('auth.users') is not null then grant references, trigger on auth.users to {role}; end if;
+  -- PostgREST switches to the role a JWT names: the site's own service key names this role
+  if exists (select from pg_roles where rolname = 'authenticator') then grant {role} to authenticator; end if;
 end $$;
 {MIGRATIONS_TABLE}
 grant usage on schema supabase_migrations to {role};
@@ -237,12 +240,41 @@ class AppDatabases:
         if self._running() is None:
             raise SupabaseError("Supabase is not running on this server")
         c = self.supabase.credentials()
-        url = c["database_url"]
+        url, service = c["database_url"], c["service_role_key"]
         if app_id is not None and self.mode(app_id) == "own":
             role, password = self.ensure_role(app_id)
             url = with_user(url, role, password)
-        return {"url": c["api_url"], "anon_key": c["anon_key"], "service_role_key": c["service_role_key"],
-                "database_url": url}
+            if self.service_scope(app_id) == "site":
+                service = self.site_key(role)
+        return {"url": c["api_url"], "anon_key": c["anon_key"], "service_role_key": service, "database_url": url}
+
+    def service_scope(self, app_id: str) -> str:
+        """"site": the service key of a site with its own role names that role (its tables only, past RLS);
+        "all": Supabase's service_role (every table, GoTrue and Storage administration)."""
+        if self.mode(app_id) != "own":
+            return "all"
+        return "all" if self.db.get_setting(f"supabase_service_scope:{app_id}") == "all" else "site"
+
+    def site_key(self, role: str) -> str:
+        inst = self._running()
+        if inst is None:
+            raise SupabaseError("Supabase is not running on this server")
+        now = int(time.time())
+        return jwt_hs256({"iss": "supabase", "iat": now, "exp": now + JWT_TTL, "role": role},
+                         self.supabase.secrets(inst)["JWT_SECRET"])
+
+    def set_service_scope(self, app_id: str, scope: str, actor: str) -> dict:
+        app = self._app(app_id)
+        if scope not in ("site", "all"):
+            raise AppDbError(f"unknown scope {scope}")
+        if scope == "site" and self.mode(app_id) != "own":
+            raise AppDbError("a key limited to the site needs the site's own database role first")
+        self.db.set_setting(f"supabase_service_scope:{app_id}", scope)
+        self.db.audit(actor, "supabase-service-key", True, service_id=app_id, detail=scope)
+        connected = None
+        if app["mode"] == "managed" and self.connection(app) == "local":
+            connected = self.connect(app_id, actor)  # the variables follow, then a redeploy
+        return {"scope": scope, "connected": connected}
 
     # -- one role per site ---------------------------------------------------------
 
@@ -267,7 +299,8 @@ class AppDatabases:
     def forget(self, app_id: str) -> str | None:
         """A deleted site: its role can no longer log in (its tables and data stay, now owned by postgres)."""
         had = self.db.get_setting(f"supabase_role:{app_id}")
-        for key in (f"supabase_role:{app_id}", f"supabase_db_mode:{app_id}", f"supabase_seed:{app_id}"):
+        for key in (f"supabase_role:{app_id}", f"supabase_db_mode:{app_id}", f"supabase_seed:{app_id}",
+                    f"supabase_service_scope:{app_id}"):
             self.db.set_setting(key, None)
         if not had or self._running() is None:
             return None
@@ -365,6 +398,7 @@ class AppDatabases:
             "shared_with": others,
             "db_mode": self.mode(app_id),
             "db_role": role_name(app_id),
+            "service_scope": self.service_scope(app_id),
             "managed": app["mode"] == "managed",
         }
 

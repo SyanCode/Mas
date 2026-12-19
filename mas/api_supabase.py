@@ -43,6 +43,10 @@ class ModeBody(BaseModel):
     mode: Literal["own", "owner"]
 
 
+class ScopeBody(BaseModel):
+    scope: Literal["site", "all"]
+
+
 class StudioAccessBody(BaseModel):
     networks: list[str] = Field(max_length=MAX_STUDIO_ACCESS, default_factory=list)
 
@@ -221,6 +225,12 @@ def register(app: FastAPI, *, host: Host, db: Database, current_session: Callabl
         """Run this site's migrations with its own role, or with full rights over the shared database."""
         known(app_id)
         return {"ok": True, **await asyncio.to_thread(call, appdb.set_mode, app_id, body.mode, s.username)}
+
+    @app.put("/api/apps/{app_id}/database/service-key")
+    async def service_key(app_id: str, body: ScopeBody, s=Depends(current_session)) -> dict:
+        """The service key of a site: limited to its own tables, or Supabase's service_role (every table)."""
+        known(app_id)
+        return {"ok": True, **await asyncio.to_thread(call, appdb.set_service_scope, app_id, body.scope, s.username)}
 
     @app.post("/api/apps/{app_id}/database/import")
     async def import_dev(app_id: str, body: ImportBody, s=Depends(current_session)) -> dict:
