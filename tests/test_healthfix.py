@@ -450,6 +450,9 @@ def test_a_disk_almost_full_is_reported_and_cleaned(env, monkeypatch):
     assert r.status_code == 200 and "812 MB" in r.json()["output"], r.json()
     script = next(a for a in host.executed if a[0] == "systemd-run")[-1]
     assert "journalctl --vacuum-time=30d" in script and "image prune" in script and "volume" not in script
+    usage["/"] = (8 * 2 ** 30, 900 * 2 ** 20, 1000, 900)  # a small disk: 89%, but under the 1 GB a deploy needs
+    [c] = health.check_disk(host)
+    assert c.level == "error" and "Deploys are refused" in c.detail
     usage["/"] = (100 * 2 ** 30, 50 * 2 ** 30, 1000, 40)  # space left, but no inode
     [c] = health.check_disk(host)
     assert "inodes" in c.detail and c.action is None

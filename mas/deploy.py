@@ -620,7 +620,8 @@ class Deployer:
         except OSError:
             return
         if free < self.MIN_FREE:
-            raise DeployError(f"only {free // 1024 ** 2} MB free on the disk: free some space (Resources → Disk) "
+            raise DeployError(f"only {free // 1024 ** 2} MB free on the disk: free some space (Health → Clean up, "
+                              "or Resources → What takes room on the disk) "
                               "before deploying, a build needs at least 1 GB")
 
     def _drop_failed(self, app: dict, release_id: int, rlog: ReleaseLog) -> None:

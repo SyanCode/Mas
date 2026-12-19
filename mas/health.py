@@ -1072,6 +1072,9 @@ def disk_usage(host: Host, path: str) -> tuple[int, int, int, int] | None:
     return st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize, st.f_files, st.f_favail
 
 
+DEPLOY_MIN_FREE = 1024 ** 3  # Deployer.MIN_FREE: under it a deploy is refused before it starts
+
+
 def check_disk(host: Host, paths: tuple[str, ...] = ("/", "/var")) -> list[Check]:
     """A full disk stops everything at once (databases, uploads, deploys, logins): reported before it happens,
     with a cleanup of what can be made again (old logs, package caches, unused images)."""
@@ -1085,9 +1088,11 @@ def check_disk(host: Host, paths: tuple[str, ...] = ("/", "/var")) -> list[Check
             continue
         seen.add((total, free))
         percent = round((total - free) * 100 / total)
-        if percent >= 90:
-            out.append(Check("error" if percent >= 95 else "warning", "platform", f"The disk is {percent}% full ({path})",
-                             f"{free / 1024 ** 3:.1f} GB left: once it is full, databases stop writing, uploads and "
+        if percent >= 90 or free < 2 * DEPLOY_MIN_FREE:  # a big disk at 85% has room; a small one at 80% may not
+            refused = " Deploys are refused already (a build needs 1 GB)." if free < DEPLOY_MIN_FREE else ""
+            out.append(Check("error" if percent >= 95 or refused else "warning", "platform",
+                             f"The disk is {percent}% full ({path})",
+                             f"{free / 1024 ** 3:.1f} GB left.{refused} Once it is full, databases stop writing, uploads and "
                              "deploys fail and the sites go down. The cleanup only removes what can be made again: logs "
                              "older than 30 days (200 MB kept), the package cache, unused container images and build "
                              "cache.", "Clean up, then see Resources → What takes room on the disk",
@@ -1125,7 +1130,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             fix=f"sudo mas front {front['server']}"))
     checks += check_platform(host) + check_firewall(host) + check_http3_firewall(host) + check_updates(host) + check_clock(host)
     checks += check_logrotate(host)
-    checks += check_ssh(host, sockets) + check_disk(host) + check_restore_copies(host, ctx.config)
+    checks += check_ssh(host, sockets) + check_disk(host, ("/", "/var", ctx.config.apps_dir)) + check_restore_copies(host, ctx.config)
     checks += check_exposed_data(sockets)
     if db is not None:
         from mas.depaudit import checks_from
