@@ -976,4 +976,5 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     async def image(app_id: str, src: str = Query(max_length=500), s=Depends(any_session)) -> Response:
         site(s, app_id, "content")
         data, mime = await asyncio.to_thread(call, manager.read_image, app_id, src)
-        return Response(data, media_type=mime, headers={"Content-Security-Policy": "default-src 'none'"})
+        return Response(data, media_type=mime, headers={"Content-Security-Policy": "default-src 'none'",
+                                                            "X-Content-Type-Options": "nosniff"})

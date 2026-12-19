@@ -1485,7 +1485,8 @@ def create_app(
     from starlette.routing import Route
     app.router.routes.append(Route("/mcp", mcp, methods=["GET", "POST", "DELETE"]))
 
-    goal_limiter = auth.RateLimiter(max_hits=120, window_seconds=60)  # goals per visitor address
+    # goals per visitor address; a full table makes room (a flood of addresses must not turn goals off for every site)
+    goal_limiter = auth.RateLimiter(max_hits=120, window_seconds=60, evict=True)
     preview_limiter = auth.RateLimiter(max_hits=120, window_seconds=600)  # previews read GitHub: its hourly quota is shared
     # cookie choices per address and day, then per /24 or /48: a flood of addresses pushes the oldest out instead of
     # turning the proof log off for every visitor of every site
@@ -1523,7 +1524,8 @@ def create_app(
                         headers={"Cache-Control": "public, max-age=30", "X-Robots-Tag": "noindex"})
 
     PREVIEW_HEADERS = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer",
-                       "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"}
+                       "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+                       "X-Content-Type-Options": "nosniff"}
 
     def preview_allowed(request: Request) -> bool:
         ip = client_ip(request)
@@ -1585,9 +1587,7 @@ def create_app(
             body = await request.body()
             ip = client_ip(request)
             net = auth.network_key(ip)
-            if (len(body) <= goals_mod.MAX_BODY and not goal_limiter.blocked(ip) and not consent_limiter.blocked(ip)
-                    and not consent_net_limiter.blocked(net)):
-                goal_limiter.hit(ip)
+            if len(body) <= goals_mod.MAX_BODY and not consent_limiter.blocked(ip) and not consent_net_limiter.blocked(net):
                 consent_limiter.hit(ip)  # a visitor chooses once or twice: past 30 a day, a script
                 consent_net_limiter.hit(net)  # many /64s of one provider block are one sender
                 host = urlparse(request.headers.get("origin", "")).hostname or ""

@@ -55,7 +55,7 @@ SCHEMA_URL = "https://raw.githubusercontent.com/SyanCode/Mas/main/schema/mas.cms
 KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
 FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$")
 URL_PREFIX_RE = re.compile(r"^/[A-Za-z0-9._/-]*$")
-LINK_RE = re.compile(r"^(https?://[^\s<>\"']+|mailto:[^\s<>\"']+|tel:[+0-9 ().-]+|/[^\s<>\"']*|#[^\s<>\"']*)$")
+LINK_RE = re.compile(r"^(https?://[^\s<>\"']+|mailto:[^\s<>\"']+|tel:[+0-9 ().-]+|/(?![/\\])[^\s<>\"'\\]*|#[^\s<>\"']*)$")
 EMAIL_RE = re.compile(r"^[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -1032,15 +1032,24 @@ class CmsManager:
                     + sum(len(d) for d in datas) > MEDIA_MAX_MB * 1024 * 1024:
                 raise CmsError(f"this image folder is full ({MEDIA_MAX_FILES} images or {MEDIA_MAX_MB} MB): "
                                "delete unused images first")
+        self._count_adds(app, added)
+
+    def _count_adds(self, app: dict, added: dict[str, bytes]) -> None:
+        """The images a site may add today, wherever they go (its repository, Supabase Storage): a count and, for
+        Storage where nothing else bounds it (replaced images stay), the bytes."""
         day, key = time.strftime("%Y-%m-%d"), f"cms_media_adds:{app['id']}"
         try:
             count = json.loads(self.db.get_setting(key) or "{}")
         except ValueError:
             count = {}
-        n = count.get("n", 0) if isinstance(count, dict) and count.get("day") == day else 0
+        today = isinstance(count, dict) and count.get("day") == day
+        n = count.get("n", 0) if today else 0
+        size = (count.get("bytes", 0) if today else 0) + sum(len(d) for d in added.values())
         if n + len(added) > MEDIA_ADDS_PER_DAY:
             raise CmsError(f"{MEDIA_ADDS_PER_DAY} images were added to this site today: try again tomorrow")
-        self.db.set_setting(key, json.dumps({"day": day, "n": n + len(added)}))
+        if size > MEDIA_MAX_MB * 1024 * 1024:
+            raise CmsError(f"{MEDIA_MAX_MB} MB of images were added to this site today: try again tomorrow")
+        self.db.set_setting(key, json.dumps({"day": day, "n": n + len(added), "bytes": size}))
 
     def _commit(self, gh: GitHubApp, app: dict, files: dict[str, bytes | None], scope: str, note: str,
                 default: str, username: str, head: str, uploads: list[str]) -> dict:
@@ -1204,6 +1213,8 @@ class CmsManager:
         data = {f["key"]: merged.get(f["key"]) for f in c["fields"]}
         if slug is not None and not files and data == {f["key"]: existing.get(f["key"]) for f in c["fields"]}:
             return {"slug": slug, "commit": None, "unchanged": True, "release_id": None, "instant": True}
+        if files:  # Storage keeps every image sent, even once replaced: the day's caps of the site bound it
+            self._count_adds(app, {p: d for p, d in files.items() if d is not None})
         for path, content in files.items():
             store.upload(path, content, IMAGE_MIME[PurePosixPath(path).suffix[1:]])
         if slug is None:

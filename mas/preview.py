@@ -71,7 +71,7 @@ def check(db, token: str, now: float | None = None) -> dict | None:
 
 INLINE = [(re.compile(r"`([^`]+)`"), r"<code>\1</code>"), (re.compile(r"\*\*([^*]+)\*\*"), r"<strong>\1</strong>"),
           (re.compile(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])"), r"<em>\1</em>")]
-LINK = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+|/[^\s)]*)\)")
+LINK = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+|/(?![/\\])[^\s)\\]*)\)")
 
 
 def inline(text: str) -> str:

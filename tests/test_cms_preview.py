@@ -69,6 +69,7 @@ def test_the_link_is_for_that_entry_and_an_author_may_share_it(env):
 def test_markdown_is_escaped_and_limited():
     out = preview.markdown("# Title\n\nHello **bold** and *it* [x](https://a.b/c) [bad](javascript:alert(1))\n\n- one\n- two\n\n<script>alert(1)</script>")
     assert "<h2>Title</h2>" in out and "<strong>bold</strong>" in out and "<em>it</em>" in out
+    assert "href" not in preview.markdown("[x](//evil.example) [y](/\\evil.example)")  # off-site, made to look local
     assert '<a href="https://a.b/c"' in out and "javascript:" not in out.replace("[bad](javascript:alert(1))", "")
     assert "<li>one</li>" in out and "<script>" not in out and "&lt;script&gt;" in out
 

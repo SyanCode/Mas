@@ -856,3 +856,8 @@ Found by an internal review and fixed:
   - **Off-site copies.** A multipart upload S3 answered with an error in a 200 body was counted as sent; the answer
     and the size the storage holds are checked now. Copies made before a key rotation are read back with the
     older key instead of being reported unreadable.
+  - **CMS.** A site editor could fill the server's disk through a Supabase collection (every image saved goes to
+    Storage and stays there); Supabase images now count in the site's daily image caps, in number and in bytes.
+    A flood of visitor addresses no longer stops the cookie-consent proofs and goals of every site (their
+    limiters make room instead of closing). Links starting with `//` or `/\` (off-site while looking local) are
+    refused, and CMS images are sent with `nosniff`.

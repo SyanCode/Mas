@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import pytest
@@ -133,7 +134,7 @@ def test_values_are_checked_and_undeclared_keys_kept():
     with pytest.raises(CmsError, match="wrong type"):
         parse_schema(json.dumps({"pages": [{"id": "p", "file": "a.json", "fields": [
             {"key": "t", "type": "text", "max": "x"}]}]}))
-    for values in ({"title": ""}, {"title": "x" * 21}, {"title": "a\nb"}, {"cta": "javascript:alert(1)"},
+    for values in ({"title": ""}, {"title": "x" * 21}, {"title": "a\nb"}, {"cta": "javascript:alert(1)"}, {"cta": "//evil.example"}, {"cta": "/\\evil.example"},
                    {"theme": "neon"}, {"hero": "/etc/passwd"}, {"services": [{"name": "a"}] * 4},
                    {"services": [{"price": 1}]}, {"services": [{"name": "a", "price": "1"}]}):
         with pytest.raises(CmsError):
@@ -589,6 +590,15 @@ def test_articles_in_supabase(env):
     assert row["cover"].startswith("https://db.example.com/storage/v1/object/public/mas-cms/news/cover-")
     assert fake.bucket and list(fake.objects) == ["mas-cms/" + row["cover"].rsplit("/mas-cms/", 1)[1]]
     assert client.get("/api/cms/sites/site/image", params={"src": row["cover"]}).content == PNG
+
+    # Storage keeps every image sent, even replaced: the site's day caps bound it (a loop would fill the disk)
+    from mas import cms as cms_mod
+    db.set_setting("cms_media_adds:site", json.dumps({"day": time.strftime("%Y-%m-%d"), "n": 1,
+                                                       "bytes": cms_mod.MEDIA_MAX_MB * 1024 * 1024}))
+    upload = client.post("/api/cms/sites/site/uploads?name=more.png", content=PNG, headers=h).json()["value"]
+    full = client.post(base, json={"values": {"title": "More", "date": "2026-07-02", "cover": upload}}, headers=h)
+    assert full.status_code == 400 and "MB of images" in full.json()["detail"] and "more" not in fake.rows
+    db.set_setting("cms_media_adds:site", "{}")
 
     client.post(base, json={"values": {"title": "Été", "date": "2026-08-01"}}, headers=h)
     listed = client.get("/api/cms/sites/site").json()["collections"][0]
