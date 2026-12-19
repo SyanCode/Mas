@@ -190,3 +190,29 @@ def test_filters_never_follow_a_link_the_container_planted(tmp_path):
     with pytest.raises(mailfilters.MailFilterError):
         mailfilters.write(host, srv, "syan@sxnweb.fr", {"spam_to_junk": True, "rules": []})
     assert not host.exists("/etc/.dovecot.sieve")
+
+
+def test_the_copy_kept_before_a_change_follows_no_link(tmp_path):
+    """The script swapped for a link (or its folder for a linked one) after the checks: no file of the server is read
+    into the container's folder, none is written through a link; a real script gets a copy only root reads."""
+    import os
+
+    from mas.host import Host
+    host = Host(tmp_path)
+    host.makedirs("/etc")
+    host.write_text("/etc/shadow", "root:secret-hash\n", mode=0o600)
+    host.makedirs(f"{MAIL}/sxnweb.fr/syan/home")
+    live = f"{MAIL}/sxnweb.fr/syan/home/.dovecot.sieve"
+    host.real(live).symlink_to(host.real("/etc/shadow"))
+    assert host.backup_beneath(MAIL, live) is None
+    assert not [p for p in os.listdir(host.real(f"{MAIL}/sxnweb.fr/syan/home")) if "mas-bak" in p]
+    host.real(live).unlink()
+    host.real(f"{MAIL}/sxnweb.fr/syan/home").rmdir()
+    host.real(f"{MAIL}/sxnweb.fr/syan/home").symlink_to(host.real("/etc"))
+    host.real("/etc/.dovecot.sieve").write_text("x")
+    assert host.backup_beneath(MAIL, live) is None and not [p for p in os.listdir(host.real("/etc")) if "mas-bak" in p]
+    host.real(f"{MAIL}/sxnweb.fr/syan/home").unlink()
+    host.write_beneath(MAIL, live, "# my filters\n")
+    copy = host.backup_beneath(MAIL, live)
+    assert copy and copy.startswith(f"{MAIL}/sxnweb.fr/syan/home/.dovecot.sieve.mas-bak-")
+    assert host.read_text(copy) == "# my filters\n" and os.stat(host.real(copy)).st_mode & 0o077 == 0

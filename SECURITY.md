@@ -722,3 +722,7 @@ Found by an internal review and fixed:
   - **One upload at a time per shared file**: a second upload of the same share while the first runs is refused
     (409) instead of writing into the same temporary file, which could have turned a mixed, damaged file into the
     one offered for download.
+  - **Mail filters: the copy kept before a change follows no link.** The mailbox folders belong to the mail
+    container; the earlier script is now read and its copy written without following any link below the mounted
+    folder, and the copy is root's alone (0600). A script swapped for a link to `/etc/shadow` between the checks and
+    the copy no longer brings that file into the mailbox, and no write goes through a planted link.

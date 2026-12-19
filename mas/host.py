@@ -339,6 +339,30 @@ class Host:
         finally:
             os.close(dfd)
 
+    def backup_beneath(self, base: str, path: str) -> str | None:
+        """Like ``backup``, in a folder someone else can change: the file is read and its copy written without
+        following any link below ``base`` (a link swapped in meanwhile is neither read nor written through). The copy
+        is root's alone (0600). None when there is no regular file to copy."""
+        parts = self._beneath(base, path)
+        try:
+            dfd = self._open_dirs(base, parts[:-1], create=False)
+        except OSError:
+            return None
+        try:
+            try:
+                fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+            except OSError:
+                return None
+            with os.fdopen(fd, "rb") as fh:
+                if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                    return None
+                data = fh.read(MAX_READ_BYTES)
+            name = f"{parts[-1]}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}"
+            _write_at(dfd, name, data, 0o600)
+        finally:
+            os.close(dfd)
+        return path.rsplit("/", 1)[0] + "/" + name
+
     def symlink_beneath(self, base: str, path: str, last: bool = True) -> bool:
         """True when a component of ``path`` below ``base`` is a symlink (the last one too, unless ``last`` is
         False: a file that is a link is replaced, not followed, by write_beneath)."""

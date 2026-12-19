@@ -169,7 +169,7 @@ def _read(host: Host, path: str | None) -> str | None:
         return None
     if host.is_symlink(path):  # ManageSieve (a webmail's filters) points the active script at its own file
         return ""
-    return host.read_text(path) or ""
+    return host.read_text(path, follow=False) or ""  # never through a link swapped in since the check
 
 
 def status(host: Host, server: MailServer) -> dict:
@@ -220,7 +220,7 @@ def write(host: Host, server: MailServer, address: str, payload: dict) -> dict:
             raise MailFilterError(
                 f"{path} holds filters Mas did not write (by hand or from a webmail): Mas leaves them alone. "
                 "Remove that script first if Mas should manage the filters of this mailbox.") from None
-    backups = [b for b in (host.backup(p) for p in targets if not host.is_symlink(p)) if b]
+    backups = [b for b in (host.backup_beneath(base[p], p) for p in targets) if b]
     empty = not filters["spam_to_junk"] and not filters["rules"]
     try:
         for path in targets:
