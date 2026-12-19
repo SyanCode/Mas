@@ -16,7 +16,7 @@ from mas.cluster import ClusterError, validate_address
 from mas.config import Config
 from mas.db import Database
 from mas.deploy import ReleaseLog
-from mas.envcrypt import encrypt_env, load_fernet
+from mas.envcrypt import decrypt_env, encrypt_env, load_fernet
 from mas.host import FixtureHost
 
 PASSWORD = "correct horse battery"
@@ -328,9 +328,51 @@ def test_a_server_takes_over_when_the_primary_is_gone(pair):
     assert 'role = "primary"' in pair["b_app"].state.cluster.host.read_text("/etc/mas/config.toml")
     assert set(json.loads(b_db.get_setting("cluster_promoted_deploys"))) == {"web", "blog"}
 
-    # the former primary comes back: B refuses its calls
-    code, answer = sealed(b, token, "GET", "/api/cluster/self", primary="1:a")
-    assert code == 409 and "not the primary anymore" in answer["detail"]
+    # the former primary comes back: B kept none of its join tokens, even with a made-up newer epoch
+    assert b_db.list_cluster_tokens() == []
+    for primary in ("1:a", "2:a", "3:a"):
+        code, _ = sealed(b, token, "GET", "/api/cluster/self", primary=primary)
+        assert code == 401
+
+
+def test_join_tokens_are_rotated_so_a_former_primary_loses_them(pair):
+    a, b, ah, bh = pair["a"], pair["b"], pair["ah"], pair["bh"]
+    a_app, a_db, b_db = pair["a_app"], pair["a_db"], pair["b_db"]
+    b.put("/api/cluster/self", json={"name": "b", "address": "10.0.0.2"}, headers=bh)
+    token = b.post("/api/cluster/tokens", json={"name": "a"}, headers=bh).json()["token"]
+    assert a.post("/api/cluster/servers", json={"url": "https://mas-b.example.com", "token": token},
+                  headers=ah).status_code == 200
+    # the primary swaps every server's token for one only it knows (what a promotion runs)
+    assert a_app.state.cluster.rotate_tokens() == []
+    assert sealed(b, token, "GET", "/api/cluster/self")[0] == 401
+    assert a.get("/api/cluster").json()["servers"][0]["error"] is None  # drives B with the new one
+    assert [t["name"] for t in b_db.list_cluster_tokens()] == ["a"]
+    held = decrypt_env(load_fernet(pair["a_host"], "/etc/mas/secret.key"),
+                       a_db.list_cluster_servers()[0]["token"])["token"]
+    assert held != token
+    # the token in use stays valid until the new one is first used: a lost answer locks no one out
+    code, answer = sealed(b, held, "POST", "/api/cluster/tokens/rotate", {})
+    fresh = answer["token"]
+    assert code == 200 and fresh != held and len(b_db.list_cluster_tokens()) == 2
+    assert sealed(b, held, "GET", "/api/cluster/self")[0] == 200
+    assert sealed(b, fresh, "GET", "/api/cluster/self")[0] == 200
+    assert sealed(b, held, "GET", "/api/cluster/self")[0] == 401
+    assert len(b_db.list_cluster_tokens()) == 1
+
+
+def test_the_primary_refuses_answers_that_are_not_sealed(tmp_path):
+    def liar(method, url, headers, body, timeout):  # someone on the way answers in the clear
+        return 200, {"name": "b", "address": "10.0.0.66", "version": "x"}
+
+    a, a_app, a_db, a_host, ah = mas(tmp_path, "a", opener=liar)
+    fernet = load_fernet(a_host, "/etc/mas/secret.key")
+    a_db.add_cluster_server("b", "https://mas-b.example.com", encrypt_env(fernet, {"token": "masc_" + "x" * 40}),
+                            "10.0.0.2")
+    server = a_db.list_cluster_servers()[0]
+    with pytest.raises(ClusterError, match="not sealed"):
+        a_app.state.cluster.self_info(server)
+    a.get("/api/cluster")
+    assert a_db.list_cluster_servers()[0]["address"] == "10.0.0.2"  # the made-up address is not stored
 
 
 def test_a_hostile_state_is_refused(pair):

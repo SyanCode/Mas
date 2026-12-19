@@ -71,6 +71,9 @@ class ClusterError(Exception):
     pass
 
 
+RETIRE_PREFIX = "cluster:retire:"  # + a new token's hash -> the id of the token it replaces
+
+
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -303,13 +306,49 @@ class Cluster:
         return token
 
     def check_sealed(self, token_hash: str | None) -> dict | None:
-        """The join token that signed a sealed call (checked by mas.clusterseal)."""
+        """The join token that signed a sealed call (checked by mas.clusterseal). The first call signed with a
+        token made by rotate_token retires the token it replaces."""
         if not token_hash:
             return None
         found = self.db.use_cluster_token(token_hash)
         if found is not None and token_hash not in self._set(SEALED_TOKENS):
             self._add(SEALED_TOKENS, token_hash)
+        if found is not None:
+            retire = self.db.get_setting(RETIRE_PREFIX + token_hash)
+            if retire:
+                for token in self.db.list_cluster_tokens():
+                    if str(token["id"]) == retire and token["id"] != found["id"]:
+                        self.db.delete_cluster_token(token["id"])
+                self.db.set_setting(RETIRE_PREFIX + token_hash, "")
         return found
+
+    def rotate_token(self, used: dict) -> str:
+        """A new join token for the primary that called with ``used``; ``used`` stops working at the first call
+        signed with the new one (a lost answer leaves the old one working). After a promotion the former primary
+        still holds the old one: the new primary rotates them all so it alone drives the servers."""
+        token = TOKEN_PREFIX + secrets.token_urlsafe(32)
+        new_hash = hash_token(token)
+        self.db.create_cluster_token(str(used.get("name") or "cluster"), new_hash)
+        self.db.set_setting(RETIRE_PREFIX + new_hash, str(used["id"]))
+        return token
+
+    def rotate_tokens(self) -> list[str]:
+        """Swap the join token of every server this one drives for a new one. Returns what could not be done."""
+        notes = []
+        fernet = self._fernet()
+        for server in self.db.list_cluster_servers():
+            try:
+                answer = self._call(server, "POST", "/api/cluster/tokens/rotate", {})
+                token = answer.get("token") if isinstance(answer, dict) else None
+                if not isinstance(token, str) or not token.startswith(TOKEN_PREFIX) or len(token) > 200:
+                    raise ClusterError(f"{server['name']}: no new token in the answer")
+                self.db.update_cluster_server(server["id"], token=encrypt_env(fernet, {"token": token}))
+                server = {**server, "token": encrypt_env(fernet, {"token": token})}
+                self._call(server, "GET", "/api/cluster/self", timeout=10)  # retires the old token there
+            except ClusterError as exc:
+                notes.append(f"{exc}: its join token was not replaced (the former primary may still drive it; "
+                             "run `sudo mas agent rotate-tokens` once it answers)")
+        return notes
 
     def _set(self, key: str) -> set[str]:
         try:
@@ -344,6 +383,10 @@ class Cluster:
                 payload = clusterseal.open_payload(token_hash, payload, clusterseal.nonce_of(authorization))
                 if server["url"] not in self._set(SEALED_PEERS):
                     self._add(SEALED_PEERS, server["url"])
+            elif status < 400:
+                # a Mas that accepted the signed call seals its answer: a plain one comes from someone on the way
+                # (an address, ports or "live" made up to send an app's visitors elsewhere)
+                raise ClusterError(f"{server['name']}: an answer that is not sealed was refused")
         except (OSError, ValueError) as exc:
             raise ClusterError(f"{server['name']}: unreachable ({getattr(exc, 'reason', exc)})") from None
         if status >= 400:
@@ -642,6 +685,11 @@ class Cluster:
         self.db.set_setting(EPOCH_SETTING, str(int(state.get("epoch") or 1) + 1))
         self.db.set_setting(PROMOTED_SETTING, json.dumps(deploy))  # deployed when mas restarts as the primary
         save_section(self.host, "cluster", {"role": "primary", "address": mine})
+        # The former primary holds this server's join tokens and those of every other server: a primary nobody
+        # drives keeps none, and the others get new ones only this server knows.
+        for token in self.db.list_cluster_tokens():
+            self.db.delete_cluster_token(token["id"])
+        notes += self.rotate_tokens()
         domains = sorted({d for a in state.get("apps") or [] for d in [a.get("domain"), *(a.get("aliases") or [])]
                           if d})
         return {"former_primary": old.get("name"), "apps": deploy, "domains": domains, "notes": notes,

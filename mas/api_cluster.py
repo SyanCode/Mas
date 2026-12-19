@@ -143,6 +143,13 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
 
     # -- calls from the Mas that drives this server -------------------------------------
 
+    @app.post("/api/cluster/tokens/rotate")
+    def rotate_token(who=Depends(peer)) -> dict:
+        """A new join token for the primary (the one it signed this call with stops at its first use)."""
+        token = cluster.rotate_token(who)
+        db.audit(f"cluster:{who['name']}", "cluster-token-rotate", True, detail=who["name"])
+        return {"token": token}
+
     @app.get("/api/cluster/self")
     def self_info(_=Depends(peer)) -> dict:
         return cluster.info()

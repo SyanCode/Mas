@@ -297,3 +297,18 @@ def test_a_full_disk_leaves_no_half_written_backup(tmp_path, monkeypatch):
     with pytest.raises(selfbackup.SelfBackupError, match="older ones kept"):
         selfbackup.create(config, out)
     assert list(out.iterdir()) == []
+
+
+def test_files_planted_in_the_output_folder_never_push_the_backups_out(cfg):
+    """--output may be a folder others write to: names stamped in the future, links and others' files are not
+    backups, and never make the rotation delete the real ones (nor the one just written)."""
+    config, _, tmp = cfg
+    out = tmp / "shared"
+    real = [selfbackup.create(config, out, keep=3, now=1_700_000_000 + i * 86_400) for i in range(2)]
+    for day in range(1, 8):  # stamps in 2099
+        (out / f"mas-2099010{day}-000000.tar.gz").write_bytes(b"")
+    (out / "mas-20990201-000000.tar.gz").symlink_to(real[0])
+    last = selfbackup.create(config, out, keep=3, now=1_700_000_000 + 2 * 86_400)
+    assert all(p.exists() for p in [*real, last])
+    names = [b["name"] for b in selfbackup.list_backups(out)]
+    assert "mas-20990201-000000.tar.gz" not in names  # a link is not listed

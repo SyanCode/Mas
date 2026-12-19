@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import tarfile
 import tempfile
 import time
@@ -64,7 +65,15 @@ def list_backups(directory: str | Path = BACKUP_DIR) -> list[dict]:
     out = []
     for f in sorted(path.iterdir(), reverse=True):
         if NAME_RE.fullmatch(f.name):
-            out.append({"name": f.name, "path": str(f), "size": f.stat().st_size, "modified": f.stat().st_mtime})
+            try:
+                st = f.lstat()
+            except OSError:
+                continue
+            # only regular files this user wrote: in a folder others can write to (--output), a planted file (or a
+            # link) must neither be listed as a backup nor count in the rotation that deletes the real ones
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
+                continue
+            out.append({"name": f.name, "path": str(f), "size": st.st_size, "modified": st.st_mtime})
     return out
 
 
@@ -112,8 +121,12 @@ def create(config: Config, directory: str | Path | None = None, keep: int = 7, n
         os.replace(tmp_archive, archive)
     if keep > 0:
         from mas.rotation import to_prune
-        for name in to_prune([b["name"] for b in list_backups(target_dir)], keep):
-            (Path(target_dir) / name).unlink(missing_ok=True)
+        # a stamp in the future (a clock set wrong, a planted name) never pushes out the one just written
+        latest = archive.name
+        names = [b["name"] for b in list_backups(target_dir) if b["name"] <= latest]
+        for name in to_prune(names, keep):
+            if name != latest:
+                (Path(target_dir) / name).unlink(missing_ok=True)
     return archive
 
 

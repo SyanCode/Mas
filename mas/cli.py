@@ -1456,6 +1456,23 @@ def agent_promote(
         env.host.run(["systemctl", "restart", "mas"], timeout=60)
 
 
+@agent_app.command("rotate-tokens")
+def agent_rotate_tokens(ctx: typer.Context) -> None:
+    """On the primary: give every server it drives a new join token (after a promotion, the former primary
+    still holds the old ones)."""
+    from mas.cluster import Cluster
+    from mas.deploy import Deployer
+
+    env: Env = ctx.obj
+    cluster = Cluster(env.host, env.config, env.db, Deployer(env.host, env.config, env.db, lambda: None))
+    notes = cluster.rotate_tokens()
+    for note in notes:
+        console.print(f"  [yellow]![/] {note}")
+    if notes:
+        raise typer.Exit(1)
+    console.print(f"[green]✓[/] new join tokens on {len(env.db.list_cluster_servers())} server(s)")
+
+
 @agent_app.command("leave")
 def agent_leave(ctx: typer.Context, restart: Annotated[bool, typer.Option(help="Restart mas to apply.")] = True) -> None:
     """Back to a normal Mas with its dashboard (the copies it runs keep running until removed)."""

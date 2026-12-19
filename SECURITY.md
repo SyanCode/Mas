@@ -989,3 +989,19 @@ Found by an internal review and fixed:
     new file moved over `/etc/sysconfig/iptables` / `/etc/iptables/rules.v4`). Ports a container engine publishes
     are not reported as blocked: Docker and Podman forward them ahead of the host firewall (bind a service to
     `127.0.0.1` to keep it private).
+  - **Cluster after a promotion**: the promoted server deletes its own join tokens (nobody drives a primary)
+    and gives every other server a new one only it knows (`POST /api/cluster/tokens/rotate`, sealed; the old
+    token stops at the first call signed with the new one, so a lost answer locks no one out). The former
+    primary, which held all the old tokens, can no longer drive any server, whatever epoch it claims.
+    `sudo mas agent rotate-tokens` does it again for a server that did not answer. The primary also refuses
+    a successful answer that is not sealed: someone on the private network cannot make up a server's address,
+    ports or "live" state to send an app's visitors elsewhere.
+  - **Mas backups in a shared folder** (`mas backup create -o`): only regular files written by Mas's own user
+    are listed and rotated, and a backup stamped in the future never pushes out the one just written.
+  - **Dev database import**: the password of the pasted connection string goes to `psql` / `pg_dump` in
+    `PGPASSWORD`, never on their command line (which every local user can read with `ps`).
+  - **CMS**: a drafts-only author cannot add new images (they are committed to the live site at once); they
+    pick one already in the library, or an editor adds it.
+  - **Supabase Studio** no longer answers 10.0.0.0/8 and 172.16.0.0/12 by default: a cloud load balancer, or a
+    proxy running in Docker, reaches the server from them and would make every visitor look local. Add such
+    a network on the Databases page when it is really yours.

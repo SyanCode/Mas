@@ -321,6 +321,8 @@ def test_studio_access_rewrites_the_vhost(manager):
     for net in [*LOCAL_NETWORKS, "203.0.113.7"]:
         assert f"allow {net};" in vhost
     assert "allow 127.0.0.1;" not in vhost  # a local reverse proxy would let everybody in
+    # nor the ranges a cloud load balancer or a proxy in Docker comes from
+    assert "allow 10.0.0.0/8;" not in vhost and "allow 172.16.0.0/12;" not in vhost
     assert mgr.studio_access(mgr.get()) == ["203.0.113.7"]
     mgr.set_studio_access([])
     assert "203.0.113.7" not in host.read_text("/etc/nginx/sites-available/mas-app-supabase.conf")

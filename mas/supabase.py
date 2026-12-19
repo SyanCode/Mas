@@ -44,9 +44,12 @@ MIN_MEMORY_MB = 2048
 JWT_TTL = 10 * 365 * 86400
 
 
-# Always allowed to open Studio on the Supabase domain: private networks (the LAN). Loopback is left
-# out on purpose: behind a local reverse proxy or tunnel every visitor would come from 127.0.0.1.
-LOCAL_NETWORKS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"]
+# Always allowed to open Studio on the Supabase domain: home and office networks. Loopback is left out on
+# purpose: behind a local reverse proxy or tunnel every visitor would come from 127.0.0.1. So are 10.0.0.0/8
+# and 172.16.0.0/12: a cloud load balancer reaches the server from them, and a proxy or tunnel running in
+# Docker from 172.17.x.x, so every visitor of the internet would look local (add such a LAN on the Databases
+# page when it is really yours).
+LOCAL_NETWORKS = ["192.168.0.0/16", "fc00::/7", "fe80::/10"]
 MAX_STUDIO_ACCESS = 50
 
 

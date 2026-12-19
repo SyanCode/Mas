@@ -48,6 +48,13 @@ def test_author_writes_drafts_only(env):
     r = client.put(f"{BASE}/{slug}", json={"values": {**entry["values"], "title": "Idea 2"}, "sha": entry["sha"],
                                            "status": "draft"}, headers=a)
     assert r.status_code == 200, r.text
+    # a new image would be committed to the live site at once: an editor adds it
+    r = client.put(f"{BASE}/{slug}", json={"values": {**entry["values"], "cover": "mas-upload:abc"},
+                                           "sha": entry["sha"], "status": "draft"}, headers=a)
+    assert r.status_code == 403 and "editor" in r.json()["detail"]
+    r = client.post(BASE, json={"values": {"title": "Pics", "gallery": [{"src": "mas-upload:abc"}]},
+                                "status": "draft"}, headers=a)
+    assert r.status_code == 403
     # an editor publishes it
     e = as_(client, "ed")
     assert client.post(f"{BASE}/{slug}/status", json={"status": "published"}, headers=e).status_code == 200

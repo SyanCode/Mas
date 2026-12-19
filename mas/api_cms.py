@@ -435,6 +435,18 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
                 raise HTTPException(403, "your account can write drafts only: an editor publishes")
             if slug and (await asyncio.to_thread(call, manager.load_entry, app_id, cid, slug)).get("status") != "draft":
                 raise HTTPException(403, "this entry is published: an editor changes it")
+
+            def uploads(value) -> bool:
+                if isinstance(value, str):
+                    return value.startswith("mas-upload:")
+                if isinstance(value, dict):
+                    return any(uploads(v) for v in value.values())
+                if isinstance(value, list):
+                    return any(uploads(v) for v in value)
+                return False
+            if uploads(values):  # a new image is committed to the live site at once, draft or not
+                raise HTTPException(403, "your account can write drafts only: new images go live as soon as they "
+                                         "are saved, so an editor adds them (pick one already in the library)")
         what = f"{cid}/{slug or new_slug or 'new'}"
         try:
             result = await asyncio.to_thread(call, manager.save_entry, app_id, cid, slug, values, sha, s.user_id,

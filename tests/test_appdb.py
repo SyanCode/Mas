@@ -229,9 +229,9 @@ def test_import_a_dev_database(env):
     url = "postgresql://postgres.abc:s3cret@aws-0-eu.pooler.supabase.com:5432/postgres"
     seen: list[tuple[list[str], dict]] = []
     host.stream_hooks.append(lambda argv, cwd, env: seen.append((argv, env or {})))
-    host._commands["docker exec -e SRC supabase-db sh -c *pg_tables*"] = {"output": "posts\nprofiles\n"}
-    host._commands["docker exec -e SRC supabase-db sh -c *server_version_num*"] = {"output": "170004\n"}
-    host._commands["docker exec -e SRC supabase-db sh -c *pg_views*"] = {"output": "type mood\nview recent\n"}
+    host._commands["docker exec -e SRC -e PGPASSWORD supabase-db sh -c *pg_tables*"] = {"output": "posts\nprofiles\n"}
+    host._commands["docker exec -e SRC -e PGPASSWORD supabase-db sh -c *server_version_num*"] = {"output": "170004\n"}
+    host._commands["docker exec -e SRC -e PGPASSWORD supabase-db sh -c *pg_views*"] = {"output": "type mood\nview recent\n"}
     host._commands["docker exec supabase-db psql * -qAt -c select tablename*"] = {"output": "posts\n"}
     host._commands["docker exec supabase-db psql * -c drop *"] = {"returncode": 0}
     for pattern in ("docker exec supabase-db pg_dump *", "docker exec supabase-db pg_restore --list *", "docker cp *",
@@ -261,7 +261,10 @@ def test_import_a_dev_database(env):
     script = next(argv for argv, _ in seen if argv[0] == "bash")[-1]
     assert "postgres:17-alpine" in script and "--schema-only" in script and "--schema=public" in script
     assert all(url not in " ".join(argv) for argv, _ in seen)  # only in the environment
-    assert all(env.get("SRC") == url for _, env in seen)
+    # psql and pg_dump get "$SRC" on their command line (seen by ps): it holds no password, PGPASSWORD does
+    assert all(env.get("SRC") == "postgresql://postgres.abc@aws-0-eu.pooler.supabase.com:5432/postgres"
+               and env.get("PGPASSWORD") == "s3cret" for _, env in seen)
+    assert all("s3cret" not in " ".join(argv) for argv, _ in seen) and "-e PGPASSWORD" in script
     dumped = [i for i, a in enumerate(host.executed) if "pg_dump" in a]
     drop = next(i for i, a in enumerate(host.executed) if " ".join(a).count("drop "))
     assert dumped and dumped[0] < drop  # a fresh backup first
@@ -309,8 +312,8 @@ def test_import_never_drops_another_sites_objects(env):
     client, db, host, config, appdb, queued, h = env
     run_supabase(db, host, config)
     url = "postgresql://postgres:x@dev.example.com:5432/postgres"
-    host._commands["docker exec -e SRC supabase-db sh -c *pg_tables*"] = {"output": "posts\n"}
-    host._commands["docker exec -e SRC supabase-db sh -c *pg_views*"] = {"output": "function is_admin\n"}
+    host._commands["docker exec -e SRC -e PGPASSWORD supabase-db sh -c *pg_tables*"] = {"output": "posts\n"}
+    host._commands["docker exec -e SRC -e PGPASSWORD supabase-db sh -c *pg_views*"] = {"output": "function is_admin\n"}
     host._commands["docker exec supabase-db psql * -qAt -c select tablename*"] = {"output": "posts\n"}
     host._commands["docker exec supabase-db psql * -qAt -c select 'view '*"] = {"output": "function is_admin\n"}
     db.set_setting("supabase:tables", json.dumps({"posts": "shop"}))

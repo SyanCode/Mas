@@ -14,7 +14,7 @@ Mas reads the repository to adapt to the app instead of asking:
 
 A dev database (a supabase.com project) can be copied in: its ``public`` schema, with or without the
 rows, through ``pg_dump`` piped into the local Postgres. Its connection string is used once, passed in
-the environment (never on a command line) and never stored. There is one Supabase per server: every
+the environment (its password never on a command line) and never stored. There is one Supabase per server: every
 connected app shares its database.
 """
 
@@ -560,14 +560,22 @@ class AppDatabases:
 
     @staticmethod
     def _env(url: str) -> dict[str, str]:
-        # Only what the docker client needs (and where its engine is: rootless Docker, a Podman socket), plus SRC.
+        """Only what the docker client needs (and where its engine is: rootless Docker, a Podman socket), plus
+        SRC, the connection string without its password, and PGPASSWORD. psql and pg_dump get "$SRC" on their
+        command line, which every local user can read (ps): the password stays in the environment, which only
+        root and the process itself can."""
+        from urllib.parse import unquote, urlsplit
         keep = {k: v for k, v in os.environ.items() if k in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")}
+        parts = urlsplit(url)
+        userinfo, at, hostport = parts.netloc.rpartition("@")
+        user, colon, password = userinfo.partition(":")
+        src = parts._replace(netloc=f"{user}@{hostport}" if at else hostport).geturl()
         return {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/root"),
-                **keep, "SRC": url}
+                **keep, "SRC": src, **({"PGPASSWORD": unquote(password)} if colon else {})}
 
     def _psql_source(self, url: str, query: str) -> str:
         lines: list[str] = []
-        rc = self.host.stream(["docker", "exec", "-e", "SRC", DB_CONTAINER, "sh", "-c", f'psql "$SRC" -Atc "{query}"'],
+        rc = self.host.stream(["docker", "exec", "-e", "SRC", "-e", "PGPASSWORD", DB_CONTAINER, "sh", "-c", f'psql "$SRC" -Atc "{query}"'],
                               lines.append, env=self._env(url), timeout=60)
         if rc != 0:
             text = " ".join(lines)[-400:].replace(url, "<connection string>")
@@ -647,9 +655,9 @@ class AppDatabases:
             load = (f"docker exec -i {DB_CONTAINER} psql {login} -d postgres -v ON_ERROR_STOP=1 "
                     "--single-transaction -q")
             if major <= 15:  # the pg_dump of the Supabase image is recent enough
-                source = f"docker exec -e SRC {DB_CONTAINER} sh -c '{dump}'"
+                source = f"docker exec -e SRC -e PGPASSWORD {DB_CONTAINER} sh -c '{dump}'"
             else:  # pg_dump must be at least as new as the server it reads
-                source = f"docker run --rm -e SRC postgres:{major}-alpine sh -c '{dump}'"
+                source = f"docker run --rm -e SRC -e PGPASSWORD postgres:{major}-alpine sh -c '{dump}'"
             drop = f"echo '{' '.join(statements)}'; " if statements else ""  # names checked by TABLE_RE
             script = (f"{{ {drop}echo 'DO ${tag}_do$ BEGIN EXECUTE ${tag}$'; {source} | {keep} | {seal} || exit 3; "
                       f"echo '${tag}$; END ${tag}_do$;'; }} | {load}")
