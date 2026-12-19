@@ -134,16 +134,26 @@ def http_fetch(url: str, follow: bool = True) -> Response:
     public address: a site must not make root fetch this server's own services or the cloud metadata."""
     from mas.notify import internal_address, public_opener
 
-    first = urlparse(url).hostname
+    def origin(parts) -> tuple:
+        return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+
+    first = origin(urlparse(url))
     # Checked again at connection time: a name that answers a public address to the check and 127.0.0.1 to the
-    # connection (DNS rebinding) gets no further.
-    opener = public_opener(_NoRedirect, allow_hosts=(first,))
+    # connection (DNS rebinding) gets no further. Only the configured origin itself is exempt: a redirect to the
+    # same name on another port or scheme (127.0.0.1:5432 once its DNS points here) is checked like any other.
+    trusted = public_opener(_NoRedirect, allow_hosts=(first[1],))
+    checked = public_opener(_NoRedirect)
     for _ in range(5):
         parts = urlparse(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             return Response(url, 0, error="network")
-        if parts.hostname != first and internal_address(parts.hostname):
+        try:
+            same = origin(parts) == first
+        except ValueError:  # a port that is not a number
+            return Response(url, 0, error="network")
+        if not same and internal_address(parts.hostname):
             return Response(url, 0, error="blocked")
+        opener = trusted if same else checked
         req = urllib.request.Request(url, headers={"User-Agent": "MasComplianceAudit/1.0 (+https://github.com/SyanCode/Mas)",
                                                    "Accept": "text/html,application/xhtml+xml,*/*;q=0.5"})
         try:

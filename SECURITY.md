@@ -662,3 +662,9 @@ Found by an internal review and fixed:
     Backends can never be this server, a link-local or the metadata address.
   - **An adopted app whose folder became a symbolic link is not deployed**: its user could have pointed it at another
     site's checkout, reset and built with that site's rights.
+  - **An API token can no longer write a wildcard DNS record** (`*`, `*.www`) nor `_acme-challenge` at any level: a
+    wildcard covers the challenge name, so its CNAME target could have obtained certificates for the whole zone
+    (the dashboard and mail included) through DNS-01.
+  - **Fetching a site (compliance, SEO, uptime) exempts only the configured origin**: a redirect to the same name
+    on another port or scheme is checked like any other host, so a site whose DNS points at this server cannot
+    make root read its local services.

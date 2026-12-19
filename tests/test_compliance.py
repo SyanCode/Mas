@@ -227,3 +227,24 @@ def test_redirects_to_another_private_host_are_not_followed(monkeypatch):
     r = compliance.http_fetch("https://shop.example.com/")
     assert r.error == "blocked" and opener.urls == ["https://shop.example.com/"]
     assert compliance.http_fetch("file:///etc/shadow").error == "network"
+
+
+def test_a_redirect_to_another_port_of_the_same_name_is_checked(monkeypatch):
+    """The configured site is exempt (it may be on a private network), not its name on any port: once its DNS
+    points here, http://site:5432/ would be one of this server's own services."""
+    from mas import compliance, notify
+    import urllib.error
+
+    class Opener:
+        def __init__(self):
+            self.urls = []
+
+        def open(self, req, timeout):
+            self.urls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 302, "found", {"location": "http://shop.example.com:5432/"}, None)
+
+    opener = Opener()
+    monkeypatch.setattr(compliance.urllib.request, "build_opener", lambda *a: opener)
+    monkeypatch.setattr(notify, "internal_address", lambda host, *a, **k: "127.0.0.1")
+    r = compliance.http_fetch("https://shop.example.com/")
+    assert r.error == "blocked" and opener.urls == ["https://shop.example.com/"]

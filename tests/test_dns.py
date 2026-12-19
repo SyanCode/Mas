@@ -481,6 +481,12 @@ def test_tokens_add_records_but_never_replace_them(api):
     assert client.post("/api/dns/record", json={**body, "overwrite": True}, headers=th).status_code == 403
     acme = {"zone": "sxn.fr", "subdomain": "_acme-challenge", "type": "TXT", "target": "x" * 43}
     assert client.post("/api/dns/record", json=acme, headers=th).status_code == 403
+    # a wildcard covers _acme-challenge: its CNAME target would get certificates for the whole zone
+    for sub in ("*", "*.www", "_acme-challenge.www"):
+        wild = {"zone": "sxn.fr", "subdomain": sub, "type": "CNAME", "target": "attacker.example.net"}
+        assert client.post("/api/dns/record", json=wild, headers=th).status_code in (400, 403)
+    star = {"zone": "sxn.fr", "subdomain": "*", "type": "CNAME", "target": "attacker.example.net"}
+    assert client.post("/api/dns/record", json=star, headers=th).status_code == 403
     r = client.post("/api/dns/record", json=body, headers=th)
     assert r.status_code == 200, r.text  # a new record is fine
     r = client.post("/api/apps/web/domain", json={"zone": "sxn.fr", "subdomain": "shop", "overwrite": True}, headers=th)

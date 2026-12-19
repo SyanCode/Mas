@@ -249,8 +249,11 @@ def register(
             if body.overwrite:
                 raise HTTPException(403, "an API token adds records, it never replaces them: overwrite from the "
                                          "dashboard")
-            if body.subdomain.strip().lower().split(".")[0] == "_acme-challenge":
-                raise HTTPException(403, "an API token cannot write certificate challenges")
+            labels = body.subdomain.strip().lower().split(".")
+            if "_acme-challenge" in labels or "*" in labels:
+                # A wildcard covers _acme-challenge too: a CNAME there lets its target get certificates for the
+                # whole zone (the dashboard, mail) through DNS-01.
+                raise HTTPException(403, "an API token cannot write wildcards nor certificate challenges")
             if rtype in ("A", "AAAA") and ipaddress.ip_address(target) not in {
                     ipaddress.ip_address(ip) for ip in ips() if ip}:
                 raise HTTPException(403, "an API token points names at this server only")
