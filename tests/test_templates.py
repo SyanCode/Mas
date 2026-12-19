@@ -44,3 +44,11 @@ def test_http2_is_written_the_way_this_nginx_wants_it():
         assert "http2 on;" in templates.vhost("a", "a.example.com", "", True)
     finally:
         templates.HTTP2_DIRECTIVE["on"] = False
+
+
+def test_an_app_does_not_see_the_processes_of_the_others():
+    unit = templates.UNIT
+    for line in ("ProtectProc=invisible", "ProtectHostname=yes", "RestrictRealtime=yes", "SystemCallArchitectures=native",
+                 "NoNewPrivileges=yes", "PrivateTmp=yes"):
+        assert f"\n{line}\n" in unit
+    assert "RestrictNamespaces" not in unit and "ProcSubset" not in unit  # Chromium's sandbox, os.cpus() of Node

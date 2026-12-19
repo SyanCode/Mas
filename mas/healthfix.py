@@ -78,7 +78,7 @@ ACTIONS: dict[str, dict] = {
                              "chrony) starts now and at every boot."},
     "apps-redeploy": {"label": "Deploy these apps again", "danger": False,
                       "confirm": "Each app is deployed again from its branch, one after the other, as with Deploy: "
-                                 "its variables are rewritten in the new format."},
+                                 "it gets the settings of this version of Mas."},
 }
 LOCALTIME_SCRIPT = ("rmdir /etc/localtime && if [ -f /usr/share/zoneinfo/UTC ]; then "
                     "ln -s /usr/share/zoneinfo/UTC /etc/localtime; fi")
@@ -305,10 +305,10 @@ class HealthFixer:
         return {"ok": True, "output": "Removed: " + ", ".join(removed)}
 
     def _apps_redeploy(self, target: str) -> dict:
-        from mas.health import openrc_old_env
-        apps = openrc_old_env(self.host)
+        from mas.health import openrc_old_env, units_without_sandbox_update
+        apps = units_without_sandbox_update(self.host) if target == "systemd-units" else openrc_old_env(self.host)
         if not apps:
-            raise FixError("every app is in the new format already")
+            raise FixError("every app is up to date already")
         if self.redeploy is None:
             raise FixError("run: sudo mas deploy --all")
         return {"ok": True, "output": self.redeploy(apps)}

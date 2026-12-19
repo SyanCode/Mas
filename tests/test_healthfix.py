@@ -562,3 +562,17 @@ def test_the_logs_of_nginx_rotate_every_day(env):
     host.write_text("/etc/cron.daily/logrotate", "#!/bin/sh\n")
     assert check_logrotate(host) == []
 
+
+
+def test_apps_written_before_the_new_sandbox_are_offered_a_redeploy(tmp_path):
+    from mas.health import check_platform
+    from mas.healthfix import HealthFixer
+    host = FixtureHost(tmp_path / "root")
+    host.write_text("/etc/systemd/system/mas-app-shop.service", "[Service]\nNoNewPrivileges=yes\n")
+    host.write_text("/etc/systemd/system/mas-app-shop.2.service", "[Service]\nNoNewPrivileges=yes\n")
+    host.write_text("/etc/systemd/system/mas-app-blog.service", "[Service]\nProtectProc=invisible\n")
+    [check] = [c for c in check_platform(host) if c.target == "systemd-units"]
+    assert check.level == "info" and check.detail.startswith("shop:") and check.action == "apps-redeploy"
+    queued = []
+    fixer = HealthFixer(host, Config(), tmp_path / "backups", lambda apps: queued.extend(apps) or "queued", None)
+    assert fixer._apps_redeploy("systemd-units")["ok"] and queued == ["shop"]

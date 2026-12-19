@@ -758,3 +758,9 @@ Found by an internal review and fixed:
     nginx served one of its exact names: a `*.example.com` certificate not yet served by nginx, or used by a mail
     server only, showed "not used" with a Delete button. Sites under a wildcard now count as uses, and the wildcard
     certificates of Mas (`mas-wildcard-*`) are always kept, so the fix cannot be applied to them.
+  - **An app no longer sees the other processes.** The systemd service of each app adds `ProtectProc=invisible`
+    (the processes of the other apps and of Mas are out of sight in `/proc`: their command lines, which can carry
+    a password, and their files), `ProtectHostname`, `RestrictRealtime` and `SystemCallArchitectures=native`.
+    Checked on Debian 12: the app sees one process instead of 21, `/proc/cpuinfo` still readable (Node's
+    `os.cpus()`). `RestrictNamespaces` and `ProcSubset=pid` are left out on purpose (Chromium's sandbox, Node).
+    Apps deployed before are listed on the Health page (info) with a "Deploy these apps again" button.

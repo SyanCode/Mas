@@ -523,6 +523,16 @@ def openrc_old_env(host: Host) -> list[str]:
                   if (host.read_text(p) or "").strip() and not (host.read_text(p) or "").startswith("_masenv_"))
 
 
+def units_without_sandbox_update(host: Host) -> list[str]:
+    """Apps whose systemd unit was written before ProtectProc=invisible (the other processes out of sight)."""
+    found = set()
+    for path in host.glob("/etc/systemd/system/mas-app-*.service"):
+        m = re.fullmatch(r"mas-app-([^.]+)(?:\.\d+)?\.service", path.rsplit("/", 1)[-1])
+        if m and "ProtectProc=" not in (host.read_text(path) or ""):
+            found.add(m.group(1))
+    return sorted(found)
+
+
 def check_platform(host: Host) -> list[Check]:
     """What this kind of machine cannot do (mas.platform), so nobody discovers it at the first deployment."""
     from mas.platform import detect_init
@@ -543,6 +553,13 @@ def check_platform(host: Host) -> list[Check]:
                              "named like an OpenRC setting (command_user...) change who runs the app.",
                              "sudo mas deploy --all   # or Apps → each one → Deploy",
                              action="apps-redeploy", target="openrc-env"))
+    elif old_units := units_without_sandbox_update(host):
+        out.append(Check("info", "security", "Apps without the latest protections",
+                         f"{', '.join(old_units)}: written by an older version, their service can still see the "
+                         "processes of the other apps and of Mas. Deploying them again adds it (and the other "
+                         "protections of this version).",
+                         "sudo mas deploy --all   # or Apps → each one → Deploy",
+                         action="apps-redeploy", target="systemd-units"))
     if host.is_dir("/etc/localtime"):
         out.append(Check("warning", "platform", "/etc/localtime is a folder",
                          "Docker made it one when a container mounted the time zone of a server that had none (Alpine "

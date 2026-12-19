@@ -226,6 +226,12 @@ ProtectControlGroups=yes
 ProtectClock=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
+# The processes of other users (the other apps, Mas) stay out of sight in /proc; no hostname change, no real-time
+# priority, no 32-bit system calls. Ignored by a systemd too old to know them.
+ProtectProc=invisible
+ProtectHostname=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 UMask=0027
 
 [Install]

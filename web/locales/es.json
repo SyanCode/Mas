@@ -2327,7 +2327,6 @@
   "Repair /etc/localtime": "Reparar /etc/localtime",
   "Mas removes the folder (only if it is empty, as Docker leaves it) and, when time zones are installed, points /etc/localtime to UTC.": "Mas elimina la carpeta (solo si está vacía, como la deja Docker) y, si las zonas horarias están instaladas, apunta /etc/localtime a UTC.",
   "Deploy these apps again": "Desplegar de nuevo estas apps",
-  "Each app is deployed again from its branch, one after the other, as with Deploy: its variables are rewritten in the new format.": "Cada app se despliega de nuevo desde su rama, una tras otra, como con Desplegar: sus variables se reescriben en el nuevo formato.",
   "Where to fix it:": "Dónde corregirlo:",
   "Or on the server:": "O en el servidor:",
   "This file is too large to be sent.": "Este archivo es demasiado grande para enviarse.",
@@ -2440,5 +2439,6 @@
   "unreadable": "ilegible",
   "Asking for *.{domain}: the TXT record must reach your registrar's name servers first (a minute or two).": "Solicitando *.{domain}: el registro TXT debe llegar primero a los servidores de nombres de su registrador (uno o dos minutos).",
   "*.{domain} was not obtained:": "*.{domain} no se obtuvo:",
-  "Get the certificate": "Obtener el certificado"
+  "Get the certificate": "Obtener el certificado",
+  "Each app is deployed again from its branch, one after the other, as with Deploy: it gets the settings of this version of Mas.": "Cada app se vuelve a desplegar desde su rama, una tras otra, como con Desplegar: recibe los ajustes de esta versión de Mas."
 }
