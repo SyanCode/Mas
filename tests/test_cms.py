@@ -136,7 +136,10 @@ def test_values_are_checked_and_undeclared_keys_kept():
             {"key": "t", "type": "text", "max": "x"}]}]}))
     for values in ({"title": ""}, {"title": "x" * 21}, {"title": "a\nb"}, {"cta": "javascript:alert(1)"}, {"cta": "//evil.example"}, {"cta": "/\\evil.example"},
                    {"theme": "neon"}, {"hero": "/etc/passwd"}, {"services": [{"name": "a"}] * 4},
-                   {"services": [{"price": 1}]}, {"services": [{"name": "a", "price": "1"}]}):
+                   {"services": [{"price": 1}]}, {"services": [{"name": "a", "price": "1"}]},
+                   # NaN and Infinity are no JSON: written to the repository they would break the site's build
+                   {"services": [{"name": "a", "price": float("nan")}]},
+                   {"services": [{"name": "a", "price": float("inf")}]}):
         with pytest.raises(CmsError):
             apply_values(page, values, existing, no_upload)
 

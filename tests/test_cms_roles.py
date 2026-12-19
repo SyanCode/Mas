@@ -114,3 +114,14 @@ def test_roles_are_managed_by_administrators(env):
     assert r.json()["role"] == "author"
     # and the author cannot reach administration
     assert client.get("/api/users", headers={"x-csrf-token": r.json()["csrf"]}).status_code in (401, 403)
+
+
+def test_saves_of_an_account_are_limited_on_a_site(env):
+    """Each save is a commit and a deployment: a script under an author's account cannot keep the builds running."""
+    client, db, gh, admin = setup(env)
+    a = as_(client, "anna")
+    codes = [client.post(BASE, json={"values": {"title": f"Draft {n}"}, "status": "draft"}, headers=a).status_code
+             for n in range(61)]
+    assert codes[:60] == [200] * 60 and codes[60] == 429
+    e = as_(client, "ed")  # another account keeps its own budget
+    assert client.post(BASE, json={"values": {"title": "Mine"}, "status": "draft"}, headers=e).status_code == 200

@@ -256,6 +256,8 @@ TOKEN_WRITABLE = {
     "POST /api/github/webhook",
     "POST /api/health/fix",
     "POST /api/login",
+    "POST /api/login/passkey",  # sign-in, no token involved
+    "POST /api/login/passkey/options",
     "POST /api/maintenance/pages",
     "POST /api/nginx/reload",
     "POST /api/projects/read",

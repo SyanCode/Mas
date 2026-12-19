@@ -1044,3 +1044,11 @@ Found by an internal review and fixed:
     - a shared file's download limit counts a `Range` sent with an `If-Range`, which gets the whole file;
     - a flood of addresses no longer closes every CMS preview link, and one /24 or /48 network keeps at most 200
       consent proofs a day per site (the choices past that are still counted).
+  - **Passkeys** (`mas/webauthn.py`): adding one costs the password and the 2FA code; the device must check its user
+    (UV flag), so a passkey is two factors on its own. The rp id and origin are the dashboard's address as the
+    browser reached it and are stored with the key; a challenge is single-use, bound to its purpose and account,
+    and lasts five minutes; a counter that goes back is refused. Passkeys never reach API tokens, and a password
+    change or reset removes them.
+  - **CMS**: a number field refuses `NaN` and `Infinity` (no JSON: a draft could have broken the site's build),
+    and an editor's or author's saves are limited to 60 per site in ten minutes (each one is a commit and a
+    deployment).

@@ -46,6 +46,7 @@ from mas.autopilot import Autopilot
 from mas import renewal, selfbackup
 from mas.envcrypt import EnvError
 from mas.offsite import Offsite, OffsiteError
+from mas import webauthn
 from mas.hostalerts import HostAlerts, device_key, known_device
 from mas.depaudit import OSV, DepAudit
 from mas.depupdate import DepUpdater, UpdateError as DepUpdateError
@@ -156,6 +157,18 @@ class PasswordBody(BaseModel):
 class PasswordOnly(BaseModel):
     password: str = Field(max_length=1024)
     code: str | None = Field(default=None, max_length=16)  # required when 2FA is already on
+
+
+class PasskeyFinish(BaseModel):
+    challenge: str = Field(max_length=100)
+    name: str = Field(default="", max_length=60)
+    response: dict
+
+
+class PasskeyLogin(BaseModel):
+    challenge: str = Field(max_length=100)
+    id: str = Field(max_length=1400)
+    response: dict
 
 
 class CodeBody(BaseModel):
@@ -822,6 +835,75 @@ def create_app(
         return {"username": username, "csrf": new.csrf, "totp_enabled": bool(user["totp_secret"]),
                 "role": user["role"], "version": __version__}
 
+    # -- passkeys (mas.webauthn) --------------------------------------------
+
+    passkey_challenges = webauthn.Challenges()
+    HOST_RE = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?::\d{1,5})?")
+
+    def passkey_site(request: Request) -> tuple[str, str]:
+        """(rp id, origin): the dashboard's own name, as the browser reached it."""
+        host = request.headers.get("host", "").lower()
+        if not HOST_RE.fullmatch(host):
+            raise HTTPException(400, "passkeys need the dashboard's domain name (not an IP address)")
+        name = host.rsplit(":", 1)[0] if ":" in host else host
+        if name.replace(".", "").isdigit():
+            raise HTTPException(400, "passkeys need the dashboard's domain name (not an IP address)")
+        scheme = "https" if config.cookie_secure else request.url.scheme
+        return name, f"{scheme}://{host}"
+
+    def passkey_login_options(request: Request) -> dict:
+        ip = client_ip(request)
+        if ip_limiter.blocked(ip) or login_net_limiter.blocked(auth.network_key(ip)):
+            raise HTTPException(429, "too many attempts, retry in 15 minutes")
+        rp_id, origin = passkey_site(request)
+        challenge = passkey_challenges.new("login", None, rp_id, origin)
+        return {"challenge": challenge, "rpId": rp_id, "timeout": webauthn.CHALLENGE_TTL * 1000,
+                "userVerification": "required", "allowCredentials": []}
+
+    @app.post("/api/login/passkey/options")
+    def login_passkey_options(request: Request) -> dict:
+        return passkey_login_options(request)
+
+    @app.post("/api/login/passkey")
+    def login_passkey(body: PasskeyLogin, request: Request, response: Response) -> dict:
+        ip, agent = client_ip(request), request.headers.get("user-agent")
+        net = auth.network_key(ip)
+        if ip_limiter.blocked(ip) or login_net_limiter.blocked(net):
+            raise HTTPException(429, "too many attempts, retry in 15 minutes")
+        ip_limiter.hit(ip)
+        login_net_limiter.hit(net)
+        try:
+            pending = passkey_challenges.take(body.challenge, "login")
+            key = db.get_passkey(body.id)
+            if key is None or key["rp_id"] != pending.rp_id:
+                raise webauthn.WebAuthnError("this passkey is not known here: sign in with your password, then add it")
+            handle = body.response.get("userHandle")
+            if handle and handle != webauthn.user_handle(key["user_id"]):
+                raise webauthn.WebAuthnError("this passkey belongs to another account")
+            count = webauthn.verify_assertion(body.response, pending, body.challenge, key["public_key"],
+                                              key["sign_count"])
+            if not db.use_passkey(key["id"], key["sign_count"], count):
+                raise webauthn.WebAuthnError("this passkey was just used: try again")
+        except webauthn.WebAuthnError as exc:
+            db.audit("?", "login", False, detail=f"passkey: {exc} from {ip}"[:300])
+            raise HTTPException(401, str(exc)) from None
+        user = db.get_user_by_id(key["user_id"])
+        if user is None:
+            raise HTTPException(401, "this account does not exist anymore")
+        ip_limiter.undo(ip)
+        login_net_limiter.undo(net)
+        new = auth.create_session(db, user["id"], session_ttl, ip, agent)
+        announce = functools.partial(sign_in_alert, user["id"], user["username"], user["role"], ip, agent)
+        if background:
+            threading.Thread(target=announce, name="mas-sign-in-alert", daemon=True).start()
+        else:
+            announce()
+        response.set_cookie(cookie_name, new.token, max_age=session_ttl, httponly=True,
+                            secure=config.cookie_secure, samesite="strict", path="/")
+        db.audit(user["username"], "login", True, detail=f"passkey {key['name']} from {ip}")
+        return {"username": user["username"], "csrf": new.csrf, "totp_enabled": bool(user["totp_secret"]),
+                "role": user["role"], "version": __version__}
+
     # Self-service sign-up for CMS editors, when an administrator opened it. A new account
     # is an editor with no site: it sees nothing until an administrator grants access.
 
@@ -1108,8 +1190,11 @@ def create_app(
         db.delete_user_sessions(user["id"], keep=s.token_hash)
         # A token minted by whoever knew the old password must not outlive it.
         revoked = db.delete_user_api_tokens(user["id"])
-        db.audit(s.username, "password-change", True, detail=f"{revoked} API token(s) revoked" if revoked else None)
-        return {"ok": True, "tokens_revoked": revoked}
+        keys = db.delete_user_passkeys(user["id"])  # a passkey signs in without the password: added again after
+        db.audit(s.username, "password-change", True,
+                 detail=", ".join(x for x in (f"{revoked} API token(s) revoked" if revoked else "",
+                                              f"{keys} passkey(s) removed" if keys else "") if x) or None)
+        return {"ok": True, "tokens_revoked": revoked, "passkeys_removed": keys}
 
     # -- signed-in devices: every open session of the account, to sign one out (a lost laptop) ----------
 
@@ -1374,6 +1459,54 @@ def create_app(
         db.delete_user_sessions(user["id"], keep=s.token_hash)
         db.audit(s.username, "2fa-enable", True)
         return {"ok": True, "recovery_codes": auth.store_recovery_codes(db, user["id"])}
+
+    @app.get("/api/account/passkeys")
+    def list_passkeys(s: SessionInfo = Depends(any_session)) -> list[dict]:
+        return [{k: p[k] for k in ("id", "name", "created_at", "last_used", "rp_id")} for p in db.list_passkeys(s.user_id)]
+
+    @app.post("/api/account/passkeys/options")
+    def passkey_register_options(body: PasswordOnly, request: Request, s: SessionInfo = Depends(any_session)) -> dict:
+        """A passkey signs in on its own: adding one costs the password, and the code when 2FA is on, so a stolen
+        session cannot leave a way back in behind it."""
+        user = require_password(s, body.password)
+        if user["totp_secret"] and not require_code(s, user, body.code):
+            raise HTTPException(403, "wrong two-factor code")
+        if len(db.list_passkeys(s.user_id)) >= 20:
+            raise HTTPException(400, "20 passkeys at most: remove one you no longer use")
+        rp_id, origin = passkey_site(request)
+        challenge = passkey_challenges.new("register", s.user_id, rp_id, origin)
+        return {"challenge": challenge, "rp": {"id": rp_id, "name": "Mas"},
+                "user": {"id": webauthn.user_handle(s.user_id), "name": s.username, "displayName": s.username},
+                "pubKeyCredParams": [{"type": "public-key", "alg": a} for a in webauthn.ALGORITHMS],
+                "timeout": webauthn.CHALLENGE_TTL * 1000, "attestation": "none",
+                "authenticatorSelection": {"residentKey": "required", "requireResidentKey": True,
+                                           "userVerification": "required"},
+                "excludeCredentials": [{"type": "public-key", "id": p["credential_id"]}
+                                       for p in db.list_passkeys(s.user_id)]}
+
+    @app.post("/api/account/passkeys")
+    def passkey_register(body: PasskeyFinish, s: SessionInfo = Depends(any_session)) -> dict:
+        try:
+            pending = passkey_challenges.take(body.challenge, "register")
+            if pending.user_id != s.user_id:
+                raise webauthn.WebAuthnError("this request was made for another account")
+            cred = webauthn.verify_registration(body.response, pending, body.challenge)
+        except webauthn.WebAuthnError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if db.get_passkey(cred.credential_id):
+            raise HTTPException(409, "this passkey is already added")
+        name = " ".join(body.name.split())[:60] or "Passkey"
+        passkey_id = db.add_passkey(s.user_id, cred.credential_id, cred.public_key, cred.sign_count, pending.rp_id, name)
+        db.audit(s.username, "passkey-add", True, detail=name)
+        return {"id": passkey_id, "name": name}
+
+    @app.post("/api/account/passkeys/{passkey_id}/delete")
+    def passkey_delete(passkey_id: int, body: PasswordOnly, s: SessionInfo = Depends(any_session)) -> dict:
+        require_password(s, body.password)
+        if not db.delete_passkey(s.user_id, passkey_id):
+            raise HTTPException(404, "no such passkey")
+        db.audit(s.username, "passkey-remove", True, detail=f"#{passkey_id}")
+        return {"ok": True}
 
     @app.get("/api/account/recovery")
     def recovery_count(s: SessionInfo = Depends(any_session)) -> dict:

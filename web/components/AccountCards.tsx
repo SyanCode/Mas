@@ -9,6 +9,7 @@ import { ModePicker, ThemePicker } from "@/components/ThemePicker";
 import { Badge, Button, Card, ConfirmDialog, ErrorText, Input, Label, Spinner, Textarea } from "@/components/ui";
 import { api, ApiError, timeAgo } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { browserRefusal, createPasskey, passkeysSupported } from "@/lib/passkeys";
 
 
 export function PasswordForm() {
@@ -27,7 +28,7 @@ export function PasswordForm() {
     try {
       await api("/account/password", { method: "POST", body: { current, new: next } });
       setCurrent(""); setNext(""); setConfirm("");
-      setMsg(t("Password changed. Other sessions and the API tokens of your account were signed out."));
+      setMsg(t("Password changed. Other sessions, the API tokens and the passkeys of your account were removed."));
     } catch (err) {
       setError((err as ApiError).detail);
     }
@@ -205,6 +206,120 @@ export function TwoFactor({ enabled }: { enabled: boolean }) {
             {codeInput}
             <ErrorText>{error}</ErrorText>
             <div className="flex gap-2"><Button variant="danger" type="submit">{t("Disable 2FA")}</Button><Button type="button" onClick={reset}>{t("Cancel")}</Button></div>
+          </form>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+interface Passkey { id: number; name: string; created_at: string; last_used: string | null; rp_id: string }
+
+export function PasskeysCard({ totp }: { totp: boolean }) {
+  const t = useT();
+  const [keys, setKeys] = useState<Passkey[] | null>(null);
+  const [step, setStep] = useState<"idle" | "add" | "remove">("idle");
+  const [target, setTarget] = useState<Passkey | null>(null);
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = () => api<Passkey[]>("/account/passkeys").then(setKeys).catch(() => setKeys([]));
+  useEffect(() => { load(); }, []);
+
+  function reset() {
+    setStep("idle"); setTarget(null); setName(""); setPassword(""); setCode(""); setError("");
+  }
+
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const options = await api<{ challenge: string } & Parameters<typeof createPasskey>[0]>("/account/passkeys/options", {
+        method: "POST", body: { password, code: totp ? code : undefined },
+      });
+      let response;
+      try {
+        response = await createPasskey(options);
+      } catch (err) {
+        const why = browserRefusal(err);
+        setError(why === "known" ? t("This device already holds a passkey for your account.")
+          : why === "insecure" ? t("Passkeys need the dashboard's HTTPS address.")
+          : why === "cancelled" ? t("Cancelled on the device.") : String((err as Error).message || err));
+        return;
+      }
+      await api("/account/passkeys", { method: "POST", body: { challenge: options.challenge, name, response } });
+      reset();
+      load();
+    } catch (err) {
+      setError((err as ApiError).detail);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(e: FormEvent) {
+    e.preventDefault();
+    if (!target) return;
+    setError("");
+    try {
+      await api(`/account/passkeys/${target.id}/delete`, { method: "POST", body: { password } });
+      reset();
+      load();
+    } catch (err) {
+      setError((err as ApiError).detail);
+    }
+  }
+
+  const supported = passkeysSupported();
+  return (
+    <Card title={t("Passkeys")} actions={keys && keys.length > 0 ? <Badge tone="emerald">{keys.length}</Badge> : undefined}>
+      <div className="max-w-md space-y-3 text-sm">
+        <p className="text-zinc-600 dark:text-zinc-400">
+          {t("Sign in with your fingerprint, face or device PIN instead of the password and the code. A passkey only works on this dashboard's address: a look-alike site cannot use it.")}
+        </p>
+        {keys && keys.length > 0 && (
+          <ul className="divide-y divide-zinc-200 rounded-md border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+            {keys.map((k) => (
+              <li key={k.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{k.name}</p>
+                  <p className="text-xs text-zinc-500">
+                    {k.last_used ? t("used {when}", { when: timeAgo(k.last_used) }) : t("never used")} · {k.rp_id}
+                  </p>
+                </div>
+                <Button variant="danger" onClick={() => { setTarget(k); setStep("remove"); }}>{t("Remove")}</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {step === "idle" && (supported
+          ? <Button variant="primary" onClick={() => setStep("add")}>{t("Add a passkey")}</Button>
+          : <p className="text-xs text-zinc-500">{t("This browser cannot use passkeys.")}</p>)}
+        {step === "add" && (
+          <form onSubmit={add} className="space-y-3">
+            <Input placeholder={t("Name (e.g. MacBook, iPhone, YubiKey)")} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoFocus />
+            <Input type="password" placeholder={t("Password")} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+            {totp && (
+              <Input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric"
+                autoComplete="one-time-code" placeholder={t("6-digit code")} className="mono tracking-[0.3em]" required />
+            )}
+            <ErrorText>{error}</ErrorText>
+            <div className="flex gap-2">
+              <Button variant="primary" type="submit" disabled={busy}>{busy ? <Spinner /> : null}{t("Continue")}</Button>
+              <Button type="button" onClick={reset}>{t("Cancel")}</Button>
+            </div>
+          </form>
+        )}
+        {step === "remove" && target && (
+          <form onSubmit={remove} className="space-y-3">
+            <p>{t("Remove {name}? Confirm with your password.", { name: target.name })}</p>
+            <Input type="password" placeholder={t("Password")} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus required />
+            <ErrorText>{error}</ErrorText>
+            <div className="flex gap-2"><Button variant="danger" type="submit">{t("Remove")}</Button><Button type="button" onClick={reset}>{t("Cancel")}</Button></div>
           </form>
         )}
       </div>

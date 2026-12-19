@@ -28,6 +28,17 @@ CREATE TABLE IF NOT EXISTS recovery_codes (
     code_hash TEXT NOT NULL,
     PRIMARY KEY (user_id, code_hash)
 );
+CREATE TABLE IF NOT EXISTS passkeys (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    credential_id TEXT UNIQUE NOT NULL,
+    public_key BLOB NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    rp_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used TEXT
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -541,6 +552,40 @@ class Database:
         with self.tx() as c:
             return c.execute("DELETE FROM recovery_codes WHERE user_id = ? AND code_hash = ?",
                              (user_id, code_hash)).rowcount == 1
+
+    # -- passkeys --
+
+    def add_passkey(self, user_id: int, credential_id: str, public_key: bytes, sign_count: int, rp_id: str,
+                    name: str) -> int:
+        with self.tx() as c:
+            return c.execute("INSERT INTO passkeys (user_id, credential_id, public_key, sign_count, rp_id, name, "
+                             "created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (user_id, credential_id, public_key, sign_count, rp_id, name, _now())).lastrowid
+
+    def list_passkeys(self, user_id: int) -> list[dict]:
+        with self.tx() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT id, credential_id, name, rp_id, created_at, last_used FROM passkeys WHERE user_id = ? "
+                "ORDER BY id", (user_id,))]
+
+    def get_passkey(self, credential_id: str) -> dict | None:
+        with self.tx() as c:
+            row = c.execute("SELECT * FROM passkeys WHERE credential_id = ?", (credential_id,)).fetchone()
+        return dict(row) if row else None
+
+    def use_passkey(self, passkey_id: int, old_count: int, new_count: int) -> bool:
+        """Record a sign-in; False when another one with the same counter got there first (a replay race)."""
+        with self.tx() as c:
+            return c.execute("UPDATE passkeys SET sign_count = ?, last_used = ? WHERE id = ? AND sign_count = ?",
+                             (new_count, _now(), passkey_id, old_count)).rowcount == 1
+
+    def delete_passkey(self, user_id: int, passkey_id: int) -> bool:
+        with self.tx() as c:
+            return c.execute("DELETE FROM passkeys WHERE id = ? AND user_id = ?", (passkey_id, user_id)).rowcount > 0
+
+    def delete_user_passkeys(self, user_id: int) -> int:
+        with self.tx() as c:
+            return c.execute("DELETE FROM passkeys WHERE user_id = ?", (user_id,)).rowcount
 
     def count_recovery_codes(self, user_id: int) -> int:
         with self.tx() as c:

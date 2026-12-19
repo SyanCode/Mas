@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import secrets
 import threading
@@ -406,7 +407,8 @@ class _Validator:
                 raise CmsError(f"{label}: between {field['min']} and {field['max']} characters")
             return value
         if t == "number":
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            # NaN and Infinity: Python reads them in a request, but they are not JSON and would break the site's build
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise CmsError(f"{label} must be a number")
             if field["integer"] and value != int(value):
                 raise CmsError(f"{label} must be a whole number")
@@ -500,7 +502,7 @@ def apply_values(page: dict, incoming: dict, existing: dict,
 
 
 def dump_json(data: Any) -> bytes:
-    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
+    return (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
 
 
 # -- collections -----------------------------------------------------------------

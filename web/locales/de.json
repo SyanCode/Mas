@@ -2498,5 +2498,16 @@
   "New key": "Neuer Schlüssel",
   "Turns on the time service of the system (timedatectl set-ntp true; on OpenRC, chronyd or ntpd added to the default runlevel): it starts now and at every boot.": "Schaltet den Zeitdienst des Systems ein (timedatectl set-ntp true; unter OpenRC wird chronyd oder ntpd dem Standard-Runlevel hinzugefügt): Er startet jetzt und bei jedem Systemstart.",
   "Remove these folders": "Diese Ordner löschen",
-  "The folders listed (files of apps and services removed over 30 days ago) are deleted for good. Backups stay.": "Die aufgeführten Ordner (Dateien von Apps und Diensten, die vor über 30 Tagen entfernt wurden) werden endgültig gelöscht. Sicherungen bleiben erhalten."
+  "The folders listed (files of apps and services removed over 30 days ago) are deleted for good. Backups stay.": "Die aufgeführten Ordner (Dateien von Apps und Diensten, die vor über 30 Tagen entfernt wurden) werden endgültig gelöscht. Sicherungen bleiben erhalten.",
+  "Sign in with a passkey": "Mit einem Passkey anmelden",
+  "Password changed. Other sessions, the API tokens and the passkeys of your account were removed.": "Passwort geändert. Andere Sitzungen, die API-Tokens und die Passkeys Ihres Kontos wurden entfernt.",
+  "This device already holds a passkey for your account.": "Dieses Gerät hat bereits einen Passkey für Ihr Konto.",
+  "Passkeys need the dashboard's HTTPS address.": "Passkeys brauchen die HTTPS-Adresse des Dashboards.",
+  "Cancelled on the device.": "Auf dem Gerät abgebrochen.",
+  "Passkeys": "Passkeys",
+  "Sign in with your fingerprint, face or device PIN instead of the password and the code. A passkey only works on this dashboard's address: a look-alike site cannot use it.": "Melden Sie sich mit Fingerabdruck, Gesicht oder Geräte-PIN statt mit Passwort und Code an. Ein Passkey funktioniert nur unter der Adresse dieses Dashboards: eine nachgemachte Seite kann ihn nicht nutzen.",
+  "Add a passkey": "Passkey hinzufügen",
+  "This browser cannot use passkeys.": "Dieser Browser kann keine Passkeys verwenden.",
+  "Name (e.g. MacBook, iPhone, YubiKey)": "Name (z. B. MacBook, iPhone, YubiKey)",
+  "Remove {name}? Confirm with your password.": "{name} entfernen? Mit Ihrem Passwort bestätigen."
 }

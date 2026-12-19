@@ -455,8 +455,11 @@ def user_passwd(ctx: typer.Context, username: Annotated[str, typer.Argument()] =
     env.db.update_user(user["id"], password_hash=auth.hash_password(_prompt_password()))
     env.db.delete_user_sessions(user["id"])
     revoked = env.db.delete_user_api_tokens(user["id"])  # as in the dashboard: a token made by an intruder goes too
-    env.db.audit(actor(), "password-change", True, detail=f"{username}, {revoked} API token(s) revoked")
-    console.print(f"[green]✓[/] password changed, every session signed out, {revoked} API token(s) revoked")
+    keys = env.db.delete_user_passkeys(user["id"])  # and a passkey, which signs in without the password
+    env.db.audit(actor(), "password-change", True,
+                 detail=f"{username}, {revoked} API token(s) revoked, {keys} passkey(s) removed")
+    console.print(f"[green]✓[/] password changed, every session signed out, {revoked} API token(s) revoked, "
+                  f"{keys} passkey(s) removed")
 
 
 @user_app.command("2fa")
@@ -480,6 +483,7 @@ def user_2fa_reset(ctx: typer.Context, username: Annotated[str, typer.Argument()
     user = _get_user(env, username)
     typer.confirm(f"Disable two-factor authentication for {username}?", abort=True)
     env.db.update_user(user["id"], totp_secret=None, totp_pending=None, totp_last_step=0)
+    env.db.delete_user_passkeys(user["id"])  # a lost phone may have held a passkey too
     env.db.delete_user_sessions(user["id"])
     revoked = env.db.delete_user_api_tokens(user["id"])
     env.db.audit(actor(), "2fa-reset", True, detail=f"{username}, {revoked} API token(s) revoked")

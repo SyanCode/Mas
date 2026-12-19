@@ -6,6 +6,7 @@ import { Backdrop, Logo, cmsPathFor } from "@/components/Shell";
 import { Button, ErrorText, Input, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { LanguagePicker, msg, useT } from "@/lib/i18n";
+import { browserRefusal, getPasskey, passkeysSupported } from "@/lib/passkeys";
 
 const MESSAGES: Record<string, string> = {
   invalid: msg("Wrong username or password."),
@@ -26,6 +27,35 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [signupOpen, setSignupOpen] = useState(false);
+  const [canPasskey, setCanPasskey] = useState(false);
+
+  useEffect(() => setCanPasskey(passkeysSupported()), []);
+
+  function enter(role: string) {
+    const next = safeNext();
+    window.location.href = role !== "admin" && role !== "viewer" ? cmsPathFor(next) : next;  // CMS accounts go straight to the CMS
+  }
+
+  async function withPasskey() {
+    setBusy(true);
+    setError("");
+    try {
+      const options = await api<Parameters<typeof getPasskey>[0]>("/login/passkey/options", { method: "POST" });
+      let answer;
+      try {
+        answer = await getPasskey(options);
+      } catch (err) {
+        if (browserRefusal(err) !== "cancelled") setError(String((err as Error).message || err));
+        return;
+      }
+      const s = await api<{ role: string }>("/login/passkey", { method: "POST", body: { challenge: options.challenge, ...answer } });
+      enter(s.role);
+    } catch (err) {
+      setError((err as ApiError).detail);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     api<{ open: boolean }>("/signup").then((r) => {
@@ -40,8 +70,7 @@ export default function LoginPage() {
     setError("");
     try {
       const s = await api<{ role: string }>("/login", { method: "POST", body: { username, password, otp: needOtp ? otp : undefined } });
-      const next = safeNext();
-      window.location.href = s.role !== "admin" && s.role !== "viewer" ? cmsPathFor(next) : next;  // CMS accounts go straight to the CMS
+      enter(s.role);
     } catch (err) {
       const detail = (err as ApiError).detail;
       if (detail === "otp_required") {
@@ -90,6 +119,11 @@ export default function LoginPage() {
         <Button variant="glow" type="submit" disabled={busy} className="!h-10 w-full text-sm">
           {busy ? <Spinner /> : null}{needOtp ? t("Verify") : t("Sign in")}
         </Button>
+        {!needOtp && canPasskey && (
+          <Button type="button" onClick={withPasskey} disabled={busy} className="!h-10 w-full text-sm">
+            {t("Sign in with a passkey")}
+          </Button>
+        )}
         {needOtp && (
           <button type="button" className="w-full text-xs text-zinc-500 hover:underline" onClick={() => { setNeedOtp(false); setOtp(""); setError(""); }}>
             ← {t("Back")}

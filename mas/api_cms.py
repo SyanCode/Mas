@@ -184,6 +184,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         password = new_password()
         db.update_user(user_id, password_hash=auth.hash_password(password))
         db.delete_user_sessions(user_id)
+        db.delete_user_passkeys(user_id)  # a passkey signs in without the password: a reset covers it too
         # A reset often follows a doubt: a token made with the old password must not outlive it (as `mas user passwd`)
         revoked = db.delete_user_api_tokens(user_id)
         db.audit(s.username, "editor-password-reset", True,
@@ -194,6 +195,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     def reset_totp(user_id: int, s=Depends(current_session)) -> dict:
         user = editor(user_id)
         db.update_user(user_id, totp_secret=None, totp_pending=None, totp_last_step=0)
+        db.delete_user_passkeys(user_id)  # a lost phone may have held a passkey too
         db.delete_user_sessions(user_id)  # signed in again, with the new authenticator
         db.delete_user_api_tokens(user_id)
         db.audit(s.username, "editor-2fa-reset", True, detail=user["username"])
@@ -347,6 +349,18 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
             raise HTTPException(403, f"your access to this site does not include: {', '.join(missing)}")
         return target
 
+    # Every save is a commit and a deployment: a script under an editor's account must not keep the site's builds
+    # running back to back. Administrators are not counted (they can redeploy at will anyway).
+    commit_limiter = auth.RateLimiter(max_hits=60, window_seconds=600, evict=True)
+
+    def commit_budget(s, app_id: str) -> None:
+        if s.role == "admin":
+            return
+        key = f"{s.user_id}|{app_id}"
+        if commit_limiter.blocked(key):
+            raise HTTPException(429, "too many saves on this site in a few minutes: wait a little, then save again")
+        commit_limiter.hit(key)
+
     def can(s, app_id: str, perm: str) -> bool:
         return perm in (db.site_perms(s.user_id, s.role, app_id) or [])
 
@@ -415,6 +429,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     @app.put("/api/cms/sites/{app_id}/pages/{page_id}")
     async def save(app_id: str, page_id: str, body: SaveBody, s=Depends(any_session)) -> dict:
         site(s, app_id, "content", "publish")
+        commit_budget(s, app_id)
         try:
             result = await asyncio.to_thread(call, manager.save, app_id, page_id, body.values, body.sha,
                                              s.user_id, s.username, body.note)
@@ -430,6 +445,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
                          new_slug: str | None = None, status: str | None = None,
                          publish_at: str | None = None) -> dict:
         site(s, app_id, "content")
+        commit_budget(s, app_id)
         if not can(s, app_id, "publish"):  # drafts only, and only drafts
             if status != "draft":
                 raise HTTPException(403, "your account can write drafts only: an editor publishes")
@@ -478,6 +494,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     async def entry_status(app_id: str, cid: str, slug: str, body: StatusBody, s=Depends(any_session)) -> dict:
         """Publish, unpublish or schedule an entry from the list, without opening it."""
         site(s, app_id, "content", "publish")
+        commit_budget(s, app_id)
         try:
             result = await asyncio.to_thread(call, manager.set_status, app_id, cid, slug, body.status,
                                              body.publish_at, s.username)
@@ -651,6 +668,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     async def revert(app_id: str, change_id: int, s=Depends(any_session)) -> dict:
         """Undo a change with a new commit (the history keeps both)."""
         site(s, app_id, "content", "publish")
+        commit_budget(s, app_id)
         try:
             result = await asyncio.to_thread(call, manager.revert, app_id, change_id, s.username, s.role == "admin")
         except HTTPException as exc:
@@ -971,6 +989,7 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
     async def delete_entry(app_id: str, cid: str, slug: str, sha: str = Query(max_length=64),
                            s=Depends(any_session)) -> dict:
         site(s, app_id, "content", "publish")
+        commit_budget(s, app_id)
         try:
             result = await asyncio.to_thread(call, manager.delete_entry, app_id, cid, slug, sha, s.username)
         except HTTPException as exc:

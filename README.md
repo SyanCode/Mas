@@ -357,7 +357,7 @@ plus one line in `web/lib/i18n.tsx`.
 | **Servers** | the cluster: this server, the other ones, join tokens, live map of the requests |
 | **Health** | certificate, certbot, nginx and DNS checks, with the fixes |
 | **Activity** | the audit log: who did what, when, with what result |
-| **Settings** | 2FA, password, GitHub App, DNS providers, people (CMS editors and invitations) |
+| **Settings** | 2FA, passkeys, password, GitHub App, DNS providers, people (CMS editors and invitations) |
 
 Light and dark theme (follows the system by default).
 
@@ -1141,6 +1141,11 @@ hide_os_daemons = true  # hide units with no port and only system paths in their
   per limiter to prevent memory exhaustion through unique usernames or addresses. The visitor's address (`X-Real-IP`) is believed
   only from a connection of the web server's user or root (`/proc/net/tcp`), so an app on the server cannot fake it. Logins are written
   to the audit log.
+- **Passkeys** (WebAuthn): **Settings → Passkeys** (or **Account** in the CMS) adds one, with the password and
+  the 2FA code; it then signs in alone with the device's fingerprint, face or PIN (the device must check its
+  user). A passkey only answers the dashboard's own address, so a look-alike site cannot use it; a challenge works
+  once, a key whose counter goes back (a copy) is refused. A password change, `mas user passwd`, `mas user
+  2fa-reset` and an administrator's reset remove them.
 - **Sessions**: random 256-bit token in a `HttpOnly`, `Secure`, `SameSite=Strict` cookie; only
   its SHA-256 is stored. 12 h idle timeout, 7 days maximum. Changing the password or the 2FA
   device signs out every other session.
@@ -1301,6 +1306,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Clock on OpenRC**: Health reports an Alpine/OpenRC server where no time service starts at boot (two-factor codes and certificates fail when the clock drifts) and turns on chronyd or busybox's ntpd in one click.
 - [x] **Arch upgrades**: Arch gets its fixes only with a full `pacman -Syu`, which nothing should run unattended: Health says when the last one (read from pacman's log) is a month old.
 - [x] **Public pages hardened**: no open redirect on the dashboard, Mas's own Content-Security-Policy reaches the browser through nginx (sandboxed shared files and maintenance pages), share limits and consent proofs that a script cannot bypass or flood.
+- [x] **Passkeys**: sign in to the dashboard and the CMS with a fingerprint, a face or a security key (WebAuthn, phishing-proof), on top of the password and TOTP.
 - [x] **Revocable Supabase keys**: a site's service key can be replaced from its Database card; the old one stops working at once, and a deleted site's key never comes back with a new app of the same id.
 - [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
