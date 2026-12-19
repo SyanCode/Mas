@@ -260,3 +260,25 @@ def test_audit_covers_the_22_point_checklist():
     assert seo.unclean_url(f"{d}/blog/Old_Post") == "uppercase" and seo.unclean_url(f"{d}/a?id=4") == "query"
     assert seo.unclean_url(f"{d}/blog/sourdough-starter") == ""
     assert "BreadcrumbList" in seo.read('<script type="application/ld+json">{"@graph": [{"@type": "BreadcrumbList"}]}</script>').schema_types
+
+
+def test_one_seo_audit_of_a_site_at_a_time(env, monkeypatch):
+    client, db, host, pages = env
+    h = {"x-csrf-token": login(client)}
+    from mas import seo
+    import threading
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*a, **k):
+        started.set()
+        release.wait(10)
+        return {"site": [], "pages": [], "score": 100, "counts": {}}
+
+    monkeypatch.setattr(seo, "audit", slow)
+    db.set_setting("seo_audit:site", None)
+    first = threading.Thread(target=lambda: client.post(f"{BASE}/seo/audit", headers=h))
+    first.start()
+    assert started.wait(10)
+    assert client.post(f"{BASE}/seo/audit", headers=h).status_code == 409
+    release.set()
+    first.join(10)

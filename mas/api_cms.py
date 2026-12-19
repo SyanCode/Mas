@@ -873,6 +873,8 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         db.set_setting(key, None)  # what it said is out of date: look again
         return {"applied": fixes, "state": state}
 
+    seo_running: set[str] = set()
+
     @app.post("/api/cms/sites/{app_id}/seo/audit")
     async def seo_audit(app_id: str, s=Depends(any_session)) -> dict:
         target = site(s, app_id, "seo")
@@ -882,8 +884,14 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         last = json.loads(db.get_setting(key) or "null")
         if last and time.time() - last.get("at", 0) < 20:
             return last
-        fetch = seo_fetch or seo_mod.http_fetch
-        result = await asyncio.to_thread(seo_mod.audit, target["domain"], fetch, target["name"])
+        if app_id in seo_running:  # one audit of a site at a time: each one sends dozens of requests to it
+            raise HTTPException(409, "an SEO audit of this site is already running")
+        seo_running.add(app_id)
+        try:
+            fetch = seo_fetch or seo_mod.http_fetch
+            result = await asyncio.to_thread(seo_mod.audit, target["domain"], fetch, target["name"])
+        finally:
+            seo_running.discard(app_id)
         result["at"] = time.time()
         db.set_setting(key, json.dumps(result))
         return result

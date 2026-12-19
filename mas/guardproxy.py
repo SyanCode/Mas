@@ -90,6 +90,11 @@ class _Handler(socketserver.BaseRequestHandler):
         host = host.strip("[]")
         if not port.isdigit() or not host:
             return self._refuse(client, 400)
+        if int(port) not in self.server.site_ports and host.lower() not in self.server.pinned:
+            # web ports only, for every host: a page cannot have the browser knock on this server's other services
+            # through its public address (:6379, :9200, :8080/admin), which the firewall lets the host itself reach
+            self.server.refused.append(f"{host}:{port}")
+            return self._refuse(client, 403)
         if host.lower() == self.server.site_host.lower() and host.lower() not in self.server.pinned:
             picked = self.server.site_address(int(port))
         else:

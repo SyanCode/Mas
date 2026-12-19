@@ -879,3 +879,7 @@ Found by an internal review and fixed:
     `…_PASS` names and `Password=` in connection strings are hidden too. A refused call is not asked again, and an
     answer runs at most 10 tool calls. A run also stops at its own budget of tokens (3 million input-token
     equivalents), long before the monthly cap.
+  - **Compliance and SEO audits stay on web ports and in time**: a page or redirect that points the audit (or its
+    headless browser) at another host on a port other than 80/443 is refused, so it cannot reach services the
+    firewall hides but the server itself can reach (Redis, Elasticsearch, admin panels). A fetch gives up after
+    25 seconds overall, even when the site sends one byte at a time, and a site has one SEO audit at a time.

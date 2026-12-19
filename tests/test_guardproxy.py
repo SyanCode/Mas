@@ -38,3 +38,10 @@ def test_the_site_name_is_resolved_once(monkeypatch):
         assert proxy.site_address(7070)[1] == ("93.184.216.34", 7070)  # still the first, public address
     finally:
         proxy.server_close()
+
+
+def test_other_hosts_are_reached_on_web_ports_only():
+    """Through this server's public name, :6379 or :9200 would be its own services, which the firewall lets it reach."""
+    with GuardProxy("shop.example.com") as proxy:
+        assert connect_through(proxy, "example.net:6379").startswith(b"HTTP/1.1 403")
+        assert "example.net:6379" in proxy.refused

@@ -248,3 +248,42 @@ def test_a_redirect_to_another_port_of_the_same_name_is_checked(monkeypatch):
     monkeypatch.setattr(notify, "internal_address", lambda host, *a, **k: "127.0.0.1")
     r = compliance.http_fetch("https://shop.example.com/")
     assert r.error == "blocked" and opener.urls == ["https://shop.example.com/"]
+
+
+def test_another_host_is_fetched_on_web_ports_only(monkeypatch):
+    """A link or redirect to this server's public name on :6379 or :9200 would reach services the firewall hides."""
+    from mas import compliance, notify
+    import urllib.error
+
+    class Opener:
+        def __init__(self):
+            self.urls = []
+
+        def open(self, req, timeout):
+            self.urls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 302, "found", {"location": "http://other.example.net:9200/_cat"}, None)
+
+    opener = Opener()
+    monkeypatch.setattr(compliance.urllib.request, "build_opener", lambda *a: opener)
+    monkeypatch.setattr(notify, "internal_address", lambda host, *a, **k: None)
+    monkeypatch.setattr(compliance, "internal_address", lambda host, *a, **k: None, raising=False)
+    r = compliance.http_fetch("https://shop.example.com/")
+    assert r.error == "blocked" and opener.urls == ["https://shop.example.com/"]
+
+
+def test_a_slow_body_is_cut_at_the_deadline(monkeypatch):
+    from mas import compliance
+
+    clock = [0.0]
+    monkeypatch.setattr(compliance.time, "monotonic", lambda: clock[0])
+
+    class Slow:
+        def read1(self, n):
+            clock[0] += 10  # one byte every 10 seconds: never a timeout of its own
+            return b"x"
+
+    import pytest
+    with pytest.raises(TimeoutError):
+        compliance._read_by(Slow(), 1000, 25)
+    clock[0] = 0.0
+    assert compliance._read_by(type("R", (), {"read1": lambda self, n: b""})(), 10, 25) == b""

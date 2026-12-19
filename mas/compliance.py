@@ -28,7 +28,23 @@ log = logging.getLogger(__name__)
 
 MAX_BYTES = 1_500_000
 MAX_PAGES = 6
-TIMEOUT = 12
+TIMEOUT = 12  # per network read
+FETCH_SECONDS = 25  # a whole fetch: a server sending a byte every 10 s is cut off, never read for weeks
+
+
+def _read_by(resp, limit: int, deadline: float) -> bytes:
+    """The body, up to limit bytes, read as it arrives and given up at the deadline."""
+    chunks, size = [], 0
+    read = getattr(resp, "read1", None) or resp.read
+    while size < limit:
+        if time.monotonic() > deadline:
+            raise TimeoutError("the site sends too slowly")
+        chunk = read(min(65536, limit - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    return b"".join(chunks)
 REAUDIT_DAYS = 7  # third-party services change without a release: look again every week
 SETTLE_SECONDS = 45  # let nginx and the certificate settle after a release
 KEEP = 20
@@ -138,6 +154,7 @@ def http_fetch(url: str, follow: bool = True) -> Response:
         return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
 
     first = origin(urlparse(url))
+    started = time.monotonic()
     # Checked again at connection time: a name that answers a public address to the check and 127.0.0.1 to the
     # connection (DNS rebinding) gets no further. Only the configured origin itself is exempt: a redirect to the
     # same name on another port or scheme (127.0.0.1:5432 once its DNS points here) is checked like any other.
@@ -153,12 +170,16 @@ def http_fetch(url: str, follow: bool = True) -> Response:
             return Response(url, 0, error="network")
         if not same and internal_address(parts.hostname):
             return Response(url, 0, error="blocked")
+        if not same and (parts.port or (443 if parts.scheme == "https" else 80)) not in (80, 443):
+            # web ports only: a link or a redirect to this server's public address on :6379 or :9200 would have Mas
+            # knock on services the firewall hides from the internet but lets the host itself reach
+            return Response(url, 0, error="blocked")
         opener = trusted if same else checked
         req = urllib.request.Request(url, headers={"User-Agent": "MasComplianceAudit/1.0 (+https://github.com/SyanCode/Mas)",
                                                    "Accept": "text/html,application/xhtml+xml,*/*;q=0.5"})
         try:
             resp = opener.open(req, timeout=TIMEOUT)
-            body = resp.read(MAX_BYTES)
+            body = _read_by(resp, MAX_BYTES, started + FETCH_SECONDS)
             return Response(url, resp.status, list(resp.headers.items()), body)
         except urllib.error.HTTPError as exc:
             headers = list(exc.headers.items()) if exc.headers else []
