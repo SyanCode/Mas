@@ -35,6 +35,7 @@ class BackupBody(BaseModel):
 
 class MirrorBody(BaseModel):
     project: str | None = Field(default=None, max_length=300)  # group/name on the GitLab; empty: stop mirroring
+    overwrite: bool = False  # mirror into a project that already holds code (its replaced branches kept)
 
 
 def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_session: Callable,
@@ -258,7 +259,10 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
             raise HTTPException(403, "the repository of an app is chosen in the dashboard, not with an API token")
         target = find(app_id)
         try:
-            state = await asyncio.to_thread(mirror.configure, target, (body.project or "").strip() or None)
+            state = await asyncio.to_thread(mirror.configure, target, (body.project or "").strip() or None,
+                                            body.overwrite)
+        except gl_mod.ProjectInUse as exc:
+            raise HTTPException(409, str(exc)) from None
         except gl_mod.GitLabError as exc:
             raise HTTPException(400, str(exc)) from None
         db.audit(s.username, "gitlab-mirror-set", True, service_id=app_id, detail=(state or {}).get("project") or "off")
@@ -284,11 +288,13 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
             raise HTTPException(400, "give the GitLab project (group/name)")
         try:
             if (mirror.get(app_id) or {}).get("project") != project:
-                await asyncio.to_thread(mirror.configure, target, project)
+                await asyncio.to_thread(mirror.configure, target, project, body.overwrite)
             if not await asyncio.to_thread(mirror.sync, target):
                 raise gl_mod.GitLabError((mirror.get(app_id) or {}).get("error") or "the copy to GitLab failed")
             project = mirror.get(app_id)["project"]
             gitlab_head = await asyncio.to_thread(client.head, None, project, target["branch"])
+        except gl_mod.ProjectInUse as exc:
+            raise HTTPException(409, str(exc)) from None
         except gl_mod.GitLabError as exc:
             raise HTTPException(400, str(exc)) from None
         live = db.get_release(target["current_release"]) if target.get("current_release") else None

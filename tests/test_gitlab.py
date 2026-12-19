@@ -288,7 +288,7 @@ def test_mirror_a_github_repository_into_gitlab(api, monkeypatch):
     assert r.status_code == 200 and r.json()["mirror"]["project"] == "mirrors/site"
     out = client.post("/api/apps/site/mirror/sync", headers=csrf).json()
     assert out["ok"], out
-    fetch = next(a for a in ran if "fetch" in a[0])
+    fetch = next(a for a in ran if "fetch" in a[0] and "https://github.com/acme/site.git" in a[0])
     push = next(a for a in ran if "push" in a[0])
     assert "https://github.com/acme/site.git" in fetch[0] and "https://gitlab.example.com/mirrors/site.git" in push[0]
     assert all("ghs_x" not in " ".join(a) and TOKEN not in " ".join(a) for a, _ in ran)  # tokens via the environment
@@ -549,3 +549,89 @@ def test_a_newline_never_slips_into_a_project_path_or_a_variable_name():
         gitlab.check_repo("group/project\n.git")
     with pytest.raises(envcrypt.EnvError):
         envcrypt.shell_env_file({"PATH\n": "x"})
+
+
+def test_the_mirror_never_loses_what_gitlab_has(tmp_path):
+    """A force push or a deleted branch on GitHub: the GitLab version stays (mas-kept/), tags are never moved."""
+    import subprocess
+    from mas.host import Host
+
+    def git(*args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
+                              env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "GIT_AUTHOR_NAME": "a",
+                                   "GIT_AUTHOR_EMAIL": "a@b", "GIT_COMMITTER_NAME": "a",
+                                   "GIT_COMMITTER_EMAIL": "a@b"}).stdout.strip()
+    hub, lab, work = tmp_path / "hub.git", tmp_path / "lab.git", tmp_path / "work"
+    git("init", "--bare", "-q", str(hub))
+    git("init", "--bare", "-q", str(lab))
+    git("init", "-q", "-b", "main", str(work))
+    for name in ("one", "two"):
+        (work / name).write_text(name)
+        git("add", name, cwd=work)
+        git("commit", "-q", "-m", name, cwd=work)
+    git("branch", "feature", cwd=work)
+    git("tag", "v1", cwd=work)
+    git("push", "-q", str(hub), "main", "feature", "v1", cwd=work)
+
+    db = Database(tmp_path / "mas.db")
+    db.create_app("site", name="site", repo="acme/site", branch="main", installation_id=7, type="static", mode="managed")
+
+    class GH:
+        def token(self, inst):
+            return "ghs_x"
+
+    class GL:
+        def clone_url(self, project):
+            return str(lab)
+
+        def auth_env(self, token):
+            return {}
+
+        def token(self):
+            return "t"
+    mirror = gitlab.Mirror(Host(tmp_path / "root"), db, tmp_path / "data", lambda: GH(), lambda: GL())
+    mirror.dir = tmp_path / "mirrors"
+    mirror.source_url = lambda app: str(hub)
+    db.set_setting("mirror:site", json.dumps({"project": "mirrors/site", "at": None, "error": None}))
+    app = db.get_app("site")
+    assert mirror.sync(app), mirror.get("site")
+    first = git("rev-parse", "main", cwd=lab)
+    assert git("rev-parse", "feature", cwd=lab) and git("rev-parse", "v1", cwd=lab)
+
+    # on GitHub: main rewritten (force push), feature deleted, v1 moved
+    git("reset", "-q", "--hard", "HEAD~1", cwd=work)
+    (work / "other").write_text("x")
+    git("add", "other", cwd=work)
+    git("commit", "-q", "-m", "rewrite", cwd=work)
+    git("tag", "-f", "v1", cwd=work)
+    git("push", "-q", "-f", str(hub), "main", "v1", cwd=work)
+    git("push", "-q", str(hub), ":feature", cwd=work)
+    assert mirror.sync(db.get_app("site")), mirror.get("site")
+    heads = git("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads", cwd=lab).splitlines()
+    kept = {h.split()[0]: h.split()[1] for h in heads if h.startswith("mas-kept/")}
+    assert git("rev-parse", "main", cwd=lab) == git("rev-parse", "main", cwd=work)  # follows GitHub
+    assert first in kept.values() and any(k.startswith("mas-kept/main/") for k in kept)
+    assert any(k.startswith("mas-kept/feature/") for k in kept)
+    assert git("rev-parse", "v1^{commit}", cwd=lab) == first  # the tag keeps its GitLab version
+    assert mirror.sync(db.get_app("site"))  # nothing changed: nothing more kept
+    again = [h for h in git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=lab).splitlines()
+             if h.startswith("mas-kept/")]
+    assert len(again) == len(kept)
+
+
+def test_mirroring_into_a_project_that_holds_code_asks_first(api, monkeypatch):
+    client, csrf, db, app = api
+    connect(client, csrf, monkeypatch)
+    db.create_app("site", name="site", repo="acme/site", branch="main", installation_id=7, type="static", mode="managed")
+    app.state.mirror.github = lambda: object()
+    app.state.mirror.sync = lambda target: True
+    monkeypatch.setattr(gitlab.GitLab, "ensure_project",
+                        lambda self, path, d="": {"full_name": path, "created": False, "empty": False, "mirror": False})
+    r = client.put("/api/apps/site/mirror", headers=csrf, json={"project": "dev/site"})
+    assert r.status_code == 409 and "holds code" in r.json()["detail"] and app.state.mirror.get("site") is None
+    r = client.put("/api/apps/site/mirror", headers=csrf, json={"project": "dev/site", "overwrite": True})
+    assert r.status_code == 200 and r.json()["mirror"]["project"] == "dev/site"
+    # the project another app deploys from is never a mirror
+    db.create_app("other", name="other", repo="team/other", branch="main", type="static", mode="managed", source="gitlab")
+    r = client.put("/api/apps/site/mirror", headers=csrf, json={"project": "team/other", "overwrite": True})
+    assert r.status_code == 400 and "code of the app other" in r.json()["detail"]

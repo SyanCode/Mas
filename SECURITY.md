@@ -962,3 +962,8 @@ Found by an internal review and fixed:
     deletes old system logs). Known limit: when Mas reaches the internet through an HTTPS proxy (`HTTPS_PROXY`), the
     proxy resolves the webhook's name, so the address actually reached is not checked again after the one checked
     when the URL was saved; keep internal networks out of the proxy's reach.
+  - **GitLab mirror** (audit of December 2026): it used to force-push and prune every branch and tag into the
+    project, every half hour, even one that already held other code. Now a project holding code needs a person's
+    confirmation (409 first), the project another app deploys from is refused, a branch GitHub rewrote or deleted
+    keeps its GitLab version under `mas-kept/`, and tags are never forced nor removed: a force push on a compromised
+    GitHub account no longer erases the copy.

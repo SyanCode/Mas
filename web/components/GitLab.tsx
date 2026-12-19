@@ -132,14 +132,19 @@ export function MirrorCard({ appId, repo }: { appId: string; repo: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [moving, setMoving] = useState(false);
+  const [inUse, setInUse] = useState("");
   const load = () => api<{ mirror: MirrorState | null; gitlab: string | null }>(`/apps/${encodeURIComponent(appId)}/mirror`).then(setState).catch(() => setState(null));
   useEffect(() => { load(); setProject(`mirrors/${repo.split("/").pop() ?? appId}`); }, [appId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!state || !state.gitlab) return null;
 
-  async function save(value: string | null) {
-    setBusy(true); setError("");
-    try { await api(`/apps/${encodeURIComponent(appId)}/mirror`, { method: "PUT", body: { project: value } }); await load(); }
-    catch (err) { setError((err as ApiError).detail); } finally { setBusy(false); }
+  async function save(value: string | null, overwrite = false) {
+    setBusy(true); setError(""); setInUse("");
+    try { await api(`/apps/${encodeURIComponent(appId)}/mirror`, { method: "PUT", body: { project: value, overwrite } }); await load(); }
+    catch (err) {
+      // a project that already holds code: its branches would follow GitHub's, a person confirms it
+      if ((err as ApiError).status === 409) setInUse((err as ApiError).detail);
+      else setError((err as ApiError).detail);
+    } finally { setBusy(false); }
   }
   async function sync() {
     setBusy(true); setError("");
@@ -157,7 +162,8 @@ export function MirrorCard({ appId, repo }: { appId: string; repo: string }) {
   return (
     <Card title={t("GitLab mirror")} actions={m ? <Badge tone={m.error ? "red" : "emerald"}>{m.error ? t("failing") : t("in sync")}</Badge> : undefined}>
       <div className="space-y-3 text-sm">
-        <p className="text-zinc-500">{t("Every branch and tag of {repo} copied to your GitLab after each push and every half hour: its CI and reviews work on it, and you keep a copy outside GitHub.", { repo })}</p>
+        <p className="text-zinc-500">{t("Every branch and tag of {repo} copied to your GitLab after each push and every half hour: its CI and reviews work on it, and you keep a copy outside GitHub.", { repo })}{" "}
+          {t("A branch rewritten or deleted on GitHub keeps its GitLab version under mas-kept/; tags are never moved nor deleted.")}</p>
         <ErrorText>{error}</ErrorText>
         {m ? (
           <>
@@ -177,6 +183,8 @@ export function MirrorCard({ appId, repo }: { appId: string; repo: string }) {
           </form>
         )}
       </div>
+      <ConfirmDialog open={!!inUse} danger title={t("Mirror into this existing project?")} message={inUse}
+        confirmLabel={t("Mirror into it")} onConfirm={() => save(project.trim(), true)} onCancel={() => setInUse("")} />
       <ConfirmDialog open={moving} title={t("Deploy this app from GitLab?")}
         message={t("Mas copies the repository to GitLab one last time, checks that GitLab has the commit that is live, then follows GitLab: its pushes deploy, its merge requests get previews. Nothing is rebuilt and the site stays up. The previews of GitHub pull requests are removed; the GitHub repository is not touched.")}
         confirmLabel={t("Move to GitLab")} onConfirm={move} onCancel={() => setMoving(false)} />

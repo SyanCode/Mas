@@ -9,7 +9,8 @@
 - Webhooks: ``push_event`` and ``merge_request_event`` turn GitLab's hooks into what the GitHub code already handles
   (push → deployment, merge request → a preview of the branch, removed when the merge request closes).
 - ``Mirror`` keeps a GitLab project in sync with the GitHub repository of an app (every branch and tag), after each
-  push and every half hour: the code is also on your own GitLab, for its CI, its reviews, or as a backup of GitHub.
+  push and every half hour: the code is also on your own GitLab, for its CI, its reviews, or as a copy of GitHub
+  that a force push or a deleted branch on GitHub does not erase (the GitLab version is kept under mas-kept/).
 
 Tokens never appear in a command line: git gets them through GIT_CONFIG_* environment variables, for the GitLab's
 address only. The token is kept encrypted in the database (the same key as the app variables).
@@ -341,7 +342,9 @@ class GitLab:
         path = check_repo(path)
         found = self._req("GET", self._p(path), ok404=True)
         if found:
-            return {"full_name": found["path_with_namespace"], "created": False}
+            return {"full_name": found["path_with_namespace"], "created": False,
+                    "empty": bool(found.get("empty_repo")),
+                    "mirror": MIRROR_MARK in str(found.get("description") or "")}
         group, name = path.rsplit("/", 1)
         ns = self._req("GET", f"/namespaces/{quote(group, safe='')}", ok404=True)
         if not ns:
@@ -548,6 +551,12 @@ class OmnibusBackup:
 
 MIRROR = "mirror:"  # setting mirror:<app id> = {"project", "at", "error"}
 MIRROR_EVERY = 1800
+MIRROR_MARK = "(kept in sync by Mas)"
+KEPT = "mas-kept/"  # refs/heads/mas-kept/<branch>/<date>: a GitLab branch a sync would have overwritten or removed
+
+
+class ProjectInUse(GitLabError):
+    """The project exists and holds code: mirroring into it needs a person's yes (overwrite)."""
 
 
 class Mirror:
@@ -558,7 +567,7 @@ class Mirror:
         raw = self.db.get_setting(MIRROR + app_id)
         return json.loads(raw) if raw else None
 
-    def configure(self, app: dict, project: str | None) -> dict | None:
+    def configure(self, app: dict, project: str | None, overwrite: bool = False) -> dict | None:
         if not project:
             self.db.set_setting(MIRROR + app["id"], None)
             return None
@@ -567,13 +576,26 @@ class Mirror:
         gl = self.gitlab()
         if gl is None:
             raise GitLabError("connect a GitLab first (Settings → GitLab)")
-        made = gl.ensure_project(project, f"Mirror of github.com/{app['repo']} (kept in sync by Mas)")
+        for other in self.db.list_apps():
+            if other.get("source") == "gitlab" and (other.get("repo") or "").lower() == project.strip().lower():
+                raise GitLabError(f"{project} is the code of the app {other['id']}: mirror into another project")
+        made = gl.ensure_project(project, f"Mirror of github.com/{app['repo']} {MIRROR_MARK}")
+        if not made["created"] and not made.get("empty") and not made.get("mirror") and not overwrite:
+            # its branches would follow GitHub's from now on: a person says so, knowing it
+            raise ProjectInUse(f"{made['full_name']} already exists and holds code: its branches would be replaced by "
+                              "GitHub's (the replaced ones are kept under mas-kept/). Confirm to mirror into it, or "
+                              "pick a new path")
         state = {"project": made["full_name"], "at": None, "error": None}
         self.db.set_setting(MIRROR + app["id"], json.dumps(state))
         return state | {"created": made["created"]}
 
+    def source_url(self, app: dict) -> str:
+        return f"https://github.com/{app['repo']}.git"
+
     def sync(self, app: dict, log: Callable[[str], None] = lambda line: None) -> bool:
-        """Fetch every branch and tag from GitHub into a bare copy, then push them to the GitLab project."""
+        """Every branch of GitHub onto the GitLab project, every new tag. Nothing on the GitLab is lost: a branch that
+        GitHub rewrote (a force push) or removed is first kept there as mas-kept/<branch>/<date>, and a tag that moved
+        on GitHub keeps its GitLab version (tags are never forced nor removed)."""
         state = self.get(app["id"])
         gl, gh = self.gitlab(), self.github()
         if not state or gl is None or gh is None:
@@ -586,12 +608,34 @@ class Mirror:
                 self.host.makedirs(str(self.dir))
                 self._git(["git", "init", "--bare", "--quiet", str(bare)], {}, say)
             installation = app.get("installation_id") or gh.installation_for(app["repo"])
-            source = f"https://github.com/{app['repo']}.git"
             from mas.github import git_auth_env
-            self._git(["git", "-C", str(bare), "fetch", "--prune", "--quiet", source,
-                       "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"], git_auth_env(gh.token(installation)), say)
-            self._git(["git", "-C", str(bare), "push", "--prune", "--quiet", gl.clone_url(state["project"]),
-                       "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"], gl.auth_env(gl.token()), say)
+            target, gl_env = gl.clone_url(state["project"]), gl.auth_env(gl.token())
+            git = ["git", "-C", str(bare)]
+            # what the GitLab project has now: the reference for what this sync replaces
+            self._git([*git, "fetch", "--prune", "--quiet", target, "+refs/heads/*:refs/heads/*"], gl_env, say)
+            self._git([*git, "fetch", "--prune", "--quiet", self.source_url(app),
+                       "+refs/heads/*:refs/github/heads/*", "+refs/tags/*:refs/github/tags/*"],
+                      git_auth_env(gh.token(installation)), say)
+            before, after = self._refs(bare, "refs/heads/"), self._refs(bare, "refs/github/heads/")
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            for branch, old in before.items():
+                if branch.startswith(KEPT) or after.get(branch) == old:
+                    continue
+                new = after.get(branch)
+                if new is None or not self._ancestor(bare, old, new):
+                    self._git([*git, "update-ref", f"refs/heads/{KEPT}{branch}/{stamp}", old], {}, say)
+                    say(f"{branch}: {'removed' if new is None else 'rewritten'} on GitHub, the GitLab version is kept "
+                        f"as {KEPT}{branch}/{stamp}")
+            for branch, new in after.items():
+                self._git([*git, "update-ref", f"refs/heads/{branch}", new], {}, say)
+            for branch in before:
+                if not branch.startswith(KEPT) and branch not in after:
+                    self._git([*git, "update-ref", "-d", f"refs/heads/{branch}"], {}, say)
+            self._git([*git, "push", "--prune", "--quiet", target, "+refs/heads/*:refs/heads/*"], gl_env, say)
+            try:  # new tags only: one that moved on GitHub keeps its GitLab version
+                self._git([*git, "push", "--quiet", target, "refs/github/tags/*:refs/tags/*"], gl_env, say)
+            except RuntimeError:
+                say("a tag differs between GitHub and GitLab: the GitLab one is kept")
             state.update(at=time.time(), tried=time.time(), error=None)
             ok = True
         except (GitLabError, OSError, RuntimeError) as exc:
@@ -603,6 +647,21 @@ class Mirror:
         self.db.set_setting(MIRROR + app["id"], json.dumps(state))
         self.db.audit("mirror", "gitlab-mirror", ok, service_id=app["id"], detail=f"→ {state['project']}" + ("" if ok else f": {state['error']}"))
         return ok
+
+    def _refs(self, bare: Path, prefix: str) -> dict[str, str]:
+        res = self.host.run(["git", "-C", str(bare), "for-each-ref", "--format=%(objectname) %(refname)", prefix])
+        if res is None or not res.ok:
+            raise RuntimeError(f"git for-each-ref failed: {(res.stderr if res else 'missing').strip()[-300:]}")
+        out = {}
+        for line in res.stdout.splitlines():
+            sha, _, ref = line.partition(" ")
+            if ref.startswith(prefix):
+                out[ref[len(prefix):]] = sha
+        return out
+
+    def _ancestor(self, bare: Path, old: str, new: str) -> bool:
+        res = self.host.run(["git", "-C", str(bare), "merge-base", "--is-ancestor", old, new])
+        return res is not None and res.returncode == 0
 
     def _git(self, argv: list[str], env: dict, say) -> None:
         rc = self.host.stream(argv, say, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/root", "LANG": "C.UTF-8", **env}, timeout=900)

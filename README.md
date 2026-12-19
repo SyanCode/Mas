@@ -830,7 +830,9 @@ connects it, nothing to copy.
   why it failed.
 - **Mirror**: on an app deployed from GitHub, **GitLab mirror** copies every branch and tag of its repository into a
   GitLab project (created private if missing) after each push and every half hour: GitLab CI and reviews work on it,
-  and the code also lives outside GitHub.
+  and the code also lives outside GitHub. Nothing on the GitLab is lost: a branch rewritten (force push) or deleted
+  on GitHub keeps its GitLab version as `mas-kept/<branch>/<date>`, and tags are added, never moved nor deleted. A
+  project that already holds code is used only after a confirmation, and never the project another app deploys from.
 
 - **Move an app to GitLab**: on a mirrored app, *Deploy from GitLab instead* copies the repository one last time,
   checks that GitLab has the commit that is live and makes the app follow GitLab (webhook added). Nothing is rebuilt

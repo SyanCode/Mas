@@ -2490,5 +2490,8 @@
   "The app is stopped, its kept folders replaced by the backup, then started again. The current folder is kept aside in shared.before-restore.": "Die App wird angehalten, ihre behaltenen Ordner durch die Sicherung ersetzt, dann wieder gestartet. Der aktuelle Ordner wird in shared.before-restore beiseitegelegt.",
   "One folder of the repository per line. Mas backs them up every night (below).": "Ein Ordner des Repositorys pro Zeile. Mas sichert sie jede Nacht (unten).",
   "Open its ports": "Seine Ports öffnen",
-  "Mas lets the ports this service publishes through the firewall (firewalld: those ports in the zone of the internet-facing interface, kept after a reboot; ufw: allow port/protocol). Only the ports listed are opened.": "Mas lässt die Ports, die dieser Dienst veröffentlicht, durch die Firewall (firewalld: diese Ports in der Zone der Schnittstelle zum Internet, bleiben nach einem Neustart; ufw: allow Port/Protokoll). Nur die aufgeführten Ports werden geöffnet."
+  "Mas lets the ports this service publishes through the firewall (firewalld: those ports in the zone of the internet-facing interface, kept after a reboot; ufw: allow port/protocol). Only the ports listed are opened.": "Mas lässt die Ports, die dieser Dienst veröffentlicht, durch die Firewall (firewalld: diese Ports in der Zone der Schnittstelle zum Internet, bleiben nach einem Neustart; ufw: allow Port/Protokoll). Nur die aufgeführten Ports werden geöffnet.",
+  "A branch rewritten or deleted on GitHub keeps its GitLab version under mas-kept/; tags are never moved nor deleted.": "Ein auf GitHub umgeschriebener oder gelöschter Branch behält seine GitLab-Version unter mas-kept/; Tags werden nie verschoben oder gelöscht.",
+  "Mirror into this existing project?": "In dieses bestehende Projekt spiegeln?",
+  "Mirror into it": "Hierhin spiegeln"
 }
