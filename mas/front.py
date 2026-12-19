@@ -132,12 +132,14 @@ class Front:
     def prepare(self, server: str, port: int) -> None:
         """Before anything moves: the modules Apache needs are on (Debian, Ubuntu and openSUSE ship them off), and a
         sample site of Mas passes the front server's own check. A refusal here leaves every site where it was."""
-        if server == "apache" and self.host.is_dir("/etc/apache2"):  # Fedora / RHEL / Arch load them by default
+        if server == "apache" and self.host.is_dir("/etc/apache2"):
             for module in self.APACHE_MODULES:  # one by one: openSUSE's a2enmod takes a single name
                 res = self.host.run(["a2enmod", module], timeout=60)
                 if res is not None and not res.ok and module != "ssl":  # ssl: only once a certificate exists
                     raise FrontError(f"Apache's module {module} could not be enabled (a2enmod {module}): "
                                      + ((res.stderr or res.stdout) or "")[-400:])
+        elif server == "apache":  # Fedora / RHEL load them all; Arch ships the proxy ones commented out
+            self._load_httpd_modules()
         folder = CADDY_DIR if server == "caddy" else self._apache_dir()
         if not folder:
             raise FrontError(f"{server} is not installed here")
@@ -158,6 +160,29 @@ class Front:
                     if "localhost.crt" in detail else "")
             raise FrontError(f"{server} refuses the sites Mas would write, nothing was changed:\n{detail}{hint}")
 
+    HTTPD_MODULE_DIRS = ("/etc/httpd/modules", "/usr/lib/httpd/modules", "/usr/lib64/httpd/modules")
+    MODULES_FILE = "00-mas-modules.conf"  # read before the sites of Mas (mas-*.conf) in the same folder
+
+    def _load_httpd_modules(self) -> None:
+        """Without a2enmod (httpd layouts): the modules `httpd -M` does not list are loaded by a file of Mas."""
+        res = self.host.run(["httpd", "-M"], timeout=60)
+        if res is None or not res.ok:
+            return  # the preflight's configtest says what is wrong
+        loaded = {line.split()[0] for line in res.stdout.splitlines() if line.strip().endswith(")")}
+        folder = self._apache_dir()
+        lines = []
+        for module in self.APACHE_MODULES:
+            if f"{module}_module" in loaded:
+                continue
+            so = next((f"{d}/mod_{module}.so" for d in self.HTTPD_MODULE_DIRS
+                       if self.host.exists(f"{d}/mod_{module}.so")), None)
+            if so:
+                lines.append(f"LoadModule {module}_module {so}")
+        if folder and lines:
+            self.host.write_text(f"{folder}/{self.MODULES_FILE}",
+                                 "# Written by Mas (mas front apache): modules its sites need.\n" + "\n".join(lines) + "\n",
+                                 mode=0o644)
+
     # -- the front server's files ----------------------------------------------------------------------
 
     def _apache_dir(self) -> str | None:
@@ -168,6 +193,8 @@ class Front:
             return "/etc/apache2/vhosts.d"
         if self.host.is_dir("/etc/httpd/conf.d"):
             return "/etc/httpd/conf.d"
+        if self.host.is_dir("/etc/httpd/conf/conf.d"):  # Arch: IncludeOptional conf/conf.d/*.conf
+            return "/etc/httpd/conf/conf.d"
         return None
 
     def path(self, site_id: str) -> str:

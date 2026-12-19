@@ -255,6 +255,30 @@ def test_apache_modules_are_enabled_and_a_refused_sample_changes_nothing(env):  
     assert not host.exists("/etc/apache2/sites-enabled/mas-preflight.conf")  # the sample is gone
 
 
+def test_arch_apache_gets_its_site_folder_and_the_proxy_modules(env):  # noqa: F811
+    """Arch reads sites from /etc/httpd/conf/conf.d and ships mod_proxy commented out (checked on a real Arch)."""
+    from mas.host import CommandResult
+    host = env["host"]
+    host.makedirs("/etc/httpd/conf/conf.d")
+    for module in ("proxy", "proxy_http", "proxy_wstunnel", "headers", "ssl"):
+        host.write_text(f"/etc/httpd/modules/mod_{module}.so", "")
+    real_run = host.run
+
+    def run(argv, **kw):
+        if argv == ["httpd", "-M"]:
+            return CommandResult(0, "Loaded Modules:\n core_module (static)\n headers_module (shared)\n", "")
+        if argv[0] == "apachectl":
+            return CommandResult(0, "Syntax OK", "")
+        return real_run(argv, **kw)
+    host.run = run
+    front = Front(host, env["db"])
+    assert front._apache_dir() == "/etc/httpd/conf/conf.d"
+    front.prepare("apache", 8088)
+    loaded = host.read_text("/etc/httpd/conf/conf.d/00-mas-modules.conf")
+    assert "LoadModule proxy_module /etc/httpd/modules/mod_proxy.so" in loaded
+    assert "proxy_wstunnel_module" in loaded and "headers_module" not in loaded  # already loaded: not twice
+
+
 ROCKY_NGINX = """user nginx;
 events {
     worker_connections 1024;
