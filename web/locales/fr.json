@@ -2454,5 +2454,7 @@
   "Watched for {n} more min": "Surveillée encore {n} min",
   "Watch after a deploy": "Surveillance après un déploiement",
   "For {n} minutes after going live, a Node, Next.js or Python app that crashes in a loop or stops answering is rolled back to the previous release on its own, and the site's notifications say so.": "Pendant {n} minutes après sa mise en ligne, une app Node, Next.js ou Python qui plante en boucle ou ne répond plus revient d'elle-même à la version précédente, et les notifications du site le signalent.",
-  "Roll back on its own an app that crashes after a deploy": "Revenir automatiquement en arrière si une app plante après un déploiement"
+  "Roll back on its own an app that crashes after a deploy": "Revenir automatiquement en arrière si une app plante après un déploiement",
+  "Start the services at boot": "Démarrer les services au démarrage",
+  "Mas turns on podman-restart.service and makes it start the containers set to restart unless-stopped as well as always (a drop-in file in /etc/systemd/system/podman-restart.service.d). Nothing is restarted now.": "Mas active podman-restart.service et lui fait démarrer les conteneurs réglés sur unless-stopped autant que sur always (un fichier complémentaire dans /etc/systemd/system/podman-restart.service.d). Rien n'est redémarré maintenant."
 }

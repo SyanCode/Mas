@@ -27,6 +27,7 @@ const FIX_TEXTS = [
   msg("Test the renewal"), msg("Runs certbot renew --dry-run: nothing changes, the output tells why it fails."),
   msg("Renew through nginx"), msg("The renewal file is backed up, switched to the nginx method (no more nginx stop), then a test renewal checks it; it is restored if the test fails."),
   msg("Turn on automatic renewal"), msg("Runs systemctl enable --now on the renewal timer of certbot."),
+  msg("Start the services at boot"), msg("Mas turns on podman-restart.service and makes it start the containers set to restart unless-stopped as well as always (a drop-in file in /etc/systemd/system/podman-restart.service.d). Nothing is restarted now."),
   msg("Rotate the logs every day"), msg("Starts what runs logrotate every day (logrotate.timer, or crond on OpenRC), now and at boot."),
   msg("Reload after each renewal"), msg("Adds a certbot hook that reloads nginx (or Apache) after each renewal, so the new certificate is served at once."),
   msg("Restart nginx under systemd"), msg("Every site is down for about a second while the stray nginx is stopped and systemd starts it again."),

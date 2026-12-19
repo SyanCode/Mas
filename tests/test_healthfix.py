@@ -606,3 +606,24 @@ def test_apps_written_before_the_new_sandbox_are_offered_a_redeploy(tmp_path):
     queued = []
     fixer = HealthFixer(host, Config(), tmp_path / "backups", lambda apps: queued.extend(apps) or "queued", None)
     assert fixer._apps_redeploy("systemd-units")["ok"] and queued == ["shop"]
+
+
+def test_podman_services_are_started_again_at_boot(env, monkeypatch):
+    from mas import health, platform
+    client, host, db, h = env
+    real = platform.detect
+    monkeypatch.setattr(platform, "detect", lambda hst: real(hst).__class__(**{**real(hst).__dict__,
+                                                                              "container_engine": "podman", "init": "systemd"}))
+    assert health.check_podman_restart(host, db) == []  # no ready-made service: nothing to start
+    db.create_app("mail", name="mail", repo="", branch="", type="unknown", mode="stack", stack="{}")
+    host._commands = {"systemctl is-enabled podman-restart.service": {"output": "disabled\n", "returncode": 1},
+                      "systemd-run *": {"output": "podman-restart.service: enabled"}, **host._commands}
+    [c] = health.check_podman_restart(host, db)
+    assert c.action == "podman-restart" and "it is off" in c.detail
+    r = fix(client, h, "podman-restart", "podman-restart.service")
+    assert r.status_code == 200 and r.json()["ok"], r.json()
+    script = next(a for a in host.executed if a[0] == "systemd-run")[-1]
+    assert "restart-policy=unless-stopped" in script and health.PODMAN_RESTART_DROPIN in script
+    host._commands["systemctl is-enabled podman-restart.service"] = {"output": "enabled\n"}
+    host.write_text(health.PODMAN_RESTART_DROPIN, "[Service]\n")
+    assert health.check_podman_restart(host, db) == []

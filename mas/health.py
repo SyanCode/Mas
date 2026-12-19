@@ -917,6 +917,30 @@ def check_updates(host: Host) -> list[Check]:
 LOGROTATE_BINS = ("/usr/sbin/logrotate", "/usr/bin/logrotate", "/sbin/logrotate")
 
 
+PODMAN_RESTART_DROPIN = "/etc/systemd/system/podman-restart.service.d/mas.conf"
+
+
+def check_podman_restart(host: Host, db) -> list[Check]:
+    """Podman has no daemon: nothing starts the containers again after a reboot but podman-restart.service, which
+    older versions run for ``restart: always`` only, not the ``unless-stopped`` of Mas's services."""
+    if not any(a.get("mode") == "stack" for a in db.list_apps()):
+        return []
+    from mas.platform import detect
+    info = detect(host)
+    if info.container_engine != "podman" or info.init != "systemd":
+        return []
+    res = host.run(["systemctl", "is-enabled", "podman-restart.service"])
+    enabled = res is not None and res.stdout.strip() == "enabled"
+    if enabled and host.exists(PODMAN_RESTART_DROPIN):
+        return []
+    return [Check("warning", "platform", "The services do not start again after a reboot (Podman)",
+                  "Podman has no daemon: after a reboot only podman-restart.service starts containers again, and "
+                  + ("it is off." if not enabled else "this version starts only those set to restart always, not "
+                     "unless-stopped as Mas's services are.")
+                  + " The mail server, game servers and Supabase would stay down until someone starts them.",
+                  "Health → Start the services at boot", "podman-restart", "podman-restart.service")]
+
+
 def check_logrotate(host: Host) -> list[Check]:
     """The logs of nginx (one per app, read for the statistics) must rotate, or they fill the disk: logrotate must be
     installed, have a rule for /var/log/nginx, and be started every day (Arch leaves logrotate.timer off; Alpine runs
@@ -1135,7 +1159,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
     if db is not None:
         from mas.depaudit import checks_from
         checks += check_renewal(host, db) + check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)
-        checks += check_stack_certificates(host, ctx.config, db)
+        checks += check_stack_certificates(host, ctx.config, db) + check_podman_restart(host, db)
     if dns:
         names = {n for s in sites for n in s.names} | {d for lin in lineages for d in lin.domains}
         checks += check_dns(names, public_ip or ctx.config.public_ip)

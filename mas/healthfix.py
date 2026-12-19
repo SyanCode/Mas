@@ -34,6 +34,10 @@ ACTIONS: dict[str, dict] = {
     "logrotate-daily": {"label": "Rotate the logs every day", "danger": False,
                         "confirm": "Starts what runs logrotate every day (logrotate.timer, or crond on OpenRC), now "
                                    "and at boot."},
+    "podman-restart": {"label": "Start the services at boot", "danger": False,
+                       "confirm": "Mas turns on podman-restart.service and makes it start the containers set to "
+                                  "restart unless-stopped as well as always (a drop-in file in "
+                                  "/etc/systemd/system/podman-restart.service.d). Nothing is restarted now."},
     "renewal-hook": {"label": "Reload after each renewal", "danger": False,
                      "confirm": "Adds a certbot hook that reloads nginx (or Apache) after each renewal, so the new "
                                 "certificate is served at once."},
@@ -86,6 +90,15 @@ ACTIONS: dict[str, dict] = {
 LOCALTIME_SCRIPT = ("rmdir /etc/localtime && if [ -f /usr/share/zoneinfo/UTC ]; then "
                     "ln -s /usr/share/zoneinfo/UTC /etc/localtime; fi")
 # Run by systemd (PID 1) through systemd-run: mas.service cannot write /etc nor kernel settings.
+PODMAN_RESTART_SCRIPT = """set -e
+podman=$(command -v podman)
+mkdir -p "$(dirname @@DROPIN@@)"
+printf '[Service]\nExecStart=\nExecStart=%s start --all --filter restart-policy=always --filter restart-policy=unless-stopped\n' "$podman" > @@DROPIN@@
+systemctl daemon-reload
+systemctl enable podman-restart.service
+echo "podman-restart.service: enabled, starts the containers set to restart always or unless-stopped at boot"
+"""
+
 SWAP_SCRIPT = """set -e
 fail() { swapoff /swapfile 2>/dev/null || true; rm -f /swapfile /etc/systemd/system/swapfile.swap; exit 1; }
 trap fail ERR
@@ -223,7 +236,11 @@ class HealthFixer:
             raise FixError("unknown fix")
         if action == "tokens-revoke-idle":  # a check on the database, not on the server
             return self._tokens_revoke_idle(target)
-        current = run_checks(self.host, self.config, dns=False)
+        if action == "podman-restart":  # depends on the database (are there services?): checked on its own
+            from mas.health import check_podman_restart
+            current = check_podman_restart(self.host, self.db) if self.db is not None else []
+        else:
+            current = run_checks(self.host, self.config, dns=False)
         if not any(c.action == action and c.target == target for c in current):
             raise FixError("this problem is not reported anymore: check again")
         return getattr(self, "_" + action.replace("-", "_"))(target)
@@ -441,6 +458,12 @@ class HealthFixer:
             return {"ok": ok and ok2, "output": "\n".join(x for x in (out, out2) if x) or "crond started, now and at boot"}
         ok, out = self._run(["systemctl", "enable", "--now", "logrotate.timer"])
         return {"ok": ok, "output": out or "logrotate.timer enabled and started"}
+
+    def _podman_restart(self, _target: str) -> dict:
+        from mas.health import PODMAN_RESTART_DROPIN
+        script = PODMAN_RESTART_SCRIPT.replace("@@DROPIN@@", PODMAN_RESTART_DROPIN)
+        ok, out = self._run(["systemd-run", "--quiet", "--wait", "--collect", "--pipe", "sh", "-c", script], timeout=120)
+        return {"ok": ok, "output": tail(out, 1500) or "podman-restart.service starts the services at every boot"}
 
     def _renewal_hook(self, _target: str) -> dict:
         from mas import renewal

@@ -854,6 +854,8 @@ feature of Mas with ✓ or ✗ and the command that brings what is missing.
   newest 100 deploys of each app stay in History.
 - **Podman**: its Docker-compatible socket (`systemctl enable --now podman.socket`) is used like Docker's, and the
   `docker` commands of Mas run as `podman` when Docker is not installed (`podman compose` for ready-made services).
+  Podman has no daemon to start containers after a reboot: Health reports when `podman-restart.service` would
+  leave the ready-made services down, and one click turns it on for `unless-stopped` containers too.
 - **No `ss`** (BusyBox, minimal images): listening ports and unix sockets are read from `/proc/net`.
 - **HAProxy and Traefik** in front: their routes are read (HAProxy `acl … hdr(host)` + `use_backend`, Traefik's file
   provider), and containers labelled for Traefik or caddy-docker-proxy get their domains.

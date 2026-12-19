@@ -1727,10 +1727,8 @@ class Deployer:
         restarts for ever and counts nothing), a crash loop shows as a new process at every look."""
         if not app.get("port"):
             return []
-        res = self.host.run(["ss", "-tlnpH"], timeout=15)
-        if res is None or not res.ok:
-            return []
-        return sorted({p for s in parse_ss_tcp(res.stdout) if s.port == app["port"] for p in s.pids})
+        from mas.collectors import ports as ports_collector  # ss, or /proc/net where there is none (BusyBox)
+        return sorted({p for s in ports_collector.collect(ScanContext(self.host)) if s.port == app["port"] for p in s.pids})
 
     def _watch(self, app: dict, release_id: int, previous_id: int, rlog: ReleaseLog) -> None:
         if self.db.get_setting("deploy:watch:off") == "1":
