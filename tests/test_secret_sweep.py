@@ -1,7 +1,8 @@
 """Every GET route, called as a read-only account and with read / write API tokens, never returns a planted secret.
 
-A new route that hands out app variables, the SMTP password, the GitLab token or the signup code to who may not see
-them fails here, whatever its path (the administrator still sees what is meant for them)."""
+A new route that hands a read-only account or an API token app and service variables, a generated service password,
+the SMTP password, the GitLab token, the S3 secret or recovery key of the remote backups, or the signup code fails
+here, whatever its path. The administrator's own pages must still show them: the planted secrets are real."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import pytest
 import server
 from fastapi.testclient import TestClient
 
-from mas import auth, gitlab
+from mas import auth, gitlab, sealedfile
 from mas.api import create_app
 from mas.config import Config
 from mas.db import Database
@@ -22,7 +23,9 @@ from mas.notify import Notifier
 
 SECRET = "PlAnTeDsEcReT"
 PASSWORD = "correct horse battery"
-ADMIN_ONLY = {"/api/apps/web/env", "/api/signup/settings"}  # where the administrator reads them, on purpose
+# where the administrator reads them, on purpose: app and service variables, a service's options, the signup code
+ADMIN_ONLY = {"/api/apps", "/api/apps/box", "/api/apps/box/stack", "/api/apps/mc/env", "/api/apps/web/env",
+              "/api/signup/settings"}
 
 
 @pytest.fixture
@@ -45,9 +48,28 @@ def planted(tmp_path, monkeypatch):
     db.set_setting(gitlab.S_URL, "https://gitlab.example.com")
     db.set_setting(gitlab.S_TOKEN, fernet.encrypt((SECRET + "4").encode()).decode())
     db.set_setting("signup_code", SECRET + "5")
+    recovery_key = sealedfile.new_key()
+    db.set_setting("selfbackup:remote", json.dumps({  # the remote copy: S3 secret and the recovery key
+        "endpoint": "https://s3.example.com", "bucket": "b", "access_key": "AK", "enabled": True,
+        "secret_sealed": notifier._seal(SECRET + "6"), "key_sealed": notifier._seal(recovery_key)}))
     rid = db.create_release("web", "push", "admin", "a" * 40)
     db.update_release(rid, status="failed")
-    return app, db, uid, rid
+    # ready-made services: a free-form variable, and a password Mas generates
+    deployer = app.state.deployer
+    deployer.enqueue = lambda app_id, trigger, actor, sha=None, rollback_to=None: db.create_release(
+        app_id, trigger, actor, sha)
+    admin = login(app, "admin")
+    csrf = {"X-CSRF-Token": admin.get("/api/session").json()["csrf"]}
+    for body in ({"template": "custom", "id": "box", "options": {"image": "nginx:alpine", "web_port": 80,
+                                                              "env": f"DB_PASSWORD={SECRET}8"}},
+                 {"template": "minecraft", "id": "mc", "options": {"eula": True}, "ports": {"game": 25565}}):
+        response = admin.post("/api/stacks", json=body, headers=csrf)
+        assert response.status_code == 200, response.text
+    stacks = app.state.stacks
+    generated = sorted(v for v in stacks.secret_values(db.get_app("mc")) if len(v) >= 12)
+    assert generated  # the RCON password
+    generated.append(recovery_key.removeprefix("masbk1-"))
+    return app, db, uid, rid, generated
 
 
 def login(app, username):
@@ -57,7 +79,8 @@ def login(app, username):
 
 
 def test_no_get_route_hands_a_secret_to_viewers_or_tokens(planted):
-    app, db, uid, rid = planted
+    app, db, uid, rid, generated = planted
+    needles = [SECRET.lower(), *(g.lower() for g in generated)]
     tokens = {}
     for scope in ("read", "write"):
         token = auth.new_api_token()
@@ -68,18 +91,20 @@ def test_no_get_route_hands_a_secret_to_viewers_or_tokens(planted):
                "write token": (TestClient(app), tokens["write"])}
     service = admin.get("/api/services").json()["services"][0]["id"]
     values = {"app_id": "web", "site_id": "web", "release_id": str(rid), "service_id": service}
+    variants = [values, {**values, "app_id": "box", "site_id": "box"}, {**values, "app_id": "mc", "site_id": "mc"}]
     leaks, admin_sees, called = [], set(), 0
     for route in app.routes:
         if "GET" not in getattr(route, "methods", set()) or not route.path.startswith("/api/"):
             continue
-        path = re.sub(r"{([^}:]+)(?::path)?}", lambda m: values.get(m.group(1), "x"), route.path)
-        for who, (client, headers) in callers.items():
-            response = client.get(path, headers=headers)
-            called += 1
-            if SECRET.lower() in response.text.lower():
-                leaks.append(f"{who}: GET {path} ({response.status_code})")
-        if SECRET.lower() in admin.get(path).text.lower():
-            admin_sees.add(path)
+        paths = {re.sub(r"{([^}:]+)(?::path)?}", lambda m, v=v: v.get(m.group(1), "x"), route.path) for v in variants}
+        for path in sorted(paths):
+            for who, (client, headers) in callers.items():
+                response = client.get(path, headers=headers)
+                called += 1
+                if any(n in response.text.lower() for n in needles):
+                    leaks.append(f"{who}: GET {path} ({response.status_code})")
+            if any(n in admin.get(path).text.lower() for n in needles):
+                admin_sees.add(path)
     assert called > 300  # the sweep did reach the routes
     assert leaks == []
-    assert admin_sees == ADMIN_ONLY  # the planted secrets are real: the administrator's own pages show them
+    assert admin_sees == ADMIN_ONLY  # the planted secrets are real, and no other page shows them
