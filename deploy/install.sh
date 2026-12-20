@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install or upgrade Mas (idempotent) on Debian/Ubuntu, Fedora, RHEL/Rocky/AlmaLinux 9+, Amazon Linux 2023, Arch, openSUSE
-# (systemd) or Alpine (OpenRC; run `apk add bash` first), with nginx.
+# (systemd), Alpine (OpenRC; run `apk add bash` first) or Gentoo (OpenRC or systemd), with nginx.
 #
 #   sudo ./deploy/install.sh                       # asks for the dashboard domain
 #   sudo ./deploy/install.sh --domain mas.example.com --email you@example.com
@@ -82,9 +82,10 @@ for id in $ID ${ID_LIKE:-}; do
         arch|manjaro|endeavouros) FAMILY=arch; break ;;
         opensuse*|suse|sles) FAMILY=suse; break ;;
         alpine) FAMILY=alpine; break ;;
+        gentoo) FAMILY=gentoo; break ;;
     esac
 done
-[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Amazon Linux, Arch, openSUSE or Alpine)"
+[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Amazon Linux, Arch, openSUSE, Alpine or Gentoo)"
 log "Distribution: ${PRETTY_NAME:-$ID} ($FAMILY, $INIT)"
 [ "$INIT" = systemd ] || warn "OpenRC: every feature works, but apps (and Mas) run without systemd's sandbox \
 (see 'mas platform')"
@@ -122,6 +123,18 @@ case "$FAMILY" in
         zypper --non-interactive --quiet install -y python3 git certbot python3-certbot-nginx util-linux $NEED >/dev/null
         python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || zypper --non-interactive --quiet \
             install -y python312 >/dev/null || zypper --non-interactive --quiet install -y python311 >/dev/null ;;
+    gentoo)
+        # Binary packages from Gentoo's binhost where they fit (--getbinpkg), compiled otherwise. nginx gets the
+        # realip module (Cloudflare and a proxy in front give the visitor's address with it): it is compiled then.
+        # Node.js comes from nodejs.org below rather than a long compile of net-libs/nodejs.
+        install -d /etc/portage/package.use
+        printf '%s\n' "app-crypt/certbot certbot-nginx" "www-servers/nginx NGINX_MODULES_HTTP: realip" \
+            > /etc/portage/package.use/mas
+        GENTOO_PKGS="dev-vcs/git app-crypt/certbot sys-apps/iproute2 app-admin/logrotate net-misc/curl app-arch/xz-utils"
+        command -v nginx >/dev/null || GENTOO_PKGS="$GENTOO_PKGS www-servers/nginx"
+        # shellcheck disable=SC2086
+        emerge --quiet --noreplace --getbinpkg $GENTOO_PKGS >/dev/null \
+            || die "emerge failed: run it by hand to see why (emerge --ask $GENTOO_PKGS)" ;;
     alpine)
         # iproute2 gives `ss` (Mas reads /proc/net without it), procps `pgrep`, tar a GNU tar for the copy below.
         # shellcheck disable=SC2086
@@ -166,6 +179,7 @@ if ! node_ok; then
         rhel) dnf install -y -q curl xz >/dev/null ;;
         suse) zypper --non-interactive --quiet install -y curl xz >/dev/null ;;
         arch) pacman -S --needed --noconfirm curl xz >/dev/null ;;
+        gentoo) ;;  # installed above
         alpine) die "Node.js 20+ is needed: upgrade Alpine (the official build does not run on musl)" ;;
     esac
     NODE_TMP=$(mktemp -d)

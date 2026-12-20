@@ -1352,6 +1352,46 @@ def check_arch_upgrade(host: Host, now: datetime | None = None) -> list[Check]:
                   "read https://archlinux.org/news/ for manual steps, then: sudo pacman -Syu")]
 
 
+EMERGE_LINE = re.compile(r"^(\d{9,11}):\s+(.*)$")
+
+
+def last_world_update(host: Host) -> datetime | None:
+    """When an `emerge --update @world` last finished well, from /var/log/emerge.log; the log's first line (the
+    installation) when none did. None: no log."""
+    found = pending = None
+    for line in (host.read_text("/var/log/emerge.log") or "").splitlines():
+        m = EMERGE_LINE.match(line)
+        if not m:
+            continue
+        when = datetime.fromtimestamp(int(m.group(1)), timezone.utc)
+        found = found or when
+        text = m.group(2)
+        if text.startswith("*** emerge "):
+            args = text.split()[2:]
+            world = any(a in ("@world", "world") for a in args)
+            update = "--update" in args or any(re.fullmatch(r"-[A-Za-z]*u[A-Za-z]*", a) for a in args)
+            pending = when if world and update and "--pretend" not in args and not any(
+                re.fullmatch(r"-[A-Za-z]*p[A-Za-z]*", a) for a in args) else None
+        elif text.startswith("*** exiting successfully") and pending is not None:
+            found, pending = pending, None
+    return found
+
+
+def check_gentoo_upgrade(host: Host, now: datetime | None = None) -> list[Check]:
+    """Gentoo is rolling and built on the server: nothing updates it unattended, so the fixes wait for the next
+    `emerge -uDN @world`. Said when the last one is a month old."""
+    last = last_world_update(host)
+    if last is None:
+        return []
+    days = ((now or datetime.now(timezone.utc)) - last).days
+    if days < ARCH_STALE_DAYS:
+        return []
+    return [Check("warning", "platform", f"The server has not been upgraded for {days} days",
+                  "Gentoo gets its security fixes when @world is updated, which nothing runs by itself: the holes "
+                  "fixed since stay open here (glsa-check -l affected, from gentoolkit, lists them).",
+                  "sudo emerge --sync && sudo emerge --ask --update --deep --newuse @world")]
+
+
 AUTO_DNF_CONFS = ("/etc/dnf/dnf5-plugins/automatic.conf", "/etc/dnf/automatic.conf")
 
 
@@ -1366,6 +1406,8 @@ def check_updates(host: Host) -> list[Check]:
     family = family_of(parse_os_release(host.read_text("/etc/os-release") or host.read_text("/usr/lib/os-release") or ""))
     if family == "arch":
         return out + check_arch_upgrade(host)
+    if family == "gentoo":
+        return out + check_gentoo_upgrade(host)
     if detect_init(host) != ("openrc" if family == "alpine" else "systemd"):
         return out
     if auto_updates(host, family) is False:

@@ -832,3 +832,25 @@ def test_an_arch_server_not_upgraded_for_a_month(tmp_path):
     assert check_arch_upgrade(host, now) == []
     assert last_full_upgrade(host).day == 10
     assert not [c for c in check_updates(host) if "unattended" in c.detail]  # never "install automatic updates"
+
+
+def test_a_gentoo_server_whose_world_was_not_updated_for_a_month(tmp_path):
+    from mas.health import check_gentoo_upgrade, check_updates, last_world_update
+    host = FixtureHost(tmp_path / "root")
+    host.write_text("/etc/os-release", "NAME=Gentoo\nID=gentoo\n")
+    assert check_gentoo_upgrade(host) == []  # no log: nothing known
+    t0 = int(datetime(2026, 10, 1, 9, tzinfo=timezone.utc).timestamp())
+    log = (f"{t0}:  *** emerge --noreplace --getbinpkg dev-vcs/git www-servers/nginx\n"
+           f"{t0 + 60}:  *** exiting successfully.\n")
+    host.write_text("/var/log/emerge.log", log)
+    now = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    [c] = check_gentoo_upgrade(host, now)
+    assert c.title == "The server has not been upgraded for 78 days" and "@world" in c.fix and c.action is None
+    t1 = int(datetime(2026, 12, 10, 8, tzinfo=timezone.utc).timestamp())
+    # a pretend run and a failed one do not count; a finished -uDN @world does
+    host.write_text("/var/log/emerge.log", log + f"{t1}:  *** emerge -puDN @world\n{t1}:  *** exiting successfully.\n"
+                    f"{t1}:  *** emerge --update --deep @world\n{t1 + 9}:  *** exiting unsuccessfully with status '1'.\n")
+    assert last_world_update(host).day == 1
+    host.write_text("/var/log/emerge.log", log + f"{t1}:  *** emerge -avuDN @world\n{t1 + 900}:  *** exiting successfully.\n")
+    assert last_world_update(host).day == 10 and check_gentoo_upgrade(host, now) == []
+    assert not [c for c in check_updates(host) if "unattended" in c.detail]

@@ -6,7 +6,7 @@
 
 **Your server, mapped and deployed.**
 Self-hosted dashboard that adopts what already runs on your Linux server (Debian, Ubuntu, Fedora, RHEL, Arch, openSUSE,
-Alpine; nginx, Apache, Caddy, HAProxy, Traefik; Docker or Podman), deploys from GitHub on every push,
+Alpine, Gentoo; nginx, Apache, Caddy, HAProxy, Traefik; Docker or Podman), deploys from GitHub on every push,
 runs ready-made services and spreads your apps over several servers.
 
 ![status: beta](https://img.shields.io/badge/status-beta-8b5cf6)
@@ -35,7 +35,7 @@ enough, other servers join as agents and run copies of your apps behind the same
 | | |
 |---|---|
 | 🔎 **Discovery** | nginx, Apache, Caddy, HAProxy and Traefik routes, ports, `/proc`, systemd or OpenRC, PM2 and Docker or Podman read into one list of services: domain, user, folder, git repository. Read-only, no AI. |
-| 🐧 **Any Linux** | Debian, Ubuntu, Fedora, RHEL and rebuilds, Arch, openSUSE, Alpine; `mas platform` (and the Health page) says what works on this machine and how to get what is missing. |
+| 🐧 **Any Linux** | Debian, Ubuntu, Fedora, RHEL and rebuilds, Arch, openSUSE, Alpine, Gentoo; `mas platform` (and the Health page) says what works on this machine and how to get what is missing. |
 | 🚀 **Deploy from GitHub** | Atomic releases on every push, generated systemd unit and nginx vhost, Let's Encrypt, health check, automatic rollback, live build logs. |
 | 🌐 **Domains** | DNS records created at OVH, Cloudflare, Gandi, Hetzner, DigitalOcean or Porkbun, then HTTPS. |
 | 🗄️ **Supabase** | The official stack self-hosted in one click, apps connected from their repository, migrations at deploy. |
@@ -85,8 +85,8 @@ and the Docker socket. No AI model is involved in discovery, which needs no exte
 ## Installation
 
 On the server, as root: Debian 12+ / Ubuntu 22.04+, Fedora, RHEL / Rocky / AlmaLinux 9+, Arch or openSUSE with
-systemd, or Alpine 3.19+ with OpenRC (`apk add bash` first). The installer finds the distribution and the init system
-and uses its package manager (apt, dnf with EPEL on RHEL (Amazon Linux 2023 needs none), pacman, zypper, apk), a Python 3.11+ (installed when the system one is older, as on Ubuntu 22.04), a Node.js 20+ (the nodejs:22 or :20 stream on RHEL 9 and its rebuilds, nodejs22 on Amazon Linux 2023, else the official build from nodejs.org checked against its SHA-256 list, as on Ubuntu 22.04), and its nginx layout: `sites-available` /
+systemd, Alpine 3.19+ with OpenRC (`apk add bash` first), or Gentoo (OpenRC or systemd). The installer finds the distribution and the init system
+and uses its package manager (apt, dnf with EPEL on RHEL (Amazon Linux 2023 needs none), pacman, zypper, apk, emerge with Gentoo's binary packages where they fit, nginx built with the `realip` module), a Python 3.11+ (installed when the system one is older, as on Ubuntu 22.04), a Node.js 20+ (the nodejs:22 or :20 stream on RHEL 9 and its rebuilds, nodejs22 on Amazon Linux 2023, else the official build from nodejs.org checked against its SHA-256 list, as on Ubuntu 22.04), and its nginx layout: `sites-available` /
 `sites-enabled` on Debian and Ubuntu, `conf.d` elsewhere (added to `nginx.conf` when it is not included, as on Arch; on Alpine, whose `conf.d` is included
 outside `http`, that top-level include moves to `/etc/nginx/main.d`).
 With SELinux (Fedora, RHEL) it lets nginx reach the apps and read `/srv/mas`, lets PHP-FPM write each app's own folder (sessions), and installs `semanage` when missing; every deploy puts the labels of the release back (`restorecon`), so a file built or moved in from elsewhere never answers 403. With firewalld, or ufw when it is on, it opens HTTP and HTTPS; Health reports a firewall (firewalld, ufw, plain iptables rules such as the RHEL/CentOS final REJECT, or nftables) that blocks port 80 or 443 later (one click opens them again, except with nftables, whose rules stay the person's own file: Health shows the rule to add; with iptables the rules are saved where the system reloads them at boot: `netfilter-persistent`, `/etc/sysconfig/iptables`, `/etc/iptables/rules.v4` or OpenRC's iptables service, and Mas says so when there is nowhere to save them). Health also lists the copies earlier restores kept that are over 30 days old (one click deletes them, from the dashboard only; the latest copy of each service stays), and reports a disk 90% full, with less than 2 GB left (the apps' folder included; under 1 GB deploys are refused) or out of inodes (one click frees what can be made again: logs older than 30 days, the package cache of apt, dnf, zypper, pacman or apk, untagged Docker/Podman images and build cache); Resources → *What takes room on the disk* measures the disk on demand (`du`, three levels down, the biggest folders first, each named when Mas knows it: a site's releases, a service's data, Docker, logs, package caches), and root signing in over SSH with a password (one click keeps root's SSH key and refuses the password, only when root has a key, after `sshd -t` approves the change).
@@ -1307,6 +1307,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Arch upgrades**: Arch gets its fixes only with a full `pacman -Syu`, which nothing should run unattended: Health says when the last one (read from pacman's log) is a month old.
 - [x] **Public pages hardened**: no open redirect on the dashboard, Mas's own Content-Security-Policy reaches the browser through nginx (sandboxed shared files and maintenance pages), share limits and consent proofs that a script cannot bypass or flood.
 - [x] **Passkeys**: sign in to the dashboard and the CMS with a fingerprint, a face or a security key (WebAuthn, phishing-proof), on top of the password and TOTP.
+- [x] **Gentoo**: the installer supports it (emerge, binary packages where they fit, OpenRC or systemd), checked on a real Gentoo stage3; Health says when `@world` was not updated for a month.
 - [x] **Revocable Supabase keys**: a site's service key can be replaced from its Database card; the old one stops working at once, and a deleted site's key never comes back with a new app of the same id.
 - [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
