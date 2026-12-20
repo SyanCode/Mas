@@ -1,6 +1,6 @@
 """Every GET route, called as a read-only account and with read / write API tokens, never returns a planted secret.
 
-A new route that hands a read-only account or an API token app and service variables, a generated service password,
+A new route that hands a read-only account or an API token app and service variables, a generated service or mailbox password,
 the SMTP password, the GitLab token, the S3 secret or recovery key of the remote backups, or the signup code fails
 here, whatever its path. The administrator's own pages must still show them: the planted secrets are real."""
 
@@ -24,8 +24,8 @@ from mas.notify import Notifier
 SECRET = "PlAnTeDsEcReT"
 PASSWORD = "correct horse battery"
 # where the administrator reads them, on purpose: app and service variables, a service's options, the signup code
-ADMIN_ONLY = {"/api/apps", "/api/apps/box", "/api/apps/box/stack", "/api/apps/mc/env", "/api/apps/web/env",
-              "/api/signup/settings"}
+ADMIN_ONLY = {"/api/apps", "/api/apps/box", "/api/apps/box/stack", "/api/apps/mail/env", "/api/apps/mail/stack",
+              "/api/apps/mc/env", "/api/apps/web/env", "/api/signup/settings"}
 
 
 @pytest.fixture
@@ -62,12 +62,14 @@ def planted(tmp_path, monkeypatch):
     csrf = {"X-CSRF-Token": admin.get("/api/session").json()["csrf"]}
     for body in ({"template": "custom", "id": "box", "options": {"image": "nginx:alpine", "web_port": 80,
                                                               "env": f"DB_PASSWORD={SECRET}8"}},
-                 {"template": "minecraft", "id": "mc", "options": {"eula": True}, "ports": {"game": 25565}}):
+                 {"template": "minecraft", "id": "mc", "options": {"eula": True}, "ports": {"game": 25565}},
+                 {"template": "mail", "id": "mail", "domain": "mail.example.com",
+                  "options": {"mail_domain": "example.com", "mailbox": "contact"}}):
         response = admin.post("/api/stacks", json=body, headers=csrf)
         assert response.status_code == 200, response.text
     stacks = app.state.stacks
-    generated = sorted(v for v in stacks.secret_values(db.get_app("mc")) if len(v) >= 12)
-    assert generated  # the RCON password
+    generated = sorted(v for name in ("mc", "mail") for v in stacks.secret_values(db.get_app(name)) if len(v) >= 12)
+    assert len(generated) >= 2  # the RCON password, the mailbox password
     generated.append(recovery_key.removeprefix("masbk1-"))
     return app, db, uid, rid, generated
 
@@ -91,7 +93,7 @@ def test_no_get_route_hands_a_secret_to_viewers_or_tokens(planted):
                "write token": (TestClient(app), tokens["write"])}
     service = admin.get("/api/services").json()["services"][0]["id"]
     values = {"app_id": "web", "site_id": "web", "release_id": str(rid), "service_id": service}
-    variants = [values, {**values, "app_id": "box", "site_id": "box"}, {**values, "app_id": "mc", "site_id": "mc"}]
+    variants = [values, *({**values, "app_id": name, "site_id": name} for name in ("box", "mc", "mail"))]
     leaks, admin_sees, called = [], set(), 0
     for route in app.routes:
         if "GET" not in getattr(route, "methods", set()) or not route.path.startswith("/api/"):
