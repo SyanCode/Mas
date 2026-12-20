@@ -967,28 +967,27 @@ class Deployer:
             if parent != inside and not parent.startswith(inside + os.sep):
                 raise DeployError(f"kept folder {d}: the repository makes it lead outside the release (a symlink?)")
             self.root_folders(root, PurePosixPath(d).parts[:-1])
-            real_kept, real_here = Path(self._r(kept)), Path(self._r(here))
+            real_kept = Path(self._r(kept))
             if real_kept.is_symlink():
                 raise DeployError(f"kept folder {d}: {kept} is a link, not a folder: check it")
-            if not real_kept.exists():
-                if real_here.is_dir() and not real_here.is_symlink():
-                    self.host.rename(here, kept)
-                    rlog.line(f"{d}: kept from now on, starting with what the repository has there")
-                else:
-                    self.host.makedirs(kept, 0o750)
-                    rlog.line(f"{d}: kept from now on (empty)")
+            first_time = not real_kept.exists()
+            # The release is the app user's, and its running processes (the live release) may change it meanwhile:
+            # the link is made through the folders' descriptors, never by path (mas.host.link_beneath). The link
+            # belongs to the app's user: nginx follows a link of the release only when it has the owner of its
+            # target (disable_symlinks if_not_owner). The repository's copy goes; the first time it is the start.
+            try:
+                done = self.host.link_beneath(rel, here, kept, self.host.user_ids(user),
+                                              keep_into=kept if first_time else None)
+            except OSError as exc:
+                raise DeployError(f"kept folder {d}: a folder on its way in the release is a link, or cannot be "
+                                  f"made ({exc.strerror or exc})") from exc
+            if done == "moved":
+                rlog.line(f"{d}: kept from now on, starting with what the repository has there")
+            elif first_time:
+                self.host.makedirs(kept, 0o750)
+                rlog.line(f"{d}: kept from now on (empty)")
             self._system(rlog, ["chown", "-h", f"{user}:{group}", self._r(kept)])
             self._system(rlog, ["chmod", "750", self._r(kept)])
-            if real_here.is_symlink() or real_here.is_file():
-                real_here.unlink()
-            elif real_here.is_dir():
-                self.host.remove(here)  # the repository's copy: the kept one wins
-            if not os.path.isdir(parent):
-                self.host.makedirs(str(PurePosixPath(here).parent))
-                self._system(rlog, ["chown", "-h", f"{user}:{user}", parent])
-            self.host.symlink_atomic(kept, here)
-            # nginx follows a link of the release only when it has the owner of its target (disable_symlinks)
-            self._system(rlog, ["chown", "-h", f"{user}:{user}", self._r(here)])
             rlog.line(f"{d} → {kept}")
             if app_type == ServiceType.PHP:  # PHP-FPM writes the uploads there
                 for problem in selinux.writable(self.host, self._r(kept)):

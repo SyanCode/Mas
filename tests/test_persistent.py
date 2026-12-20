@@ -34,6 +34,7 @@ def make(tmp_path):
     deployer = Deployer(host, config, db, lambda: None)
     ran = []
     deployer._system = lambda rlog, argv: ran.append(argv)
+    host.user_ids = lambda user: (65534, 65534) if os.geteuid() == 0 else None  # the app's user, here nobody
     db.create_app("web", name="web", repo="acme/web", branch="main", type="php", mode="managed")
     db.set_setting("persist:web", '["public/uploads", "data"]')
     return host, deployer, ran, app_paths(config, "web"), ReleaseLog(tmp_path / "r.log")
@@ -66,7 +67,8 @@ def test_uploads_survive_a_new_release(tmp_path):
     assert not host.real(f"{second}/public/uploads").is_dir() or os.path.islink(host.real(f"{second}/public/uploads"))
     assert os.readlink(host.real(f"{second}/public/uploads")) == f"{paths.base}/shared/public/uploads"
     # the link belongs to the app's user (nginx's disable_symlinks if_not_owner), so does the folder
-    assert ["chown", "-h", "mas-web:mas-web", str(host.real(f"{second}/public/uploads"))] in ran
+    if os.geteuid() == 0:
+        assert os.lstat(host.real(f"{second}/public/uploads")).st_uid == 65534
     assert any(a[:2] == ["chown", "-h"] and a[-1] == str(kept) for a in ran)
 
 
@@ -133,3 +135,26 @@ def test_app_variables_never_steer_a_root_process():
     assert argv[8:] == ["sh", "-c", "npm run build"]
     argv, root_env = as_user(["git", "status"], None, env, "/usr/bin")
     assert argv == ["git", "status"] and "LD_PRELOAD" not in root_env and root_env["PATH"] == "/usr/bin"
+
+
+def test_a_folder_swapped_for_a_link_during_the_deploy_sends_root_nowhere(tmp_path):
+    """The live release runs as the same user as the new one: it may swap public/ for a link to another folder
+    after Mas looked. Root's removal of the repository's copy and its link then go through the folders'
+    descriptors (O_NOFOLLOW): the other folder is untouched."""
+    host = Host(tmp_path / "root")
+    victim = tmp_path / "victim"
+    (victim / "uploads").mkdir(parents=True)
+    (victim / "uploads" / "precious").write_text("data")
+    rel = "/srv/rel"
+    host.makedirs(rel)
+    os.symlink(victim, host.real(f"{rel}/public"))  # swapped in after the check
+    with pytest.raises(OSError):
+        host.link_beneath(rel, f"{rel}/public/uploads", "/srv/shared/public/uploads")
+    assert (victim / "uploads" / "precious").read_text() == "data" and not (victim / "uploads").is_symlink()
+    # inside the repository's copy, a link to elsewhere is removed, never followed
+    os.unlink(host.real(f"{rel}/public"))
+    host.makedirs(f"{rel}/public/uploads")
+    os.symlink(victim, host.real(f"{rel}/public/uploads/escape"))
+    assert host.link_beneath(rel, f"{rel}/public/uploads", "/srv/shared/public/uploads") == "removed"
+    assert os.readlink(host.real(f"{rel}/public/uploads")) == "/srv/shared/public/uploads"
+    assert (victim / "uploads" / "precious").read_text() == "data"

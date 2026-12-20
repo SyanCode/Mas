@@ -1167,3 +1167,8 @@ Found by an internal review and fixed:
   - **nginx logs read as they grow** (site statistics, cluster traffic) open only a regular file with a single link,
     never through a symbolic link and never blocking: on Alpine, `/var/log/nginx` belongs to nginx's user, who could
     otherwise plant a link to another file or a FIFO that hangs Mas.
+  - **Kept folders linked through descriptors**: the new release belongs to the app's user, whose live release keeps
+    running during a deploy and could swap one of its folders for a link after Mas checked it. Removing the
+    repository's copy of a kept folder and making its link now go through each folder's descriptor (`O_NOFOLLOW`,
+    `rmtree` with `dir_fd`), from the release folder down (its parent `releases/` is root's): root never removes or
+    links anything outside the release.

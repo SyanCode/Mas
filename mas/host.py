@@ -412,6 +412,43 @@ class Host:
             os.close(dfd)
         return path.rsplit("/", 1)[0] + "/" + name
 
+    def link_beneath(self, base: str, path: str, target: str, owner: tuple[int, int] | None = None,
+                     keep_into: str | None = None) -> str:
+        """Make ``path`` (inside ``base``) a symbolic link to ``target``, following no link below ``base``: every
+        folder on the way is opened with O_NOFOLLOW, and what is there is removed through its folder's descriptor, so
+        a folder the app's user swaps for a link meanwhile cannot send root's removal or link elsewhere. A folder
+        there moves to ``keep_into`` when it is given, else it is removed with all it holds; a file or link is
+        removed. A missing last folder is made, ``owner``'s, as the link is. Returns "moved", "removed" or ""."""
+        parts = self._beneath(base, path)
+        try:
+            dfd = self._open_dirs(base, parts[:-1], create=False)
+        except FileNotFoundError:
+            dfd = self._open_dirs(base, parts[:-1], create=True)
+            if owner and parts[:-1]:
+                os.fchown(dfd, *owner)
+        name, done = parts[-1], ""
+        try:
+            try:
+                st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            except FileNotFoundError:
+                st = None
+            if st is not None and stat.S_ISDIR(st.st_mode):
+                if keep_into is not None:
+                    os.rename(name, self.real(keep_into), src_dir_fd=dfd)
+                    done = "moved"
+                else:
+                    shutil.rmtree(name, dir_fd=dfd)
+                    done = "removed"
+            elif st is not None:
+                os.unlink(name, dir_fd=dfd)
+                done = "removed"
+            os.symlink(target, name, dir_fd=dfd)
+            if owner:
+                os.chown(name, *owner, dir_fd=dfd, follow_symlinks=False)
+            return done
+        finally:
+            os.close(dfd)
+
     def symlink_beneath(self, base: str, path: str, last: bool = True) -> bool:
         """True when a component of ``path`` below ``base`` is a symlink (the last one too, unless ``last`` is
         False: a file that is a link is replaced, not followed, by write_beneath)."""
