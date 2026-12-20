@@ -245,7 +245,7 @@ def register(
     def gh_call(fn, *args):
         try:
             return fn(*args)
-        except GitHubError as exc:
+        except GitHubError:
             log.exception("GitHub API call failed")
             raise HTTPException(502, "GitHub API error") from None
 

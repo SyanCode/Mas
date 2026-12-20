@@ -69,7 +69,7 @@ def parse_env_example(text: str) -> tuple[list[EnvVar], list[str]]:
     found: dict[str, dict] = {}
     ignored: list[str] = []
     pending: list[str] = []
-    for raw in text.lstrip("﻿").splitlines():
+    for raw in text.lstrip("\ufeff").splitlines():
         line = raw.strip()
         if not line:
             pending = []

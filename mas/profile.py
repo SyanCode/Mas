@@ -14,8 +14,8 @@ import re
 
 NAME_MAX, NICK_MAX, BIO_MAX = 80, 32, 300
 AVATAR_MAX = 300 * 1024
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f‪-‮⁦-⁩]")  # no control or bidi-override characters
-NICK_RE = re.compile(r"^[\w][\w .'’-]*$", re.UNICODE)
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]")  # no control or bidi-override characters
+NICK_RE = re.compile(r"^[\w][\w .'\u2019-]*$", re.UNICODE)
 DATA_URL = re.compile(r"^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$")
 
 

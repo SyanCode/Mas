@@ -25,7 +25,7 @@ def test_text_fields_are_cleaned_and_limited():
     assert clean_profile({"display_name": "line\nbreak"}) == {"display_name": "line break"}  # one line
     assert clean_profile({"display_name": "  ", "nickname": ""}) == {"display_name": None, "nickname": None}
     for bad in ({"display_name": "x" * 81}, {"nickname": "<script>"}, {"nickname": "a" * 33}, {"bio": "x" * 301},
-                {"display_name": "evil‮txt"}, {"nickname": 5}):
+                {"display_name": "evil\u202etxt"}, {"nickname": 5}):
         with pytest.raises(ProfileError):
             clean_profile(bad)
 

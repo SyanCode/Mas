@@ -1125,3 +1125,6 @@ Found by an internal review and fixed:
   - **One app per domain**: creating an app or changing its domain is refused at once when another app of Mas
     already answers to that name or to the www alias it would take, instead of failing at the next deploy after a
     build (or two apps waiting for the same name, the first deployed taking the other's visitors).
+  - **No hidden characters in the sources**: a test refuses any invisible or text-direction character written as
+    such in the code (a line that reads differently from what runs, the "Trojan Source" trick); the few the code
+    needs are written as `\u` escapes.
