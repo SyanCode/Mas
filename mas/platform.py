@@ -61,8 +61,8 @@ def family_of(os_release: dict[str, str]) -> str:
 
 
 def detect_init(host) -> str:
-    """"systemd", "openrc" or "unknown". systemd wins when both look present (its runtime folder only exists when it
-    is PID 1)."""
+    """"systemd", "openrc", "sysvinit" or "unknown". systemd wins when both look present (its runtime folder only
+    exists when it is PID 1)."""
     if host.is_dir("/run/systemd/system"):
         return "systemd"
     if host.exists("/run/openrc") or host.exists("/sbin/openrc-run") or host.exists("/sbin/openrc"):
@@ -72,6 +72,9 @@ def detect_init(host) -> str:
         return "systemd"
     if comm in ("init", "openrc-init") and host.exists("/etc/init.d") and host.exists("/sbin/rc-service"):
         return "openrc"
+    # sysvinit (Devuan, Debian without systemd): init is PID 1, services are /etc/init.d scripts run by `service`
+    if comm == "init" and host.is_dir("/etc/init.d") and (host.exists("/usr/sbin/service") or host.exists("/sbin/service")):
+        return "sysvinit"
     return "unknown"
 
 
@@ -123,6 +126,7 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
       ``compose``).
     - Without systemd as PID 1 (OpenRC, sysvinit as on Devuan, runit, a container), ``systemd-run … cmd`` runs ``cmd``
       itself: systemd-run cannot work there, and there is no sandbox of mas.service to leave.
+    - On sysvinit, the same verbs become ``service <name> <verb>`` and ``update-rc.d``.
     - On OpenRC, ``systemctl start|stop|restart|reload|status|is-active|enable|disable <unit>`` becomes the matching
       ``rc-service`` / ``rc-update`` command, and ``systemctl daemon-reload`` a no-op (``true``). Anything else is
       left as is: it fails as it would without systemd, which the caller already handles.
@@ -134,6 +138,8 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
         return ["podman", *argv[1:]]
     if head == "systemd-run" and init != "systemd":
         return _without_systemd_run(argv)
+    if head == "systemctl" and init == "sysvinit":
+        return _sysvinit(argv)
     if head != "systemctl" or init != "openrc":
         return argv
     args = [a for a in argv[1:] if not a.startswith("-")]
@@ -157,6 +163,31 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
         return ["rc-update", "add", name, "default"]
     if verb == "disable":
         return ["rc-update", "del", name, "default"]
+    return argv
+
+
+def _sysvinit(argv: list[str]) -> list[str]:
+    """``systemctl`` for the services of a sysvinit server (Devuan): ``service`` and ``update-rc.d``. Anything else is
+    left as is (it fails, as without systemd)."""
+    args = [a for a in argv[1:] if not a.startswith("-")]
+    if not args:
+        return argv
+    verb, units = args[0], args[1:]
+    if verb == "daemon-reload":
+        return ["true"]
+    if len(units) != 1:
+        return argv
+    name = _rc_name(units[0])
+    if name is None:
+        return argv
+    if verb in ("start", "stop", "restart", "reload", "status"):
+        return ["service", name, verb]
+    if verb == "is-active":  # the init scripts of Debian exit 0 from status only when the service runs (LSB)
+        return ["service", name, "status"]
+    if verb == "enable":
+        return ["update-rc.d", name, "defaults"]
+    if verb == "disable":
+        return ["update-rc.d", name, "disable"]
     return argv
 
 

@@ -1970,6 +1970,10 @@ class Deployer:
             if served != inside and not served.startswith(inside + os.sep):
                 raise DeployError(f"the folder to serve ({app['root_dir']}) leads outside the release (a symlink?)")
 
+        if app_type in PROXY_TYPES and self.host.init_system not in ("systemd", "openrc"):
+            # sysvinit (Devuan) or runit: nothing would keep the app's process running or restart it after a crash
+            raise DeployError(f"this server runs {self.host.init_system} as init: an app with its own process needs "
+                              "systemd or OpenRC to keep it running (static sites and PHP work here)")
         rlog.step(f"Switching current → {PurePosixPath(rel).name}")
         self.host.symlink_atomic(rel, paths.current)
         handed: list[dict] | None = None

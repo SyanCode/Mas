@@ -472,7 +472,7 @@ class Host:
 
     @property
     def init_system(self) -> str:
-        """"systemd", "openrc" or "unknown" (mas.platform.detect_init), found once."""
+        """"systemd", "openrc", "sysvinit" or "unknown" (mas.platform.detect_init), found once."""
         if getattr(self, "_init", None) is None:
             from mas.platform import detect_init
             self._init = detect_init(self)

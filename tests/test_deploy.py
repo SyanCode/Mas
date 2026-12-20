@@ -1774,3 +1774,16 @@ def test_a_domain_of_another_app_is_refused_at_once(api):
     assert r.status_code == 409 and "shop" in r.json()["detail"]
     assert db.get_app("blog")["domain"] == "blog.example.com"
     assert client.patch("/api/apps/blog", json={"domain": "news.example.com"}, headers=h).status_code == 200
+
+
+def test_sysvinit_refuses_an_app_process_before_switching(env):
+    """Devuan (sysvinit): nothing would keep a Node app running, so the deploy stops with a clear reason, before
+    the live release changes."""
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host._init = "sysvinit"
+    rid, ok = deploy_once(env, SHA1)
+    assert not ok
+    error = db.get_release(rid)["error"]
+    assert "sysvinit" in error and "systemd or OpenRC" in error
+    assert not host.exists("/srv/mas/apps/web/current")
+    assert not host.exists("/etc/systemd/system/mas-app-web.service")

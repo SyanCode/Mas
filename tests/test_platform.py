@@ -426,3 +426,27 @@ def test_a_timer_file_without_systemd_running_renews_nothing(tmp_path):
     assert timer(FixtureHost(tmp_path)) is None  # no /run/systemd/system: systemd is not PID 1
     (root / "run/systemd/system").mkdir(parents=True)
     assert timer(FixtureHost(tmp_path)) == "certbot.timer"
+
+
+def test_sysvinit_services_are_run_with_service(tmp_path):
+    """Devuan: init is PID 1 and services are /etc/init.d scripts; nginx is reloaded with `service`."""
+    from mas.host import FixtureHost
+    from mas.platform import detect_init
+    root = tmp_path / "root"
+    for rel in ("proc/1", "etc/init.d", "usr/sbin"):
+        (root / rel).mkdir(parents=True, exist_ok=True)
+    (root / "proc/1/comm").write_text("init\n")
+    assert detect_init(FixtureHost(tmp_path)) == "unknown"  # no `service`: not a sysvinit server Mas knows
+    (root / "usr/sbin/service").write_text("")
+    assert detect_init(FixtureHost(tmp_path)) == "sysvinit"
+    (root / "sbin").mkdir()
+    (root / "sbin/rc-service").write_text("")
+    assert detect_init(FixtureHost(tmp_path)) == "openrc"  # OpenRC on Devuan uses init as PID 1 too
+    w = which_only("service")
+    assert translate_argv(["systemctl", "reload", "nginx"], "sysvinit", w) == ["service", "nginx", "reload"]
+    assert translate_argv(["systemctl", "is-active", "--quiet", "php8.2-fpm.service"], "sysvinit", w) == \
+        ["service", "php8.2-fpm", "status"]
+    assert translate_argv(["systemctl", "enable", "nginx"], "sysvinit", w) == ["update-rc.d", "nginx", "defaults"]
+    assert translate_argv(["systemctl", "daemon-reload"], "sysvinit", w) == ["true"]
+    assert translate_argv(["systemctl", "reload", "-x"], "sysvinit", w) == ["systemctl", "reload", "-x"]
+    assert translate_argv(["systemd-run", "--wait", "--pipe", "certbot", "renew"], "sysvinit", w) == ["certbot", "renew"]
