@@ -63,14 +63,16 @@ def get_logs(host: Host, svc: Service, lines: int = 200) -> list[LogSource]:
             sources += _files(host, svc.log_paths, lines)
         return sources
 
-    if svc.manager == Manager.OPENRC:
+    if svc.manager in (Manager.OPENRC, Manager.SYSVINIT):
         if svc.log_paths:
             return _files(host, svc.log_paths, lines)
-        # No log file of its own: the lines of the system log that name the service.
-        content = host.tail("/var/log/messages", MAX_LINES * 5) or []
+        # No log file of its own: the lines of the system log that name the service (syslog on Devuan).
+        system_log = next((p for p in ("/var/log/messages", "/var/log/syslog", "/var/log/daemon.log")
+                           if host.is_file(p)), "/var/log/messages")
+        content = host.tail(system_log, MAX_LINES * 5) or []
         name = svc.unit or svc.name
         matched = [line for line in content if name in line][-lines:]
-        return [LogSource(f"/var/log/messages ({name})", matched, None if content else "no log file found")]
+        return [LogSource(f"{system_log} ({name})", matched, None if content else "no log file found")]
 
     if svc.manager == Manager.PM2:
         user = next((u for u in load_users(host).values() if u.name == svc.user), None)

@@ -28,6 +28,7 @@ from mas.collectors import (
     processes,
     proxies,
     systemd,
+    sysvinit,
     webservers,
 )
 from mas.collectors.docker import Container
@@ -97,6 +98,8 @@ class Correlator:
         self.apps = apps
         self.containers = containers
         self.rc_services = {r.name: r for r in rc_services or []}
+        # sysvinit sets no cgroup: a process belongs to the service whose pid file names it or one of its parents
+        self.rc_by_pid = {r.main_pid: r for r in self.rc_services.values() if r.init == "sysvinit" and r.main_pid}
 
         self.by_port: dict[int, ListeningSocket] = {}
         for s in sockets:
@@ -152,7 +155,7 @@ class Correlator:
         proc = proc or self.procs.get(r.main_pid)
         path = r.working_directory or (proc.cwd if proc else None)
         return Backend(
-            key=f"openrc:{r.name}", manager=Manager.OPENRC, name=r.name,
+            key=f"{r.init}:{r.name}", manager=Manager.SYSVINIT if r.init == "sysvinit" else Manager.OPENRC, name=r.name,
             status=Status.RUNNING if r.state == "started" else Status.ERRORED,
             pid=r.main_pid or (proc.pid if proc else None), path=None if path == "/" else path,
             user=r.user or (proc.user if proc else None), unit=r.name,
@@ -173,6 +176,11 @@ class Correlator:
             app = next((a for a in self.apps if a.name == proc.pm2_app and a.user == proc.user), None)
             if app:
                 return self._from_pm2(app, proc)
+        owner = next((self.rc_by_pid[p.pid] for p in chain if p.pid in self.rc_by_pid), None)
+        if owner is not None:
+            backend = self._from_openrc(owner, proc)
+            backend.port = port
+            return backend
         if proc.openrc_service and proc.openrc_service in self.rc_services:
             backend = self._from_openrc(self.rc_services[proc.openrc_service], proc)
             backend.port = port
@@ -427,7 +435,7 @@ def scan(
         units=safe("systemd", systemd.collect),
         apps=safe("pm2", pm2.collect, users),
         containers=safe("docker", docker.collect),
-        rc_services=safe("openrc", openrc.collect),
+        rc_services=safe("openrc", openrc.collect) + safe("sysvinit", sysvinit.collect),
     )
     services = correlator.run()
     for svc in services:

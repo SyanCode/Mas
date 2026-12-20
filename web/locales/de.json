@@ -2516,5 +2516,8 @@
   "See and fix": "Ansehen und beheben",
   "Done.": "Erledigt.",
   "The fix did not work.": "Die Korrektur hat nicht funktioniert.",
-  "Mas applies this fix on that server, after checking there that the problem is still present.": "Mas wendet diese Korrektur auf diesem Server an, nachdem dort geprüft wurde, dass das Problem noch besteht."
+  "Mas applies this fix on that server, after checking there that the problem is still present.": "Mas wendet diese Korrektur auf diesem Server an, nachdem dort geprüft wurde, dass das Problem noch besteht.",
+  "No supported init system found (systemd, OpenRC or sysvinit).": "Kein unterstütztes Init-System gefunden (systemd, OpenRC oder sysvinit).",
+  "Deploying apps needs systemd, OpenRC or sysvinit. Discovery and health checks work.": "Apps bereitzustellen erfordert systemd, OpenRC oder sysvinit. Erkennung und Zustandsprüfungen funktionieren.",
+  "Apps from GitHub and GitLab run from init scripts that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.": "Apps aus GitHub und GitLab laufen über Init-Skripte, die sie nach einem Absturz neu starten, als eigener Benutzer, ohne die Sandbox von systemd und ohne Speicherlimit."
 }

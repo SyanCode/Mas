@@ -24,6 +24,7 @@ class Manager(str, Enum):
     PHP_FPM = "php-fpm"
     SYSTEMD = "systemd"
     OPENRC = "openrc"  # a service of OpenRC (Alpine, Gentoo), driven with rc-service
+    SYSVINIT = "sysvinit"  # an /etc/init.d service on sysvinit (Devuan), driven with service / update-rc.d
     PM2 = "pm2"
     DOCKER = "docker"
     UNKNOWN = "unknown"

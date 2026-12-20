@@ -482,3 +482,60 @@ def test_enable_and_disable_now_start_and_stop_without_systemd(tmp_path):
                                             "rc-update add b default", "rc-service b start"]
     # a name that is not a plain service name is never translated
     assert translate_argv(["systemctl", "enable", "--now", "a;reboot"], "openrc", w)[0] == "systemctl"
+
+
+# -- sysvinit services (Devuan) --------------------------------------------------------------------------------
+
+
+def _devuan_app(tmp_path):
+    """A fixture server on sysvinit running an app Mas deployed: its loop (pid 7000) and its node process on 7100."""
+    from mas import templates
+    dest = server.build(tmp_path / "srv")
+    root = dest / "root"
+    server._proc(root, 7000, name="sh", argv=["/bin/sh", "-c", "while :; do …; done", "mas-supervise:mas-app-demo"],
+                 cwd="/srv/mas/apps/demo/current", uid=998)
+    server._proc(root, 7001, name="node", argv=["node", "server.js"], cwd="/srv/mas/apps/demo/current", uid=998,
+                 ppid=7000)
+    ss = dest / "commands" / "ss-tcp.txt"
+    ss.write_text(ss.read_text() + 'LISTEN 0 511 127.0.0.1:7100 0.0.0.0:* users:(("node",pid=7001,fd=20))\n')
+    host = FixtureHost(dest)
+    host._init = "sysvinit"
+    host.write_text("/etc/init.d/mas-app-demo", templates.sysv_unit(
+        "mas-app-demo", "demo", "acme/demo", "mas-demo", "/srv/mas/apps/demo/current", "/etc/mas/apps/demo.env.sh",
+        7100, "/usr/bin:/bin", "node server.js", "/var/log/mas/mas-app-demo.log"), mode=0o755)
+    host.write_text("/run/mas-app-demo.pid", "7000\n")
+    host.write_text("/var/log/mas/mas-app-demo.log", "listening on 7100\n")
+    host.write_text("/etc/init.d/cron", "#!/bin/sh\n")
+    host.write_text("/run/cron.pid", "700\n")  # an OS service: never listed
+    host.write_text("/etc/init.d/stale", "#!/bin/sh\n")
+    host.write_text("/run/stale.pid", "999999\n")  # no such process: stopped
+    return host
+
+
+def test_sysvinit_services_are_found_and_driven_with_service(tmp_path):
+    """Devuan: an app Mas deployed is a service of its own (logs, restart, at boot), not an unknown process."""
+    from mas.collectors import sysvinit
+    from mas.logs import get_logs
+    host = _devuan_app(tmp_path)
+    found = {s.name: s for s in sysvinit.collect(ScanContext(host))}
+    assert set(found) == {"mas-app-demo"}
+    demo = found["mas-app-demo"]
+    assert (demo.main_pid, demo.user, demo.working_directory) == (7000, "mas-demo", "/srv/mas/apps/demo/current")
+    assert demo.log_paths == ["/var/log/mas/mas-app-demo.log"] and demo.description == "Mas app demo"
+
+    services = scan(host, Config()).services
+    svc = next(s for s in services if s.unit == "mas-app-demo")
+    assert svc.manager == Manager.SYSVINIT and svc.user == "mas-demo"
+    assert not [s for s in services if s.manager == Manager.UNKNOWN and s.name == "node"]
+    assert {"start", "stop", "restart", "enable", "disable"} <= set(available_actions(svc))
+    assert host._argv(_command(host, svc, "restart")) == ["service", "mas-app-demo", "restart"]
+    assert host._argv(_command(host, svc, "enable"))[:2] == ["sh", "-c"]
+    assert [s.lines for s in get_logs(host, svc)] == [["listening on 7100"]]
+    bad = Service(id="x", name="x", manager=Manager.SYSVINIT, unit="-x;reboot")
+    with pytest.raises(Exception):
+        _command(host, bad, "start")
+
+
+def test_sysvinit_collector_does_nothing_elsewhere(host):
+    from mas.collectors import sysvinit
+    assert sysvinit.collect(ScanContext(host)) == []
