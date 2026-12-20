@@ -64,3 +64,39 @@ def test_cli_creates_a_viewer_and_refuses_unknown_roles(tmp_path):
     bad = run.invoke(app, [*base, "user", "create", "mallory", "--role", "editor", "--no-2fa"],
                      input=f"{PASSWORD}\n{PASSWORD}\n")
     assert bad.exit_code != 0 and Database(tmp_path / "mas.db").get_user("mallory") is None
+
+
+def test_service_logs_never_show_a_secret_to_a_viewer_or_a_token(env):  # noqa: F811
+    from mas.envcrypt import encrypt_env, load_fernet
+
+    client, db, uid, host = env
+    deployer = client.app.state.deployer
+    fernet = load_fernet(host, deployer.config.secret_key_path)
+    db.create_app("shop", name="Shop", repo="acme/shop", branch="main", type="node", port=7300, mode="managed",
+                  env=encrypt_env(fernet, {"STRIPE_KEY": "sk_live_abcdef123456", "MODE": "production"}))
+    printed = "2026-12-20T03:00:00 api[1]: starting with sk_live_abcdef123456 in production, DB_PASSWORD=hunter2hunter2"
+    host._commands = {"journalctl *": {"output": printed}, **host._commands}
+    login(client)
+    admin = client.get("/api/services/api.example.com/logs").json()
+    assert "sk_live_abcdef123456" in str(admin)  # the administrator reads them as they are
+    client.cookies.clear()
+
+    other, _ = viewer_client(client, db)
+    plain = auth.new_api_token()
+    db.create_api_token("ro", auth.hash_token(plain), uid, "read", None)
+    token = TestClient(client.app, headers={"Authorization": f"Bearer {plain}"})
+    for who in (other, token):
+        text = str(who.get("/api/services/api.example.com/logs").json())
+        assert "sk_live_abcdef123456" not in text and "hunter2hunter2" not in text, text
+        assert "production" in text  # plain words stay readable
+
+
+def test_a_viewer_or_a_token_sees_no_editor_account(env):  # noqa: F811
+    client, db, uid, _ = env
+    db.create_app("shop", name="Shop", repo="acme/shop", branch="main", type="static", domain="shop.example.com")
+    db.create_user("ed", auth.hash_password(PASSWORD), role="editor")
+    login(client)
+    assert any(e["username"] == "ed" for e in client.get("/api/apps/shop/cms").json()["editors"])
+    client.cookies.clear()
+    other, _ = viewer_client(client, db)
+    assert other.get("/api/apps/shop/cms").json()["editors"] == []

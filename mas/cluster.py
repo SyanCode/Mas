@@ -468,7 +468,9 @@ class Cluster:
         self.db.delete_cluster_server(server_id)
         return notes
 
-    def overview(self) -> dict:
+    def overview(self, record: bool = True) -> dict:
+        """``record``: a server that says its address changed is written down (an administrator's look; a
+        read-only one only shows it)."""
         servers = self.db.list_cluster_servers()
 
         def probe(server: dict) -> dict:
@@ -481,7 +483,7 @@ class Cluster:
             try:
                 out["info"] = self.self_info(server, timeout=6)
                 out["latency_ms"] = round((time.monotonic() - started) * 1000)
-                if out["info"].get("address") and out["info"]["address"] != server["address"]:
+                if record and out["info"].get("address") and out["info"]["address"] != server["address"]:
                     moved = peer_address(out["info"]["address"])
                     taken = {self.address()} | {s["address"] for s in servers if s["id"] != server["id"]}
                     if moved in taken:  # its copies' traffic would go to this server or another one

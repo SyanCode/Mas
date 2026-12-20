@@ -86,8 +86,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
         # -- the Servers page ---------------------------------------------------------
 
         @app.get("/api/cluster")
-        async def overview(_=Depends(current_session)) -> dict:
-            return await asyncio.to_thread(cluster.overview)
+        async def overview(s=Depends(current_session)) -> dict:
+            return await asyncio.to_thread(cluster.overview, s.role == "admin" and s.token_id is None)
 
         @app.get("/api/cluster/traffic")
         async def traffic(_=Depends(current_session)) -> dict:

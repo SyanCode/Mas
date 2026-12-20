@@ -39,6 +39,8 @@ from mas.github import GitHubApp
 from mas.cms import CmsError, CmsManager
 from mas.restartall import RestartAll, RestartError
 from mas import cookies as cookies_mod
+from mas import redact as redact_mod
+from mas import stacks as stacks_mod
 from mas import csp as csp_mod
 from mas.compliance import Compliance
 from mas import profile as profile_mod
@@ -720,7 +722,8 @@ def create_app(
             raise HTTPException(401, "invalid API token")
         if not auth.token_ip_allowed(ip, row["ips"]):
             raise HTTPException(403, f"this API token cannot be used from {ip}")
-        if not auth.api_token_allowed(request.url.path):
+        # the path the router uses (decoded, whole): request.url.path is cut at a %3F or %23 in it
+        if not auth.api_token_allowed(request.scope["path"]):
             raise HTTPException(403, "not available with an API token")
         if row["scope"] not in ("write", "create") and request.method not in SAFE_METHODS:
             raise HTTPException(403, "read-only API token")
@@ -730,7 +733,7 @@ def create_app(
                 limited = tuple(json.loads(row["apps"]))
             except ValueError:
                 limited = ()  # unreadable: nothing rather than everything
-            if not auth.token_app_allowed(request.url.path, request.method, list(limited)):
+            if not auth.token_app_allowed(request.scope["path"], request.method, list(limited)):
                 raise HTTPException(403, f"this API token is limited to: {', '.join(limited) or 'nothing'}")
         return SessionInfo(f"token:{row['id']}", row["user_id"], f"{row['username']} (token {row['name']})",
                            "", bool(row["totp_enabled"]), row["role"], scope=row["scope"], token_id=row["id"],
@@ -741,7 +744,7 @@ def create_app(
         session = any_session(request)
         if session.role == "admin":
             return session
-        if session.role == VIEWER_ROLE and auth.api_token_allowed(request.url.path):
+        if session.role == VIEWER_ROLE and auth.api_token_allowed(request.scope["path"]):
             if request.method in SAFE_METHODS:
                 return session
             raise HTTPException(403, "read-only account")  # sees everything, changes nothing
@@ -1008,10 +1011,30 @@ def create_app(
 
     @app.get("/api/services/{service_id}/logs")
     async def service_logs(service_id: str, lines: int = Query(200, ge=1, le=2000),
-                           _: SessionInfo = Depends(current_session)) -> dict:
+                           s: SessionInfo = Depends(current_session)) -> dict:
         svc = find_service(service_id)
         sources = await asyncio.to_thread(get_logs, host, svc, lines)
-        return {"sources": [s.as_dict() for s in sources]}
+        if s.role != "admin" or s.token_id is not None:
+            # Read-only accounts and API tokens never see the variables: a container or an app that prints its
+            # environment (or a database that logs the password it received) would show them here. Every app's and
+            # service's values are hidden, not only this one's, and anything shaped like a secret.
+            hidden = await asyncio.to_thread(_all_secret_values)
+            for source in sources:
+                source.lines = [redact_mod.hide_log(stacks_mod.redact(line, hidden)) for line in source.lines]
+        return {"sources": [src.as_dict() for src in sources]}
+
+    def _all_secret_values() -> set[str]:
+        from mas.deploy import secret_values
+        values: set[str] = set()
+        for one in db.list_apps():
+            try:
+                if one.get("mode") == "stack":
+                    values |= stacks.secret_values(one)
+                elif one.get("env"):
+                    values |= secret_values(deployer.app_env(one))
+            except Exception:  # noqa: BLE001 - an app whose variables cannot be read hides nothing more
+                continue
+        return values
 
     @app.get("/api/services/{service_id}/runtime")
     async def service_runtime(service_id: str, _: SessionInfo = Depends(current_session)) -> dict:

@@ -1085,3 +1085,8 @@ Found by an internal review and fixed:
     when it lacks the archive's size plus 1 GB; build caches in an app's home over 1 GB are emptied by the app's
     own user; the dashboard vhost, `mas.service`, the OpenRC script and the logrotate file are written to a
     temporary file then renamed.
+  - **What read-only accounts and API tokens see**: the logs of any detected service (a container, a systemd unit)
+    hide the variables of every app and ready-made service and anything shaped like a secret, `NAME=value` in the
+    middle of a line included; the list of CMS editor accounts of a site is the administrators' only; looking at
+    the Servers page never writes a peer's new address (an administrator's look does); the token and read-only
+    checks use the path the router uses, never one cut at an encoded `?` or `#`.

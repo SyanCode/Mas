@@ -278,10 +278,12 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         return {"ok": True}
 
     @app.get("/api/apps/{app_id}/cms")
-    async def app_cms(app_id: str, _=Depends(current_session)) -> dict:
+    async def app_cms(app_id: str, s=Depends(current_session)) -> dict:
         if db.get_app(app_id) is None:
             raise HTTPException(404, f"unknown app {app_id}")
         check = await asyncio.to_thread(manager.check, app_id)
+        if s.role != "admin" or s.token_id is not None:
+            return {**check, "editors": []}  # the server's accounts are the administrators' to see (as /api/users)
         allowed = set(db.app_editors(app_id))
         editors = [{"id": u["id"], "username": u["username"], "allowed": u["id"] in allowed,
                     "perms": db.site_perms(u["id"], u["role"], app_id) or []}

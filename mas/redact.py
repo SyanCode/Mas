@@ -44,6 +44,16 @@ def hide(text: str) -> str:
     return _ENV.sub(lambda m: m.group(1) + (m.group(2) if _harmless(m.group(2)) else MARKER), text)
 
 
+# NAME=value anywhere in a line (a log line: "connecting with DB_PASSWORD=x to …"), not only at its start
+_INLINE = re.compile(r"(\b" + _NAME + r"\s*=\s*)([^\s\"',;&\[*]{4,})", re.I)
+
+
+def hide_log(text: str) -> str:
+    """``hide``, plus NAME=value pairs in the middle of a line: for logs shown to who never sees the variables."""
+    text = hide(text)
+    return _INLINE.sub(lambda m: m.group(1) + (m.group(2) if _harmless(m.group(2)) else MARKER), text)
+
+
 def _harmless(value: str) -> bool:
     """A value that is clearly not a secret: a reference to a variable, a placeholder, words of a page."""
     v = value.strip()
