@@ -73,6 +73,7 @@ def test_unknown_expired_and_revoked(env):
     ("put", "/api/resources/auto"),  # the economy mode changes every app: an administrator signed in only
     ("post", "/api/self-backup/remote/verify"), ("post", "/api/self-backup/remote/key"),  # downloads; the key
     ("get", "/api/self-backup/remote"),
+    ("put", "/api/audit-syslog"),  # the copy of the audit log off the database: a person, signed in
     ("put", "/api/deploy-watch"),  # turning off the automatic rollback: a person, signed in
     ("post", "/api/apps/x/supabase"), ("post", "/api/apps/x/database/import"),  # Supabase keys; superuser import
     ("put", "/api/apps/x/database/mode"), ("put", "/api/apps/x/database/service-key"),  # full rights
@@ -637,3 +638,37 @@ def test_the_audit_log_can_also_go_to_the_system_log(tmp_path, monkeypatch):
     db.audit("admin", "login", True)  # the action is still recorded
     assert db.history(limit=1)[0]["action"] == "login"
     assert Config().audit_syslog is False
+
+
+def test_the_copy_to_the_system_log_is_turned_on_and_off_by_a_person(env, monkeypatch):
+    import json as json_
+    import syslog
+    client, db, uid = env
+    sent = []
+    monkeypatch.setattr(syslog, "openlog", lambda *a: None)
+    monkeypatch.setattr(syslog, "syslog", lambda level, text: sent.append(json_.loads(text)))
+    assert client.put("/api/audit-syslog", json={"enabled": False}, headers=make(db, uid, "create")).status_code == 403
+    csrf = client.post("/api/login", json={"username": "admin", "password": "correct horse battery"}).json()["csrf"]
+    h = {"X-CSRF-Token": csrf}
+    assert client.get("/api/audit-syslog").json() == {"enabled": False, "locked": False}
+    assert sent == []
+    assert client.put("/api/audit-syslog", json={"enabled": True}, headers=h).json()["enabled"] is True
+    assert sent[-1]["action"] == "audit-syslog" and sent[-1]["detail"] == "on"
+    db.audit("admin", "deploy", True, service_id="shop")
+    assert sent[-1]["action"] == "deploy"
+    assert client.put("/api/audit-syslog", json={"enabled": False}, headers=h).json()["enabled"] is False
+    assert sent[-1]["detail"] == "off"  # said there before it stops
+    count = len(sent)
+    db.audit("admin", "deploy", True)
+    assert len(sent) == count
+
+
+def test_the_configuration_keeps_the_copy_to_the_system_log_on(tmp_path):
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    db = Database(tmp_path / "mas.db")
+    db.create_user("admin", auth.hash_password("correct horse battery"))
+    client = TestClient(create_app(host, Config(cookie_secure=False, audit_syslog=True), db, background=False))
+    csrf = client.post("/api/login", json={"username": "admin", "password": "correct horse battery"}).json()["csrf"]
+    assert client.get("/api/audit-syslog").json() == {"enabled": True, "locked": True}
+    r = client.put("/api/audit-syslog", json={"enabled": False}, headers={"X-CSRF-Token": csrf})
+    assert r.status_code == 409 and "config.toml" in r.json()["detail"]

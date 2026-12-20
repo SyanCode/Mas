@@ -12,6 +12,7 @@ import json
 import syslog
 
 IDENT = "mas-audit"
+SETTING = "audit:syslog"  # "1": turned on from the dashboard (the configuration can turn it on for good)
 MAX_DETAIL = 1000
 
 _opened = False
@@ -28,6 +29,19 @@ def message(actor: str, action: str, ok: bool, service_id: str | None, command: 
     if detail:
         entry["detail"] = detail[:MAX_DETAIL]
     return json.dumps(entry, ensure_ascii=True, separators=(",", ":"))
+
+
+def enabled(db, config) -> bool:
+    return bool(getattr(config, "audit_syslog", False)) or db.get_setting(SETTING) == "1"
+
+
+def attach(db, config) -> None:
+    """Each audit line of ``db`` sent to the system log while it is on (read at each line: a change in the dashboard
+    applies at once, in the CLI too)."""
+    def sink(actor, action, ok, service_id=None, command=None, detail=None) -> None:
+        if enabled(db, config):
+            send(actor, action, ok, service_id, command, detail)
+    db.audit_sink = sink
 
 
 def send(actor: str, action: str, ok: bool, service_id: str | None = None, command: str | None = None,

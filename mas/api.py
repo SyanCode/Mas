@@ -46,7 +46,7 @@ from mas import csp as csp_mod
 from mas.compliance import Compliance
 from mas import profile as profile_mod
 from mas.autopilot import Autopilot
-from mas import logrotation, renewal, selfbackup
+from mas import auditsyslog, logrotation, renewal, selfbackup
 from mas.envcrypt import EnvError
 from mas.offsite import Offsite, OffsiteError
 from mas import webauthn
@@ -238,9 +238,8 @@ def create_app(
     host = host or Host()
     config = config or load_config(host)
     db = db or Database(config.db_path)
-    if config.audit_syslog:  # each audit line also in the system log, which can forward it off the server
-        from mas import auditsyslog
-        db.audit_sink = auditsyslog.send
+    if db.audit_sink is None:  # each audit line also in the system log when asked (mas.auditsyslog)
+        auditsyslog.attach(db, config)
     scanner = Scanner(host, config, db)
     # evict: a flood of fresh addresses makes room by forgetting the oldest ones, never shuts the door on everyone
     # (the administrator included); the network limit below still bounds a flood from one provider block.
@@ -1710,6 +1709,23 @@ def create_app(
     # -- dashboard ---------------------------------------------------------
 
     # -- updating Mas from the dashboard -----------------------------------
+
+    @app.get("/api/audit-syslog")
+    def audit_syslog_get(_=Depends(current_session)) -> dict:
+        return {"enabled": auditsyslog.enabled(db, config), "locked": bool(config.audit_syslog)}
+
+    @app.put("/api/audit-syslog")
+    def audit_syslog_put(body: dict, s=Depends(current_session)) -> dict:
+        on = bool(body.get("enabled"))
+        if not on and config.audit_syslog:
+            raise HTTPException(409, "turned on in /etc/mas/config.toml (audit_syslog = true): only there can it go off")
+        if on:
+            db.set_setting(auditsyslog.SETTING, "1")
+            db.audit(s.username, "audit-syslog", True, detail="on")
+        else:  # said in the system log before it stops: whoever reads it there knows why the lines stop
+            db.audit(s.username, "audit-syslog", True, detail="off")
+            db.set_setting(auditsyslog.SETTING, None)
+        return audit_syslog_get(s)
 
     @app.get("/api/update")
     def update_status(force: bool = Query(False), _=Depends(current_session)) -> dict:

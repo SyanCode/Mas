@@ -2523,5 +2523,9 @@
   "Apps from GitHub and GitLab run as runit services that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.": "Las apps de GitHub y GitLab se ejecutan como servicios runit que las reinician tras un fallo, con su propio usuario, sin el aislamiento de systemd ni límite de memoria.",
   "No supported init system found (systemd, OpenRC, runit, dinit or sysvinit).": "No se encontró ningún sistema de inicio compatible (systemd, OpenRC, runit, dinit o sysvinit).",
   "Deploying apps needs systemd, OpenRC, runit, dinit or sysvinit. Discovery and health checks work.": "Desplegar apps requiere systemd, OpenRC, runit, dinit o sysvinit. El descubrimiento y las comprobaciones de salud funcionan.",
-  "Apps from GitHub and GitLab run as dinit services that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.": "Las apps de GitHub y GitLab se ejecutan como servicios dinit que las reinician tras un fallo, con su propio usuario, sin el aislamiento de systemd ni límite de memoria."
+  "Apps from GitHub and GitLab run as dinit services that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.": "Las apps de GitHub y GitLab se ejecutan como servicios dinit que las reinician tras un fallo, con su propio usuario, sin el aislamiento de systemd ni límite de memoria.",
+  "Audit log in the system log": "Registro de auditoría en el registro del sistema",
+  "Each line of the audit log is also written to the system log (journalctl -t mas-audit). Forwarded off the server by rsyslog or journald, it can no longer be changed by someone who takes over this server.": "Cada línea del registro de auditoría también se escribe en el registro del sistema (journalctl -t mas-audit). Enviada fuera del servidor por rsyslog o journald, ya no puede modificarla quien tome el control de este servidor.",
+  "Copy the audit log to the system log": "Copiar el registro de auditoría al registro del sistema",
+  "Turned on in /etc/mas/config.toml: it can only be turned off there.": "Activado en /etc/mas/config.toml: solo puede desactivarse allí."
 }

@@ -959,6 +959,37 @@ function DeployWatchCard() {
   );
 }
 
+function AuditSyslogCard() {
+  const t = useT();
+  const [state, setState] = useState<{ enabled: boolean; locked: boolean } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api<{ enabled: boolean; locked: boolean }>("/audit-syslog").then(setState).catch(() => {}); }, []);
+
+  async function toggle(enabled: boolean) {
+    setError("");
+    try {
+      setState(await api<{ enabled: boolean; locked: boolean }>("/audit-syslog", { method: "PUT", body: { enabled } }));
+    } catch (err) {
+      setError((err as ApiError).detail);
+    }
+  }
+
+  if (!state) return null;
+  return (
+    <Card title={t("Audit log in the system log")}>
+      <div className="max-w-md space-y-3 text-sm">
+        <p className="text-zinc-600 dark:text-zinc-400">{t("Each line of the audit log is also written to the system log (journalctl -t mas-audit). Forwarded off the server by rsyslog or journald, it can no longer be changed by someone who takes over this server.")}</p>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={state.enabled} disabled={state.locked} onChange={(e) => toggle(e.target.checked)} />
+          {t("Copy the audit log to the system log")}
+        </label>
+        {state.locked && <p className="text-xs text-zinc-500">{t("Turned on in /etc/mas/config.toml: it can only be turned off there.")}</p>}
+        <ErrorText>{error}</ErrorText>
+      </div>
+    </Card>
+  );
+}
+
 function SelfBackupCard() {
   const t = useT();
   const [auto, setAuto] = useState(true);
@@ -1107,6 +1138,7 @@ function Settings() {
       <HostAlertsCard />
       <SelfBackupCard />
       <DeployWatchCard />
+      <AuditSyslogCard />
       <ClaudeCard totp={!!session?.totp_enabled} />
       <TwoFactor enabled={!!session?.totp_enabled} />
       <PasskeysCard totp={!!session?.totp_enabled} />
