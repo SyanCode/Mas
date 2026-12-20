@@ -116,7 +116,7 @@ for id in $ID ${ID_LIKE:-}; do
     case "$id" in
         debian|ubuntu) FAMILY=debian; break ;;
         fedora|rhel|centos|rocky|almalinux|ol) FAMILY=rhel; break ;;
-        arch|manjaro|endeavouros) FAMILY=arch; break ;;
+        arch|manjaro|endeavouros|artix|garuda) FAMILY=arch; break ;;
         opensuse*|suse|sles) FAMILY=suse; break ;;
         alpine) FAMILY=alpine; break ;;
         gentoo) FAMILY=gentoo; break ;;
@@ -164,8 +164,16 @@ case "$FAMILY" in
         python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || dnf install -y -q python3.12 >/dev/null \
             || dnf install -y -q python3.11 >/dev/null ;;
     arch)
+        # Artix (no systemd): the service definition of nginx and cron comes in a package per init system
+        # (nginx-runit, cronie-openrc…), and cronie runs logrotate there (no logrotate.timer).
+        ARTIX=""
+        if [ "$INIT" = runit ] || [ "$INIT" = openrc ]; then
+            ARTIX="cronie cronie-$INIT"
+            command -v nginx >/dev/null && [ -e "/etc/runit/sv/nginx" -o -e /etc/init.d/nginx ] \
+                || ARTIX="$ARTIX nginx-$INIT"
+        fi
         # shellcheck disable=SC2086
-        pacman -Sy --needed --noconfirm python git certbot certbot-nginx logrotate $NEED >/dev/null ;;
+        pacman -Sy --needed --noconfirm python git certbot certbot-nginx logrotate $NEED $ARTIX >/dev/null ;;
     suse)
         # shellcheck disable=SC2086
         zypper --non-interactive --quiet install -y python3 git certbot python3-certbot-nginx util-linux $NEED >/dev/null
@@ -324,7 +332,7 @@ elif [ "$INIT" = sysvinit ] && ! svc active cron; then
     command -v cron >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cron >/dev/null \
         || warn "cron could not be installed"
     svc enable cron || warn "cron could not be started: the logs will not be rotated"
-elif [ "$INIT" = runit ] && ! svc active cronie; then
+elif { [ "$INIT" = runit ] || { [ "$INIT" = openrc ] && [ "$FAMILY" = arch ]; }; } && ! svc active cronie; then
     log "Starting cronie (it runs logrotate every day)"
     svc enable cronie || warn "cronie could not be started: the logs will not be rotated"
 elif [ -x /etc/periodic/daily/logrotate ] && ! svc active crond; then
@@ -332,6 +340,13 @@ elif [ -x /etc/periodic/daily/logrotate ] && ! svc active crond; then
     # Alpine: crond's service script comes with busybox-openrc, missing from minimal images
     [ -e /etc/init.d/crond ] || ! command -v apk >/dev/null || apk add --quiet --no-progress busybox-openrc >/dev/null
     svc enable crond || warn "crond could not be started: the logs of nginx will not be rotated"
+fi
+# Arch's logrotate comes with a systemd timer only: on Artix, cronie's daily folder runs it.
+if [ "$INIT" != systemd ] && [ -d /etc/cron.daily ] && [ ! -e /etc/cron.daily/logrotate ] && command -v logrotate >/dev/null
+then
+    printf '#!/bin/sh\n# Written by Mas (install.sh): the daily rotation of the logs, run by cron.\nexec logrotate /etc/logrotate.conf\n' \
+        > /etc/cron.daily/logrotate
+    chmod 755 /etc/cron.daily/logrotate
 fi
 
 # SELinux (Fedora, RHEL…): nginx may then talk to the apps on 127.0.0.1 and serve the files under /srv/mas.

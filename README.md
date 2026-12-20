@@ -85,7 +85,7 @@ and the Docker socket. No AI model is involved in discovery, which needs no exte
 ## Installation
 
 On the server, as root: Debian 12+ / Ubuntu 22.04+, Fedora, RHEL / Rocky / AlmaLinux 9+, Arch or openSUSE with
-systemd, Alpine 3.19+ with OpenRC (`apk add bash` first), Gentoo (OpenRC or systemd), Devuan (sysvinit) or Void Linux (runit; `xbps-install -S bash` first on a minimal image). The installer finds the distribution and the init system
+systemd, Alpine 3.19+ with OpenRC (`apk add bash` first), Gentoo (OpenRC or systemd), Devuan (sysvinit), Void Linux (runit; `xbps-install -S bash` first on a minimal image) or Artix (runit or OpenRC). The installer finds the distribution and the init system
 and uses its package manager (apt, dnf with EPEL on RHEL (Amazon Linux 2023 needs none), pacman, zypper, apk, emerge with Gentoo's binary packages where they fit, nginx built with the `realip` module), a Python 3.11+ (installed when the system one is older, as on Ubuntu 22.04), a Node.js 20+ (the nodejs:22 or :20 stream on RHEL 9 and its rebuilds, nodejs22 on Amazon Linux 2023, else the official build from nodejs.org checked against its SHA-256 list, as on Ubuntu 22.04), and its nginx layout: `sites-available` /
 `sites-enabled` on Debian and Ubuntu, `conf.d` elsewhere (added to `nginx.conf` when it is not included, as on Arch; on Alpine, whose `conf.d` is included
 outside `http`, that top-level include moves to `/etc/nginx/main.d`).
@@ -1342,6 +1342,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **`mas logs <name>` with several instances**: the instance named whole is taken, instead of "ambiguous" next to `<name>.2`.
 - [x] **Void stays up to date**: Health warns when a Void server has not been fully upgraded for a month (it is rolling and nothing upgrades it by itself), from the install dates of its packages, and gives the command.
 - [x] **runit stops the whole app**: an app on runit leads a process group of its own and `sv stop` / `sv restart` end all of it (`control/t`), so a process the app started (`npm start`, a shell) never stays behind holding its port.
+- [x] **Artix (runit or OpenRC)**: `install.sh` recognises Artix as an Arch system without systemd and adds the service packages its init needs (`nginx-runit`, `cronie-runit`… or their `-openrc` versions), starts cronie for the daily log rotation, and links Mas's services where Artix's runsvdir looks (`/run/runit/service`). Checked on Artix with runit: install, a Node app with two instances, a crash, a scale down and its removal.
 - [x] **Revocable Supabase keys**: a site's service key can be replaced from its Database card; the old one stops working at once, and a deleted site's key never comes back with a new app of the same id.
 - [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
