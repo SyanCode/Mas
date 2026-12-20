@@ -76,6 +76,10 @@ class Updater:
     def log_path(self) -> Path:
         return Path(self.config.db_path).parent / "update.log"
 
+    def _busy(self) -> bool:
+        from mas.selfupdate import update_running
+        return self._unit_state() in ("active", "activating") or update_running(self.config)
+
     def _unit_state(self) -> str:
         if self.host.init_system == "openrc":  # no transient unit there: the pid of the detached update
             info = json.loads(self.db.get_setting(STARTED) or "null") or {}
@@ -99,7 +103,7 @@ class Updater:
         on_disk = version_from_source(self.config.src_dir)
         base = {"version": running, "on_disk": on_disk, "restart_pending": bool(on_disk and on_disk != running),
                 "branch": head[0] if head else None, "sha": head[1][:7] if head else None,
-                "busy": self._unit_state() in ("active", "activating"), "behind": 0, "commits": [], "latest_version": None,
+                "busy": self._busy(), "behind": 0, "commits": [], "latest_version": None,
                 "unknown": False, "checked_at": None, "error": None, "can_update": True}
         if head is None:
             return {**base, "can_update": True, "error": None, "note": "not a git checkout: the update clones the official repository"}
@@ -117,7 +121,8 @@ class Updater:
         return {**base, **{k: cached[k] for k in ("behind", "commits", "latest_version", "unknown", "checked_at")}}
 
     def start(self, actor: str) -> dict:
-        if self._unit_state() in ("active", "activating"):
+        from mas.selfupdate import update_running
+        if self._unit_state() in ("active", "activating") or update_running(self.config):
             raise UpdateError("an update is already running")
         mas = Path(self.config.venv_dir) / "bin" / "mas"
         log = self.log_path
@@ -152,7 +157,7 @@ class Updater:
             raw = ""
         text = ANSI.sub("", raw)
         lines = [l for l in text.replace("\r", "\n").split("\n") if l.strip()]
-        if self._unit_state() in ("active", "activating"):
+        if self._busy():
             state = "running"
         elif "Mas updated" in text:
             state = "done"

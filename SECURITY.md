@@ -1072,3 +1072,8 @@ Found by an internal review and fixed:
     file that was looked at: one swapped for a link to Mas's own database is copied as it is, never read through
     SQLite). A hard link in a backup made through one of its own links is refused. `mas` is a reserved name for
     apps and services: their backups would be named as Mas's own in the off-site copy.
+  - **Self-update**: an update fetched over plain `http://` or `git://` is refused (what is fetched runs as root);
+    a lock next to the database lets one update run at a time, from the dashboard or a shell; the dashboard is
+    built before the virtual environment is replaced, the database is copied to `mas.db.before-update` before the
+    restart, and if a step fails or the new version does not answer on its port within 90 seconds, the previous
+    source, dashboard and service files are put back and Mas is restarted on them.

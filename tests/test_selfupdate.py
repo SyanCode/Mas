@@ -254,3 +254,100 @@ def test_the_dashboard_build_user_is_its_own(monkeypatch):
     users.pop("mas_build")
     monkeypatch.setattr(selfupdate.subprocess, "run", lambda argv, **kw: None)
     assert selfupdate._build_user().pw_name == "nobody"
+
+
+@pytest.fixture
+def installed(repos, tmp_path, monkeypatch):
+    """A git install whose pip, service manager and service files are faked: git itself runs."""
+    from mas import selfupdate
+
+    work, src = repos
+    ran: list[list[str]] = []
+    real_run = selfupdate._run
+
+    def run(argv, cwd=None, log=print, env=None):
+        if argv[0] == "git":
+            return real_run(argv, cwd=cwd, log=log, env=env)
+        ran.append(list(argv))
+    monkeypatch.setattr(selfupdate, "_run", run)
+    for name in ("refresh_dashboard_vhost", "refresh_unit", "refresh_openrc", "refresh_logrotate"):
+        monkeypatch.setattr(selfupdate, name, lambda src, log=print: None)
+    (src / "web" / "out").mkdir(parents=True)
+    (src / "web" / "out" / "index.html").write_text("old dashboard")
+    commit(work, "b.txt", "new version")
+    git(work, "push", "-q", "origin", "main")
+    (tmp_path / "data").mkdir()
+    config = Config(src_dir=str(src), venv_dir=str(tmp_path / "venv"), db_path=str(tmp_path / "data" / "mas.db"))
+    return config, src, ran, selfupdate
+
+
+def test_a_dashboard_build_that_fails_puts_the_previous_version_back(installed, monkeypatch):
+    config, src, ran, selfupdate = installed
+    before = git(src, "rev-parse", "HEAD")
+
+    def broken(src, log=print):
+        (src / "web" / "out" / "index.html").write_text("half built")
+        raise UpdateError("npm: out of memory")
+    monkeypatch.setattr(selfupdate, "build_web", broken)
+    with pytest.raises(UpdateError, match="out of memory[\\s\\S]*previous version"):
+        selfupdate.self_update(config, log=lambda *_: None, serving=lambda c: True)
+    assert git(src, "rev-parse", "HEAD") == before and not (src / "b.txt").exists()
+    assert (src / "web" / "out" / "index.html").read_text() == "old dashboard"
+    assert not any(a[:2] == ["systemctl", "restart"] for a in ran)  # the running Mas was never touched
+
+
+def test_a_new_version_that_does_not_answer_is_rolled_back(installed, monkeypatch):
+    config, src, ran, selfupdate = installed
+    before = git(src, "rev-parse", "HEAD")
+    monkeypatch.setattr(selfupdate, "build_web", lambda src, log=print: (src / "web" / "out" / "index.html").write_text("new"))
+    from mas.db import Database
+    Database(config.db_path).set_setting("hello", "world")
+    with pytest.raises(UpdateError, match="did not answer"):
+        selfupdate.self_update(config, log=lambda *_: None, serving=lambda c: False)
+    assert git(src, "rev-parse", "HEAD") == before
+    assert (src / "web" / "out" / "index.html").read_text() == "old dashboard"
+    restarts = [a for a in ran if a[:2] == ["systemctl", "restart"]]
+    assert len(restarts) == 2  # the new version, then the previous one again
+    assert ran[-1][:2] == ["systemctl", "restart"] and any(a[1:3] == ["install", "--quiet"] for a in ran[-3:])
+    assert Database(config.db_path + ".before-update").get_setting("hello") == "world"
+
+    ran.clear()
+    selfupdate.self_update(config, log=lambda *_: None, serving=lambda c: True)  # this time it answers
+    assert (src / "b.txt").exists() and (src / "web" / "out" / "index.html").read_text() == "new"
+    assert not (src / "web" / "out.mas-prev").exists()
+
+
+def test_one_update_at_a_time_and_never_from_an_unencrypted_remote(installed):
+    config, src, ran, selfupdate = installed
+    with selfupdate.update_lock(config):
+        assert selfupdate.update_running(config)
+        with pytest.raises(UpdateError, match="already running"):
+            selfupdate.self_update(config, log=lambda *_: None, serving=lambda c: True)
+    assert not selfupdate.update_running(config)
+    git(src, "remote", "set-url", "origin", "http://github.com/SyanCode/Mas.git")
+    with pytest.raises(UpdateError, match="not encrypted"):
+        update_checkout(src, log=lambda *_: None)
+
+
+def test_the_new_version_is_asked_on_its_own_port(tmp_path):
+    import http.server
+    import threading
+
+    from mas import selfupdate
+
+    class Health(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/api/health" else 404)
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, *a):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert selfupdate._serving(Config(port=server.server_port), wait=1)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert not selfupdate._serving(Config(port=server.server_port), wait=0)

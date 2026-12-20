@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -62,8 +64,10 @@ def _extract(tarball: Path, dest: Path) -> Path:
     return root
 
 
-def replace_source(config: Config, tarball: Path, log=print) -> None:
+def replace_source(config: Config, tarball: Path, log=print) -> Path | None:
+    """The previous source folder, kept aside (None if there was none)."""
     src = Path(config.src_dir)
+    backup = None
     with tempfile.TemporaryDirectory(dir=src.parent) as tmp:
         new_root = _extract(tarball, Path(tmp))
         if src.exists():
@@ -74,6 +78,7 @@ def replace_source(config: Config, tarball: Path, log=print) -> None:
     backups = sorted(src.parent.glob(f"{src.name}.mas-bak-*"))
     for old in backups[:-KEEP_BACKUPS]:
         shutil.rmtree(old, ignore_errors=True)
+    return backup
 
 
 def build_web(src: Path, log=print) -> None:
@@ -428,14 +433,141 @@ def update_checkout(src: Path, log=print) -> None:
     changed = _git_output(src, "status", "--porcelain", "--untracked-files=no")
     if changed:
         raise UpdateError(f"{src} has local changes, nothing was updated:\n{changed}")
+    remote = _git_output(src, "remote", "get-url", "origin")
+    if re.match(r"(?i)(http|git)://", remote):
+        # what is fetched runs as root: never over a connection anyone on the way can change
+        raise UpdateError(f"{src} is updated from {remote}, which is not encrypted: "
+                          f"git -C {src} remote set-url origin {REPOSITORY}")
     _run(["git", "-C", str(src), "fetch", "--prune", "origin"], log=log)
     _run(["git", "-C", str(src), "reset", "--hard", f"origin/{branch}"], log=log)
 
 
-def self_update(config: Config, tarball: Path | None = None, restart: bool = True, log=print) -> None:
+HEALTH_WAIT = 90  # seconds the new version has to answer after the restart
+
+
+def _serving(config: Config, wait: float = HEALTH_WAIT) -> bool:
+    """Mas answers on its port (the version just started: the restart waited for the old one to stop)."""
+    host = "127.0.0.1"
+    if getattr(config, "cluster_role", None) == "agent" and getattr(config, "cluster_address", None):
+        host = config.cluster_address  # an agent listens on the private network only
+    if ":" in host:
+        host = f"[{host}]"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never through a proxy of the environment
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with opener.open(f"http://{host}:{config.port}/api/health", timeout=5) as res:
+                if res.status == 200:
+                    return True
+        except (OSError, ValueError):
+            pass
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(2)
+
+
+@contextlib.contextmanager
+def update_lock(config: Config, wait: bool = False):
+    """One update at a time, whoever started it (the dashboard or a shell): two would install into the same
+    virtual environment and build the same dashboard folder at once."""
+    path = Path(config.db_path).parent / "self-update.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            raise UpdateError("an update of Mas is already running") from None
+        yield
+    finally:
+        os.close(fd)  # releases the lock
+
+
+def update_running(config: Config) -> bool:
+    try:
+        with update_lock(config):
+            return False
+    except UpdateError:
+        return True
+    except OSError:
+        return False
+
+
+def _backup_database(config: Config, log=print) -> None:
+    """A copy of the database next to it before the new version opens it (and migrates it)."""
+    import sqlite3
+    db = Path(config.db_path)
+    if not db.is_file():
+        return
+    dest = db.with_name(db.name + ".before-update")
+    tmp = dest.with_name(dest.name + ".partial")
+    tmp.unlink(missing_ok=True)
+    src = sqlite3.connect(db, timeout=30)
+    try:
+        out = sqlite3.connect(tmp)
+        try:
+            src.backup(out)
+        finally:
+            out.close()
+    finally:
+        src.close()
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, dest)
+    log(f"database copied to {dest}")
+
+
+def self_update(config: Config, tarball: Path | None = None, restart: bool = True, log=print,
+                serving=_serving) -> None:
+    """Install the new version; if any step fails, or the new version does not answer after the restart, the
+    previous source, dashboard and services are put back (and Mas restarted on them)."""
+    with update_lock(config):
+        _self_update(config, tarball, restart, log, serving)
+
+
+def _self_update(config: Config, tarball: Path | None, restart: bool, log, serving) -> None:
     src = Path(config.src_dir)
+    prev_sha: str | None = None
+    kept: Path | None = None  # the previous source folder, put aside
+    out, out_prev = src / "web" / "out", src / "web" / "out.mas-prev"
+    shutil.rmtree(out_prev, ignore_errors=True)
+    if tarball is None and (src / ".git").exists():
+        prev_sha = _git_output(src, "rev-parse", "HEAD")
+        if out.is_dir():  # git checks out no build: the current dashboard, to put back
+            shutil.copytree(out, out_prev, symlinks=True)
+
+    def roll_back(restarted: bool) -> str:
+        log("putting the previous version back")
+        if prev_sha is not None:
+            _run(["git", "-C", str(src), "reset", "--hard", prev_sha], log=log)
+            if out_prev.is_dir():
+                shutil.rmtree(out, ignore_errors=True)
+                out_prev.rename(out)
+        elif kept is not None:
+            failed = src.with_name(f"{src.name}.mas-failed-{time.strftime('%Y%m%d%H%M%S')}")
+            if src.exists():
+                src.rename(failed)
+            kept.rename(src)
+        else:
+            return "the previous source was not kept: reinstall it"
+        _run([str(Path(config.venv_dir) / "bin" / "pip"), "install", "--quiet", "--upgrade", str(src)], log=log)
+        for refresh in (refresh_dashboard_vhost, refresh_unit, refresh_openrc, refresh_logrotate):
+            refresh(src, log=log)
+        if restarted:
+            _run(["systemctl", "restart", "mas"], log=log)
+        return f"the previous version ({prev_sha[:12] if prev_sha else kept}) is back"
+
+    def guarded(step, *args, **kw):
+        try:
+            return step(*args, **kw)
+        except (UpdateError, OSError) as exc:
+            try:
+                back = roll_back(False)
+            except (UpdateError, OSError) as again:
+                back = f"putting the previous version back failed too: {again}"
+            raise UpdateError(f"{exc}\n{back}; nothing else was changed") from None
+
     if tarball is not None:
-        replace_source(config, tarball, log=log)
+        kept = replace_source(config, tarball, log=log)
     elif (src / ".git").exists():
         update_checkout(src, log=log)
     else:
@@ -445,20 +577,28 @@ def self_update(config: Config, tarball: Path | None = None, restart: bool = Tru
             clone = Path(tmp) / "src"
             _run(["git", "clone", "--quiet", REPOSITORY, str(clone)], log=log)
             if src.exists():
-                backup = src.with_name(f"{src.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}")
-                src.rename(backup)
-                log(f"previous source kept in {backup}")
+                kept = src.with_name(f"{src.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}")
+                src.rename(kept)
+                log(f"previous source kept in {kept}")
             shutil.move(str(clone), str(src))
 
+    # What can fail slowly (the dashboard build) comes before the virtual environment the running Mas imports from.
+    guarded(build_web, src, log=log)
     pip = Path(config.venv_dir) / "bin" / "pip"
-    _run([str(pip), "install", "--quiet", "--upgrade", str(src)], log=log)
-    build_web(src, log=log)
-    refresh_dashboard_vhost(src, log=log)
-    refresh_unit(src, log=log)
-    refresh_openrc(src, log=log)
-    refresh_logrotate(src, log=log)
+    guarded(_run, [str(pip), "install", "--quiet", "--upgrade", str(src)], log=log)
+    for refresh in (refresh_dashboard_vhost, refresh_unit, refresh_openrc, refresh_logrotate):
+        guarded(refresh, src, log=log)
     if restart:
+        guarded(_backup_database, config, log=log)
         _run(["systemctl", "restart", "mas"], log=log)
+        if not serving(config):
+            try:
+                back = roll_back(True)
+            except (UpdateError, OSError) as exc:
+                back = f"putting the previous version back failed: {exc}"
+            raise UpdateError(f"the new version did not answer on port {config.port} within {HEALTH_WAIT}s: {back}"
+                              f" (its database copy: {config.db_path}.before-update)")
+    shutil.rmtree(out_prev, ignore_errors=True)
 
 
 if __name__ == "__main__":  # the installer: python -m mas.selfupdate build-web <src>
