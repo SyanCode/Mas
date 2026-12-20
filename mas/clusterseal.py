@@ -30,6 +30,7 @@ SCHEME = "MasSeal"
 PEER_HEADER = b"x-mas-peer"  # set by the middleware only: the hash of the token that signed the call
 SKEW = 300                   # seconds a request may be early or late
 KID_LEN = 16
+MAX_BODY = 6 * 1024 * 1024  # a sealed state or copy, encrypted
 
 
 def keys(token_hash: str) -> tuple[bytes, Fernet]:
@@ -124,14 +125,21 @@ class SealMiddleware:
         if not scope["path"].startswith("/api/cluster/") or not auth.startswith(SCHEME + " "):
             return await self.app(scope, receive, send)
 
-        body = b""
+        # What can be checked without the body is checked first: a stranger on the network (no known key, a stale
+        # time) is refused before Mas reads megabytes for it.
+        if self._header(auth) is None:
+            return await _answer(send, 401, {"detail": "invalid cluster signature"})
+        parts: list[bytes] = []
+        size = 0
         while True:
             message = await receive()
-            body += message.get("body", b"")
-            if len(body) > 6 * 1024 * 1024:
+            parts.append(message.get("body", b""))
+            size += len(parts[-1])
+            if size > MAX_BODY:
                 return await _answer(send, 413, {"detail": "too large"})
             if not message.get("more_body"):
                 break
+        body = b"".join(parts)
         token_hash, plain = self._open(scope, headers, auth, body)
         nonce = nonce_of(auth).encode()
         if token_hash is None:
@@ -169,18 +177,24 @@ class SealMiddleware:
 
         await self.app(scope, replay, capture)
 
-    def _open(self, scope, headers, auth: str, body: bytes) -> tuple[str | None, bytes | None]:
+    def _header(self, auth: str) -> tuple[str, str, str, str, str] | None:
+        """(token hash, kid, ts, nonce, sig) of a well-formed, current header with a known key; else None."""
         try:
             kid, ts, nonce, sig = auth[len(SCHEME) + 1:].strip().split(".")
             when = int(ts)
         except ValueError:
-            return None, None
-        now = time.time()
-        if len(kid) != KID_LEN or abs(now - when) > SKEW or not 16 <= len(nonce) <= 64:
-            return None, None
+            return None
+        if len(kid) != KID_LEN or abs(time.time() - when) > SKEW or not 16 <= len(nonce) <= 64:
+            return None
         token_hash = self.lookup(kid)
-        if token_hash is None:
+        return None if token_hash is None else (token_hash, kid, ts, nonce, sig)
+
+    def _open(self, scope, headers, auth: str, body: bytes) -> tuple[str | None, bytes | None]:
+        found = self._header(auth)
+        if found is None:
             return None, None
+        token_hash, kid, ts, nonce, sig = found
+        now = time.time()
         mac, fernet = keys(token_hash)
         query = scope.get("query_string", b"").decode("latin-1")
         path = scope["path"] + (f"?{query}" if query else "")

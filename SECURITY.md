@@ -1112,3 +1112,6 @@ Found by an internal review and fixed:
     (`Authorization: Bearer …`, `NAME=value`); the owner still sees the command to edit it. `Bearer` tokens are now
     hidden everywhere Mas hides secrets, and a value already hidden is never hidden twice (which cut the marker and
     could leave the end of the line misleading).
+  - **Cluster calls checked before their body**: a sealed call between servers whose key is unknown or whose time
+    is more than five minutes off is refused before Mas reads its body (up to 6 MB), so a stranger on the private
+    network cannot make a server hold large requests.

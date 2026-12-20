@@ -574,3 +574,30 @@ def test_a_huge_answer_from_a_peer_is_refused(monkeypatch):
     import pytest
     with pytest.raises(cluster_mod.ClusterError):
         cluster_mod._urllib_opener("GET", "https://peer.example.com/api/x", {}, None, 5)
+
+
+def test_a_sealed_call_with_an_unknown_key_is_refused_before_its_body_is_read():
+    import asyncio
+    import time as _time
+    from mas.clusterseal import SealMiddleware
+
+    reads, sent = [], []
+
+    async def receive():
+        reads.append(1)
+        return {"type": "http.request", "body": b"x" * 1024, "more_body": True}
+
+    async def send(message):
+        sent.append(message)
+
+    async def inner(scope, receive, send):  # never reached
+        raise AssertionError("the route ran")
+
+    mw = SealMiddleware(inner, lookup=lambda kid: None)
+    for ts in (int(_time.time()), 1):  # unknown key; a known key but a time far from now
+        auth = f"MasSeal {'a' * 16}.{ts}.{'b' * 24}.{'c' * 64}"
+        scope = {"type": "http", "path": "/api/cluster/state", "method": "PUT", "query_string": b"",
+                 "headers": [(b"authorization", auth.encode())]}
+        asyncio.run(mw(scope, receive, send))
+        mw.lookup = lambda kid: "0" * 64
+    assert reads == [] and [m["status"] for m in sent if m["type"] == "http.response.start"] == [401, 401]
