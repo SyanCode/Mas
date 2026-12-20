@@ -1191,3 +1191,5 @@ Found by an internal review and fixed:
     systems the nginx user owns `/var/log/nginx`: a link there is moved or removed as a link, never followed, and
     only regular files are read (opened without following links) to be compressed or copied.
   - **No build in /tmp**: the dashboard is built by `mas_build` in a folder next to the source, not in `/tmp`.
+  - **Image of a custom service**: checked as `[registry[:port]/]name[:tag][@sha256:digest]`; a looser check written
+    for the GitLab runner had replaced it by mistake.

@@ -36,7 +36,8 @@ log = logging.getLogger(__name__)
 
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,23}$")
 TEXT_RE = re.compile(r"^[^\x00-\x1f\x7f]*$")
-IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[a-f0-9]{64})?$")
+# [registry[:port]/]name[:tag][@sha256:digest]
+IMAGE_RE = re.compile(r"^([a-z0-9][a-z0-9.-]*:\d{1,5}/)?[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[a-f0-9]{64})?$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 PORT_SPEC_RE = re.compile(r"^(\d{1,5}):(\d{1,5})(/(tcp|udp))?$")
 MAILBOX_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}$")
@@ -698,7 +699,7 @@ def _gitlab_connect(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> s
 
 
 RUNNER_TOKEN_RE = re.compile(r"^glrt-[A-Za-z0-9_-]{10,200}$")
-IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:@-]{0,199}$")
+RUNNER_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:@-]{0,199}$")
 
 
 def _gitlab_runner(ctx: Ctx) -> dict:
@@ -726,7 +727,7 @@ def _runner_register(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> 
             raise StackError(f"GitLab refused to create the runner ({exc}): Mas's token is not an administrator's. "
                              "Create an instance runner in GitLab and paste its glrt- token here") from None
     image = ctx.options.get("image") or "alpine:latest"
-    if not IMAGE_RE.fullmatch(image):
+    if not RUNNER_IMAGE_RE.fullmatch(image):
         raise StackError("default image: a Docker image name such as node:22 or alpine:latest")
     mgr.exec(app, "runner", ["gitlab-runner", "register", "--non-interactive", "--url", cfg["url"], "--token", token,
                              "--executor", "docker", "--docker-image", image, "--description", f"mas {app['id']}"])

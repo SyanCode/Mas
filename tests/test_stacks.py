@@ -1015,3 +1015,14 @@ def test_containers_read_from_docker_compose_and_podman_compose():
     assert qualify_image("ghcr.io/a/b:1") == "ghcr.io/a/b:1" and qualify_image("localhost:5000/x") == "localhost:5000/x"
     built = {"services": {"a": {"image": "x/y"}, "b": {"image": "mine", "build": "."}}}
     assert qualified_images(built)["services"] == {"a": {"image": "docker.io/x/y"}, "b": {"image": "mine", "build": "."}}
+
+
+def test_a_custom_image_name_is_checked_strictly():
+    from mas.stacks import TEMPLATES, StackError, check_options
+    custom = TEMPLATES["custom"]
+    for good in ("nginx", "ghcr.io/acme/app:1.2-Alpine", "registry.local:5000/team/app:v1",
+                 "redis@sha256:" + "a" * 64):
+        assert check_options(custom, {"image": good})["image"] == good
+    for bad in ("a@b", "nginx:latest:extra", "Nginx", "-rm", "x@sha256:short"):
+        with pytest.raises(StackError):
+            check_options(custom, {"image": bad})
