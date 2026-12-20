@@ -1118,3 +1118,7 @@ Found by an internal review and fixed:
   - **Mas backups checked before unpacking**: reading a backup of Mas (to restore it, or to check a remote copy)
     adds up what it unpacks into first, and refuses an archive over 8 GB or one that would leave less than 512 MB
     free, so a crafted small archive cannot fill the disk.
+  - **Adopted folders keep their untracked files**: before updating an adopted checkout in place (a deploy or a
+    rollback), Mas compares the files git does not track (ignored ones included) with the files of the commit; when
+    the commit would bring one of the same name (a local config, an upload), the deploy is refused with the list
+    instead of `git reset --hard` overwriting it.

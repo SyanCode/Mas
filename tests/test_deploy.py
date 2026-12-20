@@ -378,6 +378,17 @@ def test_adopted_app_updates_in_place(env):
     assert any(a[-2:] == ["restart", "web"] for a in host.executed)  # pm2 restart through the allow-list
     assert not host.exists("/srv/mas/apps/webapp")  # nothing reinstalled
 
+    # the commit brings a file the folder holds untracked (a local config): never overwritten
+    host._commands = {"*git -C * ls-files -z --others*": {"output": "config.local.php\0uploads/a.png\0"},
+                      "*git -C * ls-tree -r -z --name-only FETCH_HEAD*": {"output": "index.php\0config.local.php\0"},
+                      **host._commands}
+    calls.clear()
+    rid = db.create_release("webapp", "push", "github:alice", SHA2)
+    assert not deployer.run(rid)
+    assert "config.local.php" in db.get_release(rid)["error"] and "uploads" not in db.get_release(rid)["error"]
+    assert not any(a[-3:] == ["reset", "--hard", "FETCH_HEAD"] for a, _ in calls)
+    del host._commands["*git -C * ls-files -z --others*"]
+
     host._commands["*git -C * status --porcelain*"] = {"output": " M package.json\n"}
     rid = db.create_release("webapp", "push", "github:alice", SHA2)
     assert not deployer.run(rid)

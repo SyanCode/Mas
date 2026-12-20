@@ -2110,7 +2110,21 @@ class Deployer:
         head = self.host.run(["runuser", "-u", owner, "--", "git", "-C", self._r(path), "rev-parse", "HEAD"])
         previous = head.stdout.strip() if head is not None and head.ok else None
 
+        def untouched(target: str) -> None:
+            """Refuse a reset that would overwrite a file git does not track (a local config.php, an upload): the
+            new commit brings a file of the same name, and reset --hard replaces it without a word."""
+            run = lambda *a: self.host.run(["runuser", "-u", owner, "--", "git", "-C", self._r(path), *a])  # noqa: E731
+            local, tracked = run("ls-files", "-z", "--others"), run("ls-tree", "-r", "-z", "--name-only", target)
+            if local is None or tracked is None or not local.ok or not tracked.ok:
+                raise DeployError("cannot list the files of the folder and of the commit")
+            clash = sorted(set(filter(None, local.stdout.split("\0"))) & set(filter(None, tracked.stdout.split("\0"))))
+            if clash:
+                raise DeployError("the commit adds files that already exist in the folder without being tracked by "
+                                  "git; they would be overwritten. Move or commit them first: " + ", ".join(clash[:10])
+                                  + (f" (and {len(clash) - 10} more)" if len(clash) > 10 else ""))
+
         if reset_to:
+            untouched(reset_to)
             git("reset", "--hard", reset_to)
         else:
             gh = self.client_for(app)
@@ -2136,6 +2150,7 @@ class Deployer:
                 git("fetch", "--depth", "50", self._r(relay), "mas-deploy")
             finally:
                 self.host.remove(relay)
+            untouched("FETCH_HEAD")
             git("reset", "--hard", "FETCH_HEAD")
         head = self.host.run(["runuser", "-u", owner, "--", "git", "-C", self._r(path), "rev-parse", "HEAD"])
         sha = head.stdout.strip() if head is not None and head.ok else release["sha"]
