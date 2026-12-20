@@ -304,6 +304,14 @@ def test_failed_health_check_rolls_back(env):
     assert host.readlink(app_paths(config, "web").current).endswith(SHA1)
     assert db.get_release(first)["status"] == "live"
     assert "Rolling back" in deployer.log_path("web", second).read_text()
+    # nothing answers at all: the error says the site is down, not only that the new release failed
+    assert "the previous release does not answer either" in db.get_release(second)["error"]
+    # the new release fails its check, the previous one answers again once restarted: said in the log
+    answers = iter([(False, "HTTP 500"), (True, "HTTP 200")])
+    deployer.health_check = lambda url, h, t: next(answers)
+    third, ok = deploy_once(env, SHA2)
+    assert not ok and "does not answer either" not in db.get_release(third)["error"]
+    assert "the previous release answers again" in deployer.log_path("web", third).read_text()
 
 
 def test_rollback_and_pruning(env):

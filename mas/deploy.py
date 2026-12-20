@@ -1925,6 +1925,16 @@ class Deployer:
                 self.host.symlink_atomic(previous, paths.current)
                 if app_type in PROXY_TYPES:
                     self._restart_instances(app)
+                    # Said, not assumed: a previous release that does not start again (a database it needs, a
+                    # variable changed since) leaves the site down, and the person must know it at once.
+                    port = app.get("port")
+                    if port:
+                        back, detail = self.health_check(f"http://{app.get('bind') or '127.0.0.1'}:{port}/", None,
+                                                         min(60, self.config.healthcheck_timeout))
+                        rlog.line(f"the previous release {'answers again' if back else 'does NOT answer'} ({detail})")
+                        if not back:
+                            raise DeployError(f"{exc}; the previous release does not answer either ({detail}): "
+                                              "the site is down") from exc
             raise
 
         self.db.set_setting(f"asleep:{app['id']}", None)  # just restarted: awake

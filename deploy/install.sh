@@ -228,7 +228,7 @@ if [ ! -d /etc/nginx/sites-enabled ]; then
         install -d -m 755 /etc/nginx/main.d
         for f in /etc/nginx/conf.d/*.conf; do
             [ -e "$f" ] || continue
-            case "$(basename "$f")" in mas*) ;; *) mv "$f" /etc/nginx/main.d/ ;; esac
+            case "$(basename "$f")" in mas*|00-mas*) ;; *) mv "$f" /etc/nginx/main.d/ ;; esac
         done
         sed -i 's|^include[[:space:]]\+/etc/nginx/conf\.d/\*\.conf;|include /etc/nginx/main.d/*.conf;|' /etc/nginx/nginx.conf
     fi

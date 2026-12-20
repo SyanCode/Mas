@@ -1131,3 +1131,6 @@ Found by an internal review and fixed:
   - **No secret in a failed container command**: podman-compose prints a whole command when it fails; Mas now hides
     in every such error the service's secrets, the value after `--password` or `--token` and GitLab tokens, whether
     or not the command was labelled (before, a mailbox password could reach the release log on Podman).
+  - **A failed rollback is reported as an outage**: when a deploy fails its health check, Mas checks the previous
+    release answers again after the rollback; if it does not, the deploy error says the site is down, instead of
+    reporting a plain failed deploy.
