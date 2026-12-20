@@ -528,8 +528,8 @@ class Database:
             return c.execute("UPDATE users SET username = ? WHERE username = ?", (new, username)).rowcount > 0
 
     def delete_user(self, username: str) -> bool:
-        with self.tx() as c:
-            return c.execute("DELETE FROM users WHERE username = ?", (username,)).rowcount > 0
+        user = self.get_user(username)
+        return self.delete_user_by_id(user["id"]) if user else False
 
     def update_user(self, user_id: int, **fields: Any) -> None:
         allowed = {"password_hash", "totp_secret", "totp_pending", "totp_last_step"}

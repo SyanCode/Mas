@@ -640,7 +640,8 @@ class Cluster:
             if not self.db.get_user(u["username"]):
                 uid = self.db.create_user(u["username"], u["password_hash"], u.get("role") or "admin")
                 if u.get("totp_secret"):
-                    self.db.update_user(uid, totp_secret=u["totp_secret"])
+                    # a code typed on the old primary in the last minute must not work once more here
+                    self.db.update_user(uid, totp_secret=u["totp_secret"], totp_last_step=int(time.time() // 30) + 1)
         gh = state.get("github")
         if gh:
             self.host.write_text(self.config.github_private_key_path, gh["private_key"], mode=0o600)

@@ -155,3 +155,14 @@ def test_cli_user_create_reads_the_password_from_stdin(host, tmp_path):
     assert r.exit_code == 0, r.output
     assert "mas user 2fa ops" in r.output.replace("\n", " ")
     assert auth.authenticate(Database(tmp_path / "cli.db"), "ops", "a long enough passphrase", None)["username"] == "ops"
+
+
+def test_deleting_an_account_from_the_cli_forgets_its_known_devices(tmp_path):
+    from mas.db import Database
+
+    db = Database(tmp_path / "m.db")
+    uid = db.create_user("eve", "x")
+    db.set_setting(f"signin:known:{uid}", '["203.0.113.0/24|Firefox on Linux"]')
+    assert db.delete_user("eve")
+    assert db.get_setting(f"signin:known:{uid}") is None
+    assert not db.delete_user("eve")
