@@ -88,3 +88,26 @@ def hide_argv(argv: list[str]) -> str:
         masked_next = bool(_FLAG_ALONE.match(arg))
         out.append(arg)
     return hide(" ".join(out))
+
+
+_KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
+
+
+class LineHider:
+    """``hide_log`` for a log read line by line (a live stream): the lines inside a private key, between its BEGIN
+    and END lines, are hidden whole too."""
+
+    def __init__(self) -> None:
+        self.in_key = False
+
+    def __call__(self, line: str) -> str:
+        if self.in_key:
+            if _KEY_END.search(line):
+                self.in_key = False
+                return MARKER + line[_KEY_END.search(line).end():]
+            return MARKER
+        begin = _KEY_BEGIN.search(line)
+        if begin and not _KEY_END.search(line, begin.end()):
+            self.in_key = True
+        return hide_log(line)

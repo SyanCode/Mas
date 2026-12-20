@@ -24,6 +24,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from mas import redact
 from mas.appdb import AppDbError
 from mas.config import Config, save_section
 from mas.db import Database
@@ -938,6 +939,11 @@ def register(
 
     # -- releases & logs -----------------------------------------------------
 
+    def masked(s) -> bool:
+        """Read-only accounts and API tokens: a build can print what the release log did not know to be a secret
+        (a Bearer token, a connection string): it is hidden from them, as in the output of scheduled jobs."""
+        return s.role != "admin" or s.token_id is not None
+
     def find_release(app_id: str, release_id: int) -> dict:
         rel = db.get_release(release_id)
         if rel is None or rel["app_id"] != app_id:
@@ -945,15 +951,17 @@ def register(
         return rel
 
     @app.get("/api/apps/{app_id}/releases/{release_id}/log", response_class=PlainTextResponse)
-    def release_log(app_id: str, release_id: int, _=Depends(current_session)) -> str:
+    def release_log(app_id: str, release_id: int, s=Depends(current_session)) -> str:
         find_release(app_id, release_id)
         path = deployer.log_path(app_id, release_id)
-        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        return redact.hide_log(text) if masked(s) else text
 
     @app.get("/api/apps/{app_id}/releases/{release_id}/stream")
-    async def release_stream(app_id: str, release_id: int, _=Depends(current_session)):
+    async def release_stream(app_id: str, release_id: int, s=Depends(current_session)):
         find_release(app_id, release_id)
         path = deployer.log_path(app_id, release_id)
+        shown = redact.LineHider() if masked(s) else (lambda line: line)
 
         async def events():
             pos, partial, last_beat = 0, "", time.monotonic()
@@ -968,11 +976,11 @@ def register(
                     lines = (partial + chunk).split("\n")
                     partial = lines.pop()
                     for line in lines:
-                        yield f"data: {line}\n\n"
+                        yield f"data: {shown(line)}\n\n"
                 status = (db.get_release(release_id) or {}).get("status", "failed")
                 if status in FINAL_STATUSES and not chunk:
                     if partial:
-                        yield f"data: {partial}\n\n"
+                        yield f"data: {shown(partial)}\n\n"
                     yield f"event: end\ndata: {status}\n\n"
                     return
                 if time.monotonic() - last_beat > 15:

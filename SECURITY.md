@@ -1137,3 +1137,7 @@ Found by an internal review and fixed:
   - **Conversion beacon limited per network**: `/t/e` (public, cross-origin) now also counts per /24 or /48, like
     the cookie banner; one sender rotating IPv6 addresses can no longer turn it into an endless stream of database
     writes that slows the dashboard.
+  - **Release logs masked for read-only accounts and API tokens**: a build can print a secret Mas did not know
+    (a Bearer token, a connection string, a private key); the release log and its live stream now hide those for
+    them, as the output of scheduled jobs already was (every line of a private key in the stream too).
+    Administrators still read the log as written.
