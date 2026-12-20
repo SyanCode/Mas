@@ -183,6 +183,7 @@ API_TOKEN_FORBIDDEN = (
     "/api/dns/wildcard",  # certbot as root and records written at the registrar for a whole domain
     "/api/supabase/studio-access",  # who reaches Supabase Studio, the admin console of every site's data
     "/api/deploy-watch",  # turning off the automatic rollback is a server setting, chosen by a person
+    "/api/cluster/fix",  # a fix asked by the primary (signed call, mas.clusterseal): never an API token
 )
 API_TOKEN_FORBIDDEN_RE = re.compile(
     r"^/api/apps/[^/]+/(env|cluster|cms/editors)$"  # variables; servers an app is copied to; who edits a site

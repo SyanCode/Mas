@@ -14,6 +14,7 @@ upstream of the app; a server that fails is left out until the next deploy.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import ipaddress
 import json
@@ -239,6 +240,18 @@ def _urllib_opener(method: str, url: str, headers: dict, body: bytes | None, tim
         return exc.code, {"detail": detail or exc.reason}
 
 
+# Fixes another server may be asked to apply from the primary's Servers page: those an API token may apply too
+# (api_deploy.health_fix). Deleting a certificate, restarting every site, cleaning the disk or opening the firewall
+# stays with a person at that server's own dashboard.
+REMOTE_FIX_EXCLUDED = ("disk-cleanup", "firewall-open-ports")
+
+
+def remote_fix_allowed(action: str) -> bool:
+    from mas.healthfix import ACTIONS
+    spec = ACTIONS.get(action)
+    return spec is not None and not spec.get("danger") and action not in REMOTE_FIX_EXCLUDED
+
+
 class Cluster:
     def __init__(self, host: Host, config: Config, db: Database, deployer: Deployer,
                  opener: Opener = _urllib_opener) -> None:
@@ -313,13 +326,55 @@ class Cluster:
             else:
                 from mas.health import run_checks
                 checks = run_checks(self.host, self.config, dns=False, db=self.db)
+            from mas.healthfix import ACTIONS
             errors = [c.title for c in checks if c.level == "error"]
+            fixes = [{"title": c.title, "action": c.action, "target": c.target, "label": ACTIONS[c.action]["label"]}
+                     for c in checks if c.level in ("error", "warning") and c.action and c.target
+                     and remote_fix_allowed(c.action)]
             self._health = {"checked_at": time.time(), "errors": len(errors),
-                            "warnings": sum(1 for c in checks if c.level == "warning"), "titles": errors[:5]}
+                            "warnings": sum(1 for c in checks if c.level == "warning"), "titles": errors[:5],
+                            "fixes": fixes[:10]}
         except Exception:  # noqa: BLE001 - the probe goes on without a summary
             log.exception("health summary failed")
         finally:
             self._health_lock.release()
+
+    def fix_here(self, action: str, target: str, actor: str) -> dict:
+        """A fix of this server's health page, asked by the primary (Servers page): only the ones an API token may
+        apply too, and only while the problem is still found here (HealthFixer checks it again)."""
+        if not remote_fix_allowed(action):
+            raise ClusterError("this fix is applied from the server's own dashboard")
+        from pathlib import Path
+        from mas.healthfix import FixError, HealthFixer
+
+        def redeploy(app_ids: list[str]) -> str:
+            for app_id in app_ids:
+                with contextlib.suppress(DeployError):
+                    self.deployer.enqueue(app_id, "manual", "health")
+            return "Deploying again: " + ", ".join(app_ids)
+
+        fixer = HealthFixer(self.host, self.config, Path(self.db.path).parent / "backups", redeploy, self.db)
+        try:
+            result = fixer.apply(action, target)
+        except FixError as exc:
+            self.db.audit(actor, f"fix-{action}", False, detail=f"{target}: {exc}"[:500])
+            raise ClusterError(str(exc)) from None
+        self.db.audit(actor, f"fix-{action}", result["ok"], detail=target)
+        if self._health is not None:
+            self._health = {**self._health, "checked_at": 0}  # looked at again at the next probe
+        return {"ok": bool(result.get("ok")), "output": str(result.get("output") or "")[-4000:]}
+
+    def fix_on(self, server_id: int, action: str, target: str) -> dict:
+        """Ask another server to apply one of the fixes its health summary offers."""
+        server = next((x for x in self.db.list_cluster_servers() if x["id"] == server_id), None)
+        if server is None:
+            raise ClusterError("unknown server")
+        if not remote_fix_allowed(action):
+            raise ClusterError("this fix is applied from the server's own dashboard")
+        answer = self._call(server, "POST", "/api/cluster/fix", {"action": action, "target": target}, timeout=180)
+        if not isinstance(answer, dict):
+            raise ClusterError(f"{server['name']}: an answer that is not an object")
+        return {"ok": answer.get("ok") is True, "output": str(answer.get("output") or "")[-4000:]}
 
     def _gitlab(self) -> list[dict]:
         """A GitLab running on this server, for the primary's GitLab settings (see mas.gitlab.detect)."""
@@ -462,6 +517,21 @@ class Cluster:
                           "url": g["url"][:300] if isinstance(g.get("url"), str)
                           and re.fullmatch(r"https?://[^\s<>\"'\\]+", g["url"]) else None}
                          for g in found[:10] if isinstance(g, dict)] if isinstance(found, list) else []
+        health = info.get("health")
+        if isinstance(health, dict) and number(health.get("errors")) is not None:
+            titles, fixes = health.get("titles"), health.get("fixes")
+            out["health"] = {
+                "checked_at": number(health.get("checked_at")) or 0, "errors": int(health["errors"]),
+                "warnings": int(number(health.get("warnings")) or 0),
+                "titles": [t for t in (text(x, 200) for x in titles[:5]) if t] if isinstance(titles, list) else [],
+                # only the fixes this server would ask for anyway (the agent checks again)
+                "fixes": [{"title": text(f.get("title"), 200), "action": f["action"], "target": f["target"][:200],
+                           "label": text(f.get("label"), 80)}
+                          for f in fixes[:10] if isinstance(f, dict) and isinstance(f.get("action"), str)
+                          and remote_fix_allowed(f["action"]) and isinstance(f.get("target"), str)]
+                if isinstance(fixes, list) else []}
+        elif "health" in info:  # not checked yet; an older Mas sends no summary at all (no line on the page)
+            out["health"] = None
         return out
 
     def add_server(self, url: str, token: str) -> dict:

@@ -30,6 +30,11 @@ class ServerBody(BaseModel):
     token: str = Field(min_length=10, max_length=200)
 
 
+class FixBody(BaseModel):
+    action: str = Field(max_length=40)
+    target: str = Field(max_length=200)
+
+
 class StandbyBody(BaseModel):
     standby: bool
 
@@ -124,6 +129,13 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
             db.audit(s.username, "cluster-leave", True, detail="; ".join(notes)[:500] or str(server_id))
             return {"notes": notes}
 
+        @app.post("/api/cluster/servers/{server_id}/fix")
+        async def fix_server(server_id: int, body: FixBody, s=Depends(current_session)) -> dict:
+            """Apply on another server a fix its health summary offers (never a dangerous one)."""
+            result = await asyncio.to_thread(call, cluster.fix_on, server_id, body.action, body.target)
+            db.audit(s.username, f"cluster-fix-{body.action}", result["ok"], detail=f"{server_id}: {body.target}"[:500])
+            return result
+
         @app.put("/api/cluster/servers/{server_id}/standby")
         async def standby(server_id: int, body: StandbyBody, s=Depends(current_session)) -> dict:
             """Whether this server receives the state (every secret) to take over if this one is lost."""
@@ -153,6 +165,11 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
     @app.get("/api/cluster/self")
     def self_info(_=Depends(peer)) -> dict:
         return cluster.info()
+
+    @app.post("/api/cluster/fix")
+    async def fix_here(body: FixBody, who=Depends(peer)) -> dict:
+        return await asyncio.to_thread(call, cluster.fix_here, body.action, body.target,
+                                       f"primary {who.get('name') or ''}".strip() if isinstance(who, dict) else "primary")
 
     @app.put("/api/cluster/state")
     async def receive_state(request: Request, _=Depends(peer)) -> dict:

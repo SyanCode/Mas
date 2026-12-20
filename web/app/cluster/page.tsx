@@ -7,6 +7,8 @@ import { Badge, Button, Card, ConfirmDialog, CopyCode, EmptyState, ErrorText, In
 import { api, ApiError, timeAgo } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 
+interface RemoteFix { title: string; action: string; target: string; label: string }
+
 interface ServerInfo {
   name: string;
   version: string;
@@ -18,7 +20,7 @@ interface ServerInfo {
   disk: { total_gb: number; free_gb: number } | null;
   uptime_s: number;
   apps: { id: string; name: string; type: string; domain: string | null; replica_of: string | null; status: string | null }[];
-  health?: { checked_at: number; errors: number; warnings: number; titles: string[] } | null;
+  health?: { checked_at: number; errors: number; warnings: number; titles: string[]; fixes?: RemoteFix[] } | null;
 }
 interface Peer { id: number; name: string; url: string; address: string | null; info: ServerInfo | null; error: string | null; latency_ms: number | null; down_for_s?: number | null; state_sent_at?: number | null; standby?: boolean }
 interface Overview { self: ServerInfo; servers: Peer[]; tokens: { id: number; name: string; created_at: string; last_used: string | null }[] }
@@ -126,7 +128,43 @@ function uptime(s: number, t: ReturnType<typeof useT>) {
   return d ? t("{d} d {h} h", { d, h }) : t("{h} h", { h });
 }
 
-function Metrics({ info, local = false }: { info: ServerInfo; local?: boolean }) {
+function RemoteFixes({ serverId, fixes, onDone }: { serverId: number; fixes: RemoteFix[]; onDone: () => void }) {
+  const t = useT();
+  const [asking, setAsking] = useState<RemoteFix | null>(null);
+  const [running, setRunning] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  async function apply(fix: RemoteFix) {
+    setAsking(null);
+    setRunning(true);
+    setMessage(null);
+    try {
+      const r = await api<{ ok: boolean; output: string }>(`/cluster/servers/${serverId}/fix`, { method: "POST", body: { action: fix.action, target: fix.target } });
+      setMessage({ ok: r.ok, text: r.output || (r.ok ? t("Done.") : t("The fix did not work.")) });
+      onDone();
+    } catch (e) {
+      setMessage({ ok: false, text: (e as ApiError).detail });
+    } finally {
+      setRunning(false);
+    }
+  }
+  return (
+    <div className="space-y-1.5">
+      {fixes.map((f) => (
+        <div key={`${f.action}:${f.target}`} className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-zinc-600 dark:text-zinc-400">{f.title}</span>
+          <Button variant="ghost" className="!px-2 !py-1 text-xs" disabled={running} onClick={() => setAsking(f)}>{t(f.label)}</Button>
+        </div>
+      ))}
+      {running && <Spinner />}
+      {message && (message.ok ? <p className="whitespace-pre-wrap text-xs text-emerald-600 dark:text-emerald-400">{message.text}</p> : <ErrorText>{message.text}</ErrorText>)}
+      <ConfirmDialog open={asking !== null} title={asking ? `${t(asking.label)} · ${asking.target}` : ""}
+        message={t("Mas applies this fix on that server, after checking there that the problem is still present.")}
+        confirmLabel={asking ? t(asking.label) : ""} onConfirm={() => asking && apply(asking)} onCancel={() => setAsking(null)} />
+    </div>
+  );
+}
+
+function Metrics({ info, local = false, serverId, onChange }: { info: ServerInfo; local?: boolean; serverId?: number; onChange?: () => void }) {
   const t = useT();
   const mem = info.memory;
   return (
@@ -154,6 +192,9 @@ function Metrics({ info, local = false }: { info: ServerInfo; local?: boolean })
             <ul className="list-disc pl-5 text-xs text-red-600 dark:text-red-400">
               {info.health.titles.map((title) => <li key={title}>{title}</li>)}
             </ul>
+          )}
+          {!local && serverId !== undefined && info.health?.fixes && info.health.fixes.length > 0 && (
+            <RemoteFixes serverId={serverId} fixes={info.health.fixes} onDone={onChange ?? (() => {})} />
           )}
         </div>
       )}
@@ -335,7 +376,7 @@ function Cluster() {
                     <ErrorText>{p.error}</ErrorText>
                     {p.down_for_s != null && <p className="text-xs text-zinc-500">{p.down_for_s >= 120 ? t("Silent for {n} min: its copies were moved to the other servers.", { n: Math.round(p.down_for_s / 60) }) : t("Silent for {n} s: after 2 minutes its copies move to another server.", { n: p.down_for_s })}</p>}
                   </div>
-                ) : p.info && <Metrics info={p.info} />}
+                ) : p.info && <Metrics info={p.info} serverId={p.id} onChange={load} />}
                 <label className="mt-3 flex items-start gap-2 text-xs text-zinc-500">
                   <input type="checkbox" className="mt-0.5" checked={p.standby !== false} onChange={(e) => standby(p, e.target.checked)} />
                   <span>{t("Can take over if this server is lost: it receives every secret (app variables, GitHub App key, accounts). Untick it for a server you trust less.")}</span>

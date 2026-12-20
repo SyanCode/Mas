@@ -636,3 +636,78 @@ def test_each_server_reports_a_health_summary_without_waiting_for_the_checks(tmp
         time.sleep(0.02)
     assert len(calls) == 2
     assert client.get("/api/cluster").json()["self"]["health"]["errors"] == 1
+
+
+def test_the_primary_applies_only_safe_fixes_on_another_server(tmp_path, monkeypatch):
+    """Signed by the primary, checked again there: a dangerous fix stays with a person at that server."""
+    from mas.agent import create_agent_app
+    from mas.cluster import remote_fix_allowed
+    from mas.health import Check
+    from mas.healthfix import HealthFixer
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    db = Database(tmp_path / "mas.db")
+    app = create_agent_app(host, Config(secret_key_path="/etc/mas/secret.key", cluster_role="agent",
+                                        cluster_address="10.0.0.7"), db)
+    client = TestClient(app)
+    token = app.state.cluster.create_token("primary")
+    applied = []
+    monkeypatch.setattr(HealthFixer, "apply", lambda self, action, target: applied.append((action, target))
+                        or {"ok": True, "output": "swap of 2 GB created"})
+    assert remote_fix_allowed("swap-create") and not remote_fix_allowed("cert-delete")
+    for action in ("cert-delete", "ssh-root-keys-only", "disk-cleanup", "firewall-open-ports", "nope"):
+        code, body = sealed(client, token, "POST", "/api/cluster/fix", {"action": action, "target": "x"})
+        assert code == 400 and "own dashboard" in body["detail"], (action, body)
+    assert applied == []
+    assert client.post("/api/cluster/fix", json={"action": "swap-create", "target": "swap"}).status_code == 401
+    code, body = sealed(client, token, "POST", "/api/cluster/fix", {"action": "swap-create", "target": "swap"})
+    assert code == 200 and body == {"ok": True, "output": "swap of 2 GB created"}
+    assert applied == [("swap-create", "swap")]
+    with db.tx() as c:
+        rows = c.execute("SELECT actor, action, ok FROM audit_log WHERE action = 'fix-swap-create'").fetchall()
+    assert [(r[1], r[2]) for r in rows] == [("fix-swap-create", 1)] and rows[0][0].startswith("primary")
+
+    # the summary offers only the safe fixes, and the primary keeps only those from what a server sends
+    cluster = app.state.cluster
+    cluster.run_checks = lambda: [Check("warning", "memory", "No swap", "x", action="swap-create", target="swap"),
+                                  Check("error", "certificates", "Unused certificate", "y", action="cert-delete",
+                                        target="old.example.com")]
+    cluster._health_lock.acquire()
+    cluster._refresh_health()
+    fixes = cluster.info()["health"]["fixes"]
+    assert [f["action"] for f in fixes] == ["swap-create"] and fixes[0]["label"]
+
+
+def test_a_peer_summary_is_filtered_by_the_primary(tmp_path):
+    from mas.cluster import Cluster
+    client, app, db, host, h = mas(tmp_path, "a")
+    cluster: Cluster = app.state.cluster
+    answer = {"name": "b", "version": "1", "address": "10.0.0.8", "load": [0.1], "apps": [], "health": {
+        "checked_at": 1, "errors": 2, "warnings": 1, "titles": ["Disk full\u202e", 7, "x" * 500],
+        "fixes": [{"title": "No swap", "action": "swap-create", "target": "swap", "label": "Create a swap file"},
+                  {"title": "Cert", "action": "cert-delete", "target": "a.example.com", "label": "Delete"},
+                  {"title": "Bad", "action": 3, "target": "x"}]}}
+    cluster._call = lambda server, method, path, body=None, timeout=15: answer
+    info = cluster.self_info({"name": "b", "url": "http://10.0.0.8:7070"})
+    assert info["health"]["errors"] == 2 and info["health"]["titles"][0] == "Disk full"
+    assert len(info["health"]["titles"]) == 2 and len(info["health"]["titles"][1]) == 200
+    assert [f["action"] for f in info["health"]["fixes"]] == ["swap-create"]
+    answer.pop("health")
+    assert "health" not in cluster.self_info({"name": "b", "url": "http://10.0.0.8:7070"})  # an older Mas
+
+
+def test_remote_fixes_are_for_administrators_in_the_dashboard(tmp_path):
+    client, app, db, host, h = mas(tmp_path, "a")
+    uid = db.get_user("admin")["id"] if hasattr(db, "get_user") else 1
+    token = auth.new_api_token()
+    db.create_api_token("w", auth.hash_token(token), uid, "write", None)
+    body = {"action": "swap-create", "target": "swap"}
+    r = TestClient(app).post("/api/cluster/servers/1/fix", json=body, headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 403
+    db.create_user("viewer", auth.hash_password(PASSWORD), role="viewer")
+    viewer = TestClient(app)
+    csrf = viewer.post("/api/login", json={"username": "viewer", "password": PASSWORD}).json()["csrf"]
+    assert viewer.post("/api/cluster/servers/1/fix", json=body, headers={"X-CSRF-Token": csrf}).status_code == 403
+    r = client.post("/api/cluster/servers/1/fix", json=body, headers=h)
+    assert r.status_code == 400 and r.json()["detail"] == "unknown server"
+    r = client.post("/api/cluster/servers/1/fix", json={**body, "action": "cert-delete"}, headers=h)
+    assert r.status_code == 400

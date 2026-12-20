@@ -1145,3 +1145,7 @@ Found by an internal review and fixed:
     the GitLab token, the signup code, the secrets of three ready-made services (a mail server among them), the Supabase keys and those of the remote backup copy,
     then calls every GET route as a read-only account and with read and
     write API tokens; a new route that returns one of them to those callers fails the suite.
+  - **Remote fixes stay narrow**: the primary may ask another server of the cluster to apply a health fix only
+    through a signed call (`POST /api/cluster/fix`), and only the fixes an API token may apply too; that server
+    refuses any other action and checks that the problem is still present. The route of the primary
+    (`/api/cluster/servers/{id}/fix`) is for administrators in the dashboard, never a read-only account or a token.

@@ -2517,5 +2517,8 @@
   "Open the address now and create the first account: until then, anyone who opens it can make themselves the owner.": "Ouvrez l’adresse maintenant et créez le premier compte : d’ici là, n’importe qui l’ouvrant peut s’en faire le propriétaire.",
   "6-digit code or recovery code": "Code à 6 chiffres ou code de secours",
   "No problem found": "Aucun problème trouvé",
-  "See and fix": "Voir et corriger"
+  "See and fix": "Voir et corriger",
+  "Done.": "C'est fait.",
+  "The fix did not work.": "La correction n'a pas fonctionné.",
+  "Mas applies this fix on that server, after checking there that the problem is still present.": "Mas applique cette correction sur ce serveur, après y avoir vérifié que le problème est toujours là."
 }

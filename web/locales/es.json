@@ -2513,5 +2513,8 @@
   "Open the address now and create the first account: until then, anyone who opens it can make themselves the owner.": "Abra la dirección ahora y cree la primera cuenta: hasta entonces, cualquiera que la abra puede hacerse propietario.",
   "6-digit code or recovery code": "Código de 6 dígitos o código de recuperación",
   "No problem found": "Ningún problema encontrado",
-  "See and fix": "Ver y corregir"
+  "See and fix": "Ver y corregir",
+  "Done.": "Hecho.",
+  "The fix did not work.": "La corrección no funcionó.",
+  "Mas applies this fix on that server, after checking there that the problem is still present.": "Mas aplica esta corrección en ese servidor, tras comprobar allí que el problema sigue presente."
 }
