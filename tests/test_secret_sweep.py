@@ -1,7 +1,7 @@
 """Every GET route, called as a read-only account and with read / write API tokens, never returns a planted secret.
 
 A new route that hands a read-only account or an API token app and service variables, a generated service or mailbox password,
-the SMTP password, the GitLab token, the S3 secret or recovery key of the remote backups, or the signup code fails
+the SMTP password, the GitLab token, the S3 secret or recovery key of the remote backups, the Supabase keys and passwords, or the signup code fails
 here, whatever its path. The administrator's own pages must still show them: the planted secrets are real."""
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ SECRET = "PlAnTeDsEcReT"
 PASSWORD = "correct horse battery"
 # where the administrator reads them, on purpose: app and service variables, a service's options, the signup code
 ADMIN_ONLY = {"/api/apps", "/api/apps/box", "/api/apps/box/stack", "/api/apps/mail/env", "/api/apps/mail/stack",
-              "/api/apps/mc/env", "/api/apps/web/env", "/api/signup/settings"}
+              "/api/apps/mc/env", "/api/apps/web/env", "/api/signup/settings", "/api/supabase/credentials"}
 
 
 @pytest.fixture
@@ -52,6 +52,12 @@ def planted(tmp_path, monkeypatch):
     db.set_setting("selfbackup:remote", json.dumps({  # the remote copy: S3 secret and the recovery key
         "endpoint": "https://s3.example.com", "bucket": "b", "access_key": "AK", "enabled": True,
         "secret_sealed": notifier._seal(SECRET + "6"), "key_sealed": notifier._seal(recovery_key)}))
+    db.save_supabase("supabase", status="running", dir="/srv/mas/supabase",  # the keys of every site's data
+                     ports=json.dumps({"kong_http": 8000, "postgres": 5432}),
+                     secrets=encrypt_env(fernet, {"ANON_KEY": SECRET + "a", "SERVICE_ROLE_KEY": SECRET + "b",
+                                                  "POSTGRES_PASSWORD": SECRET + "c", "JWT_SECRET": SECRET + "d",
+                                                  "DASHBOARD_USERNAME": "supabase",
+                                                  "DASHBOARD_PASSWORD": SECRET + "e"}))
     rid = db.create_release("web", "push", "admin", "a" * 40)
     db.update_release(rid, status="failed")
     # ready-made services: a free-form variable, and a password Mas generates

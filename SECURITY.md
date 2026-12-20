@@ -1142,6 +1142,6 @@ Found by an internal review and fixed:
     them, as the output of scheduled jobs already was (every line of a private key in the stream too).
     Administrators still read the log as written.
   - **A sweep test guards every read route**: `tests/test_secret_sweep.py` plants app variables, the SMTP password,
-    the GitLab token, the signup code, the secrets of three ready-made services (a mail server among them) and those of the remote backup copy,
+    the GitLab token, the signup code, the secrets of three ready-made services (a mail server among them), the Supabase keys and those of the remote backup copy,
     then calls every GET route as a read-only account and with read and
     write API tokens; a new route that returns one of them to those callers fails the suite.
