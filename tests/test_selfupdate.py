@@ -302,8 +302,9 @@ def test_a_new_version_that_does_not_answer_is_rolled_back(installed, monkeypatc
     monkeypatch.setattr(selfupdate, "build_web", lambda src, log=print: (src / "web" / "out" / "index.html").write_text("new"))
     from mas.db import Database
     Database(config.db_path).set_setting("hello", "world")
-    with pytest.raises(UpdateError, match="did not answer"):
-        selfupdate.self_update(config, log=lambda *_: None, serving=lambda c: False)
+    answers = iter([False, True])  # the new version does not answer, the previous one does
+    with pytest.raises(UpdateError, match="did not answer[\\s\\S]*answers again"):
+        selfupdate.self_update(config, log=lambda *_: None, serving=lambda c: next(answers))
     assert git(src, "rev-parse", "HEAD") == before
     assert (src / "web" / "out" / "index.html").read_text() == "old dashboard"
     restarts = [a for a in ran if a[:2] == ["systemctl", "restart"]]

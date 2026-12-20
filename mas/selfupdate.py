@@ -558,8 +558,10 @@ def _self_update(config: Config, tarball: Path | None, restart: bool, log, servi
         elif kept is not None:
             failed = src.with_name(f"{src.name}.mas-failed-{time.strftime('%Y%m%d%H%M%S')}")
             if src.exists():
-                src.rename(failed)
+                src.rename(failed)  # kept to look at what went wrong: the last KEEP_BACKUPS only
             kept.rename(src)
+            for old in sorted(src.parent.glob(f"{src.name}.mas-failed-*"))[:-KEEP_BACKUPS]:
+                shutil.rmtree(old, ignore_errors=True)
         else:
             return "the previous source was not kept: reinstall it"
         _run([str(Path(config.venv_dir) / "bin" / "pip"), "install", "--quiet", "--upgrade", str(src)], log=log)
@@ -607,6 +609,8 @@ def _self_update(config: Config, tarball: Path | None, restart: bool, log, servi
         if not serving(config):
             try:
                 back = roll_back(True)
+                back += " and answers again" if serving(config) else \
+                    ", but does not answer either: see its log (mas logs mas, or /var/log/mas.log)"
             except (UpdateError, OSError) as exc:
                 back = f"putting the previous version back failed: {exc}"
             raise UpdateError(f"the new version did not answer on port {config.port} within {HEALTH_WAIT}s: {back}"
