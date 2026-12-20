@@ -1149,3 +1149,14 @@ Found by an internal review and fixed:
     through a signed call (`POST /api/cluster/fix`), and only the fixes an API token may apply too; that server
     refuses any other action and checks that the problem is still present. The route of the primary
     (`/api/cluster/servers/{id}/fix`) is for administrators in the dashboard, never a read-only account or a token.
+  - **Apps on sysvinit (Devuan)**: each instance runs as the app's own user through `start-stop-daemon --chuid`,
+    with `setpriv --no-new-privs` (no setuid program gives it more rights), its variables single-quoted and prefixed
+    as on OpenRC (none can change the root script's own). The pid file is believed only for a process whose last
+    argument names the service, so a reused pid is never signalled. There is no sandbox or memory limit there: use a
+    systemd distribution for apps you do not trust.
+  - **No copy of a service script in /etc/init.d**: the copy Mas keeps before changing an app's init script goes to
+    `/etc/mas/backups/init.d` (0600), never next to it, where it would be one more service carrying the same name (on
+    sysvinit, stopping it stopped the app). Copies an older Mas left there move at the next deploy, and only
+    `mas-app-<id>.<n>` counts as an instance.
+  - **`systemctl enable/disable --now` outside systemd**: on OpenRC and sysvinit the service is now also started or
+    stopped; before, an instance removed by a scale down kept running on its port.

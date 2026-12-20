@@ -666,6 +666,13 @@ def check_platform(host: Host) -> list[Check]:
     from mas.platform import detect_init
     out = []
     init = detect_init(host)
+    if init == "sysvinit":
+        out.append(Check("info", "platform", "sysvinit: apps run without systemd's sandbox",
+                         "Node, Next.js and Python apps run from /etc/init.d/mas-app-* scripts that start them again "
+                         "after a crash, as their own user, but with no memory limit (no cgroup is set up here) and "
+                         "without the read-only system, private /tmp and other protections systemd adds.",
+                         "Use a systemd distribution for apps you do not trust, or run them as a ready-made "
+                         "service (container)."))
     if init == "openrc":
         out.append(Check("info", "platform", "OpenRC: apps run without systemd's sandbox",
                          "Node, Next.js and Python apps run under supervise-daemon (/etc/init.d/mas-app-*), as "

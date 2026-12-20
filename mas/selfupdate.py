@@ -324,15 +324,25 @@ OPENRC_BACKUPS = Path("/etc/mas")
 
 
 def refresh_openrc(src: Path, log=print) -> None:
-    """OpenRC (Alpine…): install the /etc/init.d/mas of the new version when it changed (taken on the restart)."""
-    template = src / "deploy" / "mas.openrc"
-    if not OPENRC_PATH.is_file() or not template.is_file():
+    """OpenRC (Alpine…) and sysvinit (Devuan): install the /etc/init.d/mas of the new version when it changed (taken
+    on the restart), the one written for the init system already there."""
+    if not OPENRC_PATH.is_file():
+        return
+    current = OPENRC_PATH.read_text(encoding="utf-8", errors="replace")
+    if current.startswith("#!/sbin/openrc-run"):
+        name = "mas.openrc"
+    elif "mas-supervise:" in current:
+        name = "mas.sysv"
+    else:
+        return  # written by someone else: left alone
+    template = src / "deploy" / name
+    if not template.is_file():
         return
     rendered = template.read_text(encoding="utf-8")
-    if rendered == OPENRC_PATH.read_text(encoding="utf-8"):
+    if rendered == current:
         return
-    # Not next to it: every file of /etc/init.d is a service for OpenRC.
-    backup = OPENRC_BACKUPS / f"mas.openrc.mas-bak-{time.strftime('%Y%m%d%H%M%S')}"
+    # Not next to it: every file of /etc/init.d is a service.
+    backup = OPENRC_BACKUPS / f"{name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}"
     backup.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(OPENRC_PATH, backup)
     backup.chmod(0o644)
@@ -344,7 +354,7 @@ LOGROTATE_PATH = Path("/etc/logrotate.d/mas")
 
 
 def refresh_logrotate(src: Path, log=print) -> None:
-    """OpenRC: the rotation of /var/log/mas.log and /var/log/mas/*.log, as install.sh writes it. A file without
+    """OpenRC and sysvinit: the rotation of /var/log/mas.log and /var/log/mas/*.log, as install.sh writes it. A file without
     the "# Written by Mas" line is the administrator's and stays."""
     template = src / "deploy" / "mas.logrotate"
     if not OPENRC_PATH.is_file() or not template.is_file() or not LOGROTATE_PATH.parent.is_dir():

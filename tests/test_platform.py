@@ -33,7 +33,7 @@ def test_systemctl_becomes_rc_service_on_openrc():
     w = which_only()
     assert translate_argv(["systemctl", "reload", "nginx"], "openrc", w) == ["rc-service", "nginx", "reload"]
     assert translate_argv(["systemctl", "restart", "php-fpm83.service"], "openrc", w) == ["rc-service", "php-fpm83", "restart"]
-    assert translate_argv(["systemctl", "enable", "--now", "redis"], "openrc", w) == ["rc-update", "add", "redis", "default"]
+    assert translate_argv(["systemctl", "enable", "redis"], "openrc", w) == ["rc-update", "add", "redis", "default"]
     assert translate_argv(["systemctl", "disable", "redis"], "openrc", w) == ["rc-update", "del", "redis", "default"]
     assert translate_argv(["systemctl", "is-active", "--quiet", "mas"], "openrc", w) == ["rc-service", "-q", "mas", "status"]
     assert translate_argv(["systemctl", "daemon-reload"], "openrc", w) == ["true"]
@@ -43,8 +43,8 @@ def test_systemctl_untouched_on_systemd_and_odd_commands_untouched():
     w = which_only("docker")
     argv = ["systemctl", "reload", "nginx"]
     assert translate_argv(argv, "systemd", w) == argv
-    # several units, unknown verbs and names starting with a dash are left as they are
-    for odd in (["systemctl", "restart", "a", "b"], ["systemctl", "show", "x"], ["systemctl", "list-units"]):
+    # unknown verbs and names starting with a dash are left as they are (several units: see below)
+    for odd in (["systemctl", "show", "x"], ["systemctl", "list-units"]):
         assert translate_argv(odd, "openrc", w) == odd
 
 
@@ -310,6 +310,11 @@ def test_installer_knows_openrc_and_alpine():
     assert subprocess.run(["bash", "-n", str(root / "deploy" / "install.sh")]).returncode == 0
     openrc_script = (root / "deploy" / "mas.openrc").read_text()
     assert openrc_script.startswith("#!/sbin/openrc-run") and 'command_args="serve"' in openrc_script
+    # Devuan: sysvinit found from PID 1 and the tools its script needs; Mas's own script for it
+    assert "INIT=sysvinit" in script and '"$SRC/deploy/mas.sysv" /etc/init.d/mas' in script
+    sysv = root / "deploy" / "mas.sysv"
+    assert subprocess.run(["sh", "-n", str(sysv)]).returncode == 0
+    assert "# Provides:          mas\n" in sysv.read_text() and "/opt/mas/venv/bin/mas serve" in sysv.read_text()
 
 
 def test_systemd_run_runs_the_command_itself_on_openrc():
@@ -446,7 +451,34 @@ def test_sysvinit_services_are_run_with_service(tmp_path):
     assert translate_argv(["systemctl", "reload", "nginx"], "sysvinit", w) == ["service", "nginx", "reload"]
     assert translate_argv(["systemctl", "is-active", "--quiet", "php8.2-fpm.service"], "sysvinit", w) == \
         ["service", "php8.2-fpm", "status"]
-    assert translate_argv(["systemctl", "enable", "nginx"], "sysvinit", w) == ["update-rc.d", "nginx", "defaults"]
+    assert translate_argv(["systemctl", "enable", "nginx"], "sysvinit", w) == \
+        ["sh", "-c", 'for s; do update-rc.d "$s" defaults && update-rc.d "$s" enable || exit 1; done', "sh", "nginx"]
     assert translate_argv(["systemctl", "daemon-reload"], "sysvinit", w) == ["true"]
     assert translate_argv(["systemctl", "reload", "-x"], "sysvinit", w) == ["systemctl", "reload", "-x"]
     assert translate_argv(["systemd-run", "--wait", "--pipe", "certbot", "renew"], "sysvinit", w) == ["certbot", "renew"]
+
+
+def test_enable_and_disable_now_start_and_stop_without_systemd(tmp_path):
+    """systemctl enable --now starts the service and disable --now stops it: on OpenRC the first only added it to
+    the runlevel and the second left it running (an instance removed by a scale down kept its port)."""
+    import subprocess
+    w = lambda name: None
+    on = translate_argv(["systemctl", "enable", "--now", "mas-app-a.service", "mas-app-a.1.service"], "openrc", w)
+    assert on == ["sh", "-c", 'for s; do rc-update add "$s" default && rc-service "$s" start || exit 1; done',
+                  "sh", "mas-app-a", "mas-app-a.1"]
+    off = translate_argv(["systemctl", "disable", "--now", "redis"], "sysvinit", w)
+    assert off == ["sh", "-c", 'for s; do service "$s" stop; update-rc.d "$s" disable || exit 1; done', "sh", "redis"]
+    # the script really runs both commands for every name, which stay arguments (never shell code)
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    log = tmp_path / "log"
+    for tool in ("rc-update", "rc-service"):
+        (bin_ / tool).write_text(f'#!/bin/sh\necho {tool} "$@" >> {log}\n')
+        (bin_ / tool).chmod(0o755)
+    import os
+    odd = translate_argv(["systemctl", "enable", "--now", "a", "b"], "openrc", w)
+    subprocess.run(odd, check=True, env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"})
+    assert log.read_text().splitlines() == ["rc-update add a default", "rc-service a start",
+                                            "rc-update add b default", "rc-service b start"]
+    # a name that is not a plain service name is never translated
+    assert translate_argv(["systemctl", "enable", "--now", "a;reboot"], "openrc", w)[0] == "systemctl"

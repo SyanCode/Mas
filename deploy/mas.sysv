@@ -1,0 +1,57 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          mas
+# Required-Start:    $network $remote_fs $syslog
+# Required-Stop:     $network $remote_fs $syslog
+# Should-Start:      nginx docker
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Mas server dashboard
+### END INIT INFO
+# Mas agent + dashboard on sysvinit (Devuan). Installed by deploy/install.sh as /etc/init.d/mas.
+#
+# Runs as root for the same reasons as mas.service (read /proc of every user and the container socket, restart
+# services). sysvinit has no sandbox like systemd's: the API still listens on 127.0.0.1 only. A shell loop started
+# by start-stop-daemon runs Mas again 3 seconds after it stops, as Restart=on-failure does; stop ends the loop and
+# Mas (its process group). The update Mas starts runs in its own session, so restarting Mas does not stop it.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+NAME=mas
+PIDFILE=/run/mas.pid
+LOG=/var/log/mas.log
+
+running() {
+	pid=$(cat "$PIDFILE" 2> /dev/null) || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	# only the loop started here: a pid reused by another program is never signalled
+	[ "$(tr '\000' '\n' 2> /dev/null < "/proc/$pid/cmdline" | tail -n 1)" = "mas-supervise:$NAME" ]
+}
+
+start() {
+	if running; then echo "Mas is running"; return 0; fi
+	rm -f "$PIDFILE"
+	umask 0077
+	touch "$LOG"
+	PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2 exec_log=$LOG start-stop-daemon --start --background --make-pidfile \
+		--pidfile "$PIDFILE" --chdir / --exec /bin/sh -- \
+		-c 'while :; do /opt/mas/venv/bin/mas serve >> "$exec_log" 2>&1 < /dev/null; sleep 3; done' "mas-supervise:$NAME"
+}
+
+stop() {
+	if ! running; then rm -f "$PIDFILE"; return 0; fi
+	# start-stop-daemon forks again after setsid: the group comes from /proc (state, parent, group)
+	pgid=$(sed 's/.*) //' "/proc/$pid/stat" | cut -d' ' -f3)
+	case "$pgid" in ''|*[!0-9]*|0|1) kill -TERM "$pid"; rm -f "$PIDFILE"; return 1 ;; esac
+	kill -TERM "-$pgid" 2> /dev/null
+	i=0
+	while kill -0 "-$pgid" 2> /dev/null && [ "$i" -lt 75 ]; do sleep 0.2; i=$((i + 1)); done
+	kill -KILL "-$pgid" 2> /dev/null
+	rm -f "$PIDFILE"
+}
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+	restart|force-reload|reload) stop && start ;;
+	status) if running; then echo "Mas is running"; else echo "Mas is not running"; exit 3; fi ;;
+	*) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 2 ;;
+esac

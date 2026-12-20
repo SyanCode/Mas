@@ -375,3 +375,23 @@ def test_service_files_are_written_whole_or_not_at_all(tmp_path, monkeypatch):
     assert unit.read_text() == "[Service]\nold\n" and not list(tmp_path.glob(".*mas-tmp"))
     selfupdate._write_atomic(unit, "[Service]\nnew\n")
     assert unit.read_text() == "[Service]\nnew\n" and (unit.stat().st_mode & 0o777) == 0o644
+
+
+def test_init_script_refresh_keeps_the_init_system_of_the_server(tmp_path, monkeypatch):
+    """Devuan: /etc/init.d/mas is the sysvinit script; an update must refresh it from mas.sysv, never put the OpenRC
+    one in its place (sysvinit cannot run it: Mas would not start again). A script of someone else stays."""
+    from pathlib import Path
+
+    from mas import selfupdate
+    init_d, etc = tmp_path / "init.d", tmp_path / "etc-mas"
+    init_d.mkdir()
+    monkeypatch.setattr(selfupdate, "OPENRC_PATH", init_d / "mas")
+    monkeypatch.setattr(selfupdate, "OPENRC_BACKUPS", etc)
+    root = Path(__file__).resolve().parent.parent
+    (init_d / "mas").write_text("#!/bin/sh\n# old\n... mas-supervise:$NAME ...\n")
+    selfupdate.refresh_openrc(root, log=lambda _: None)
+    assert (init_d / "mas").read_text() == (root / "deploy" / "mas.sysv").read_text()
+    assert [p.name for p in etc.iterdir()][0].startswith("mas.sysv.mas-bak-")
+    (init_d / "mas").write_text("#!/bin/sh\n# my own\n")
+    selfupdate.refresh_openrc(root, log=lambda _: None)
+    assert (init_d / "mas").read_text() == "#!/bin/sh\n# my own\n"

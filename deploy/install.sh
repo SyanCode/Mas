@@ -58,8 +58,11 @@ if [ -d /run/systemd/system ]; then
     INIT=systemd
 elif command -v openrc-run >/dev/null || [ -x /sbin/openrc-run ]; then
     INIT=openrc
+elif [ "$(cat /proc/1/comm 2>/dev/null)" = init ] && [ -d /etc/init.d ] && command -v start-stop-daemon >/dev/null \
+        && command -v update-rc.d >/dev/null && command -v service >/dev/null; then
+    INIT=sysvinit  # Devuan
 else
-    die "Mas needs systemd or OpenRC (WSL without systemd, runit, s6… are not supported)"
+    die "Mas needs systemd, OpenRC or sysvinit (WSL without systemd, runit, s6… are not supported)"
 fi
 # Start, stop, reload and enable a service whatever the init system.
 svc() {  # svc <verb> <service>
@@ -68,6 +71,13 @@ svc() {  # svc <verb> <service>
             enable) systemctl enable --now --quiet "$2" ;;
             active) systemctl is-active --quiet "$2" ;;
             *) systemctl "$1" "$2" ;;
+        esac
+    elif [ "$INIT" = sysvinit ]; then
+        case "$1" in
+            enable) update-rc.d "$2" defaults >/dev/null 2>&1 && update-rc.d "$2" enable >/dev/null 2>&1 \
+                && service "$2" start >/dev/null 2>&1 ;;
+            active) service "$2" status >/dev/null 2>&1 ;;
+            *) service "$2" "$1" ;;
         esac
     else
         case "$1" in
@@ -94,7 +104,7 @@ for id in $ID ${ID_LIKE:-}; do
 done
 [ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Amazon Linux, Arch, openSUSE, Alpine or Gentoo)"
 log "Distribution: ${PRETTY_NAME:-$ID} ($FAMILY, $INIT)"
-[ "$INIT" = systemd ] || warn "OpenRC: every feature works, but apps (and Mas) run without systemd's sandbox \
+[ "$INIT" = systemd ] || warn "$INIT: every feature works, but apps (and Mas) run without systemd's sandbox \
 (see 'mas platform')"
 
 # -- packages -----------------------------------------------------------------
@@ -107,7 +117,17 @@ case "$FAMILY" in
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
         # shellcheck disable=SC2086
-        apt-get install -y -qq --no-install-recommends python3-venv git certbot python3-certbot-nginx $NEED >/dev/null
+        if ! apt-get install -y -qq --no-install-recommends python3-venv git certbot python3-certbot-nginx $NEED >/dev/null; then
+            # Without IPv6 (ipv6.disable=1, some VPS), the default site of Debian's nginx (listen [::]:80) stops
+            # nginx from starting, and its package from installing: that line goes, the packages are set up again.
+            [ ! -e /proc/net/if_inet6 ] && [ -f /etc/nginx/sites-available/default ] || die "apt-get install failed"
+            warn "no IPv6 on this server: taking 'listen [::]:80' out of nginx's default site"
+            sed -i '/^[[:space:]]*listen[[:space:]]*\[::\]:80/d' /etc/nginx/sites-available/default
+            dpkg --configure -a >/dev/null
+            # shellcheck disable=SC2086
+            apt-get install -y -qq --no-install-recommends python3-venv git certbot python3-certbot-nginx $NEED \
+                >/dev/null || die "apt-get install failed"
+        fi
         # Ubuntu 22.04 has Python 3.10 by default, and 3.11 as a package of its own
         python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null \
             || apt-get install -y -qq --no-install-recommends python3.11 python3.11-venv >/dev/null \
@@ -265,6 +285,12 @@ if [ "$INIT" = systemd ]; then
         log "Turning on logrotate.timer (the logs of nginx are rotated every day)"
         systemctl enable --now --quiet logrotate.timer || warn "logrotate.timer could not be started"
     fi
+elif [ "$INIT" = sysvinit ] && ! svc active cron; then
+    # Devuan: cron runs logrotate and the daily apt job; minimal images come without it
+    log "Starting cron (it runs logrotate and the security updates every day)"
+    command -v cron >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cron >/dev/null \
+        || warn "cron could not be installed"
+    svc enable cron || warn "cron could not be started: the logs will not be rotated"
 elif [ -x /etc/periodic/daily/logrotate ] && ! svc active crond; then
     log "Starting crond (it runs logrotate every day for the logs of nginx)"
     # Alpine: crond's service script comes with busybox-openrc, missing from minimal images
@@ -400,6 +426,18 @@ if [ "$INIT" = systemd ]; then
     systemctl daemon-reload
     systemctl enable --quiet mas
     systemctl restart mas
+elif [ "$INIT" = sysvinit ]; then
+    log "Installing /etc/init.d/mas (sysvinit)"
+    if [ -f /etc/init.d/mas ] && ! cmp -s "$SRC/deploy/mas.sysv" /etc/init.d/mas; then
+        install -m 644 /etc/init.d/mas "$ETC/mas.sysv.mas-bak-$STAMP"  # out of /etc/init.d: every file is a service
+    fi
+    install -m 755 "$SRC/deploy/mas.sysv" /etc/init.d/mas
+    if [ -d /etc/logrotate.d ] && { [ ! -e /etc/logrotate.d/mas ] || grep -q '^# Written by Mas' /etc/logrotate.d/mas; }; then
+        install -m 644 "$SRC/deploy/mas.logrotate" /etc/logrotate.d/mas
+    fi
+    update-rc.d mas defaults >/dev/null 2>&1
+    update-rc.d mas enable >/dev/null 2>&1
+    service mas restart >/dev/null 2>&1 || service mas start
 else
     log "Installing /etc/init.d/mas (OpenRC)"
     if [ -f /etc/init.d/mas ] && ! cmp -s "$SRC/deploy/mas.openrc" /etc/init.d/mas; then

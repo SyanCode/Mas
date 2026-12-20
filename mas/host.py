@@ -29,6 +29,8 @@ log = logging.getLogger(__name__)
 
 DOCKER_SOCKET = "/var/run/docker.sock"
 MAX_READ_BYTES = 4 * 1024 * 1024
+# Folders whose every file is read (every file of /etc/init.d is a service): their backups go elsewhere.
+BACKUP_ELSEWHERE = {"/etc/init.d": "/etc/mas/backups/init.d"}
 
 
 @dataclass
@@ -411,14 +413,25 @@ class Host:
         return False
 
     def backup(self, path: str) -> str | None:
-        """Copy ``path`` to ``<path>.mas-bak-<timestamp>`` before it is changed."""
+        """Copy ``path`` to ``<path>.mas-bak-<timestamp>`` before it is changed. A file of a folder where every file
+        counts (an /etc/init.d script: a copy there would be one more service, with the same name inside) is copied to
+        /etc/mas/backups/<folder> instead, not executable."""
         real = self.real(path)
         if not real.is_file():
             return None
-        dest = real.with_name(f"{real.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}")
+        name = f"{real.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}"
+        parent = str(PurePosixPath(path).parent)
+        elsewhere = BACKUP_ELSEWHERE.get(parent)
+        if elsewhere:
+            self.makedirs(elsewhere, mode=0o700)
+            dest = self.real(f"{elsewhere}/{name}")
+        else:
+            dest = real.with_name(name)
         if dest.is_symlink():
             dest.unlink()
         shutil.copy2(real, dest)
+        if elsewhere:
+            dest.chmod(0o600)
         return self.virtual(dest)
 
     def symlink_atomic(self, target: str, link: str) -> None:

@@ -126,10 +126,9 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
       ``compose``).
     - Without systemd as PID 1 (OpenRC, sysvinit as on Devuan, runit, a container), ``systemd-run … cmd`` runs ``cmd``
       itself: systemd-run cannot work there, and there is no sandbox of mas.service to leave.
-    - On sysvinit, the same verbs become ``service <name> <verb>`` and ``update-rc.d``.
-    - On OpenRC, ``systemctl start|stop|restart|reload|status|is-active|enable|disable <unit>`` becomes the matching
-      ``rc-service`` / ``rc-update`` command, and ``systemctl daemon-reload`` a no-op (``true``). Anything else is
-      left as is: it fails as it would without systemd, which the caller already handles.
+    - On OpenRC and sysvinit, ``systemctl start|stop|restart|reload|status|is-active|enable|disable <unit>…``
+      becomes the matching ``rc-service`` / ``rc-update`` or ``service`` / ``update-rc.d`` commands (_rc), and
+      ``systemctl daemon-reload`` a no-op (``true``).
     """
     if not argv:
         return argv
@@ -138,10 +137,32 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
         return ["podman", *argv[1:]]
     if head == "systemd-run" and init != "systemd":
         return _without_systemd_run(argv)
-    if head == "systemctl" and init == "sysvinit":
-        return _sysvinit(argv)
-    if head != "systemctl" or init != "openrc":
-        return argv
+    if head == "systemctl" and init in ("openrc", "sysvinit"):
+        return _rc(argv, init)
+    return argv
+
+
+# One service's command on OpenRC and on sysvinit ($s is the service, set by the loop of _rc).
+_RC_VERBS = {
+    "openrc": {"start": "rc-service $s start", "stop": "rc-service $s stop", "restart": "rc-service $s restart",
+               "reload": "rc-service $s reload", "status": "rc-service $s status",
+               "is-active": "rc-service $s status", "enable": "rc-update add $s default",
+               "disable": "rc-update del $s default"},
+    # The init scripts of Debian exit 0 from status only when the service runs (LSB). update-rc.d disable keeps the
+    # links (as stop links): defaults alone does nothing once they exist, so enable runs update-rc.d enable as well.
+    "sysvinit": {"start": "service $s start", "stop": "service $s stop", "restart": "service $s restart",
+                 "reload": "service $s reload", "status": "service $s status",
+                 "is-active": "service $s status", "enable": "update-rc.d $s defaults && update-rc.d $s enable",
+                 "disable": "update-rc.d $s disable"},
+}
+
+
+def _rc(argv: list[str], init: str) -> list[str]:
+    """``systemctl`` on OpenRC (``rc-service`` / ``rc-update``) and on sysvinit (``service`` / ``update-rc.d``).
+
+    ``enable --now`` starts the service too and ``disable --now`` stops it first, as with systemd; several units are
+    taken one after the other. Those run as one ``sh -c`` whose service names are its arguments, never part of the
+    script. Anything else is left as is: it fails as it would without systemd, which the caller already handles."""
     args = [a for a in argv[1:] if not a.startswith("-")]
     flags = [a for a in argv[1:] if a.startswith("-")]
     if not args:
@@ -149,46 +170,21 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
     verb, units = args[0], args[1:]
     if verb == "daemon-reload":
         return ["true"]
-    if len(units) != 1:
+    verbs = _RC_VERBS[init]
+    names = [_rc_name(u) for u in units]
+    if not names or None in names or verb not in verbs:
         return argv
-    name = _rc_name(units[0])
-    if name is None:
-        return argv
-    if verb in ("start", "stop", "restart", "reload", "status"):
-        return ["rc-service", name, verb]
-    if verb == "is-active":
-        # rc-service exits 0 only when the service is started, as systemctl is-active does.
-        return ["rc-service", "-q", name, "status"] if {"--quiet", "-q"} & set(flags) else ["rc-service", name, "status"]
-    if verb == "enable":
-        return ["rc-update", "add", name, "default"]
-    if verb == "disable":
-        return ["rc-update", "del", name, "default"]
-    return argv
-
-
-def _sysvinit(argv: list[str]) -> list[str]:
-    """``systemctl`` for the services of a sysvinit server (Devuan): ``service`` and ``update-rc.d``. Anything else is
-    left as is (it fails, as without systemd)."""
-    args = [a for a in argv[1:] if not a.startswith("-")]
-    if not args:
-        return argv
-    verb, units = args[0], args[1:]
-    if verb == "daemon-reload":
-        return ["true"]
-    if len(units) != 1:
-        return argv
-    name = _rc_name(units[0])
-    if name is None:
-        return argv
-    if verb in ("start", "stop", "restart", "reload", "status"):
-        return ["service", name, verb]
-    if verb == "is-active":  # the init scripts of Debian exit 0 from status only when the service runs (LSB)
-        return ["service", name, "status"]
-    if verb == "enable":
-        return ["update-rc.d", name, "defaults"]
-    if verb == "disable":
-        return ["update-rc.d", name, "disable"]
-    return argv
+    script = verbs[verb]
+    if init == "openrc" and verb == "is-active" and {"--quiet", "-q"} & set(flags):
+        script = "rc-service -q $s status"
+    if "--now" in flags and verb == "enable":
+        script = f"{script} && {verbs['start']}"
+    elif "--now" in flags and verb == "disable":
+        script = f"{verbs['stop']}; {script}"  # stopped even where it was never enabled
+    if len(names) == 1 and "&&" not in script and ";" not in script:
+        return [w.replace("$s", names[0]) for w in script.split()]
+    script = script.replace("$s", '"$s"')
+    return ["sh", "-c", f"for s; do {script} || exit 1; done", "sh", *names]
 
 
 @dataclass
@@ -313,17 +309,21 @@ def features(info: PlatformInfo, host) -> list[Feature]:
                "apk": "apk add", "emerge": "emerge"}.get(info.package_manager or "", f"{pm} install")
     out = [
         Feature("discovery", True, "Sites, ports, processes and containers are read on every Linux system."),
-        Feature("init", info.init in ("systemd", "openrc"),
+        Feature("init", info.init in ("systemd", "openrc", "sysvinit"),
                 {"systemd": "systemd: services listed, started, stopped and enabled at boot.",
-                 "openrc": "OpenRC: services listed and driven with rc-service / rc-update."}.get(
-                    info.init, "No supported init system found (systemd or OpenRC)."),
-                None if info.init in ("systemd", "openrc") else "Mas needs systemd or OpenRC."),
-        Feature("deploy", info.init in ("systemd", "openrc"),
+                 "openrc": "OpenRC: services listed and driven with rc-service / rc-update.",
+                 "sysvinit": "sysvinit: services driven with service / update-rc.d."}.get(
+                    info.init, "No supported init system found (systemd, OpenRC or sysvinit)."),
+                None if info.init in ("systemd", "openrc", "sysvinit") else "Mas needs systemd, OpenRC or sysvinit."),
+        Feature("deploy", info.init in ("systemd", "openrc", "sysvinit"),
                 {"systemd": "Apps from GitHub / GitLab run as generated, hardened systemd units.",
                  "openrc": "Apps from GitHub / GitLab run under supervise-daemon (/etc/init.d/mas-app-*), as their "
-                           "own user, without systemd's sandbox."}.get(
-                    info.init, "Deploying apps needs systemd or OpenRC; discovery and health checks work without."),
-                None if info.init in ("systemd", "openrc") else "Use a systemd or OpenRC distribution."),
+                           "own user, without systemd's sandbox.",
+                 "sysvinit": "Apps from GitHub / GitLab run from /etc/init.d/mas-app-* scripts that start them again "
+                             "after a crash, as their own user, without systemd's sandbox or a memory limit."}.get(
+                    info.init, "Deploying apps needs systemd, OpenRC or sysvinit; discovery and health checks work "
+                               "without."),
+                None if info.init in ("systemd", "openrc", "sysvinit") else "Use a systemd or OpenRC distribution."),
         Feature("nginx", "nginx" in info.web_servers,
                 "nginx serves the sites Mas creates." if "nginx" in info.web_servers else "nginx is not installed.",
                 None if "nginx" in info.web_servers else f"{install} nginx"),

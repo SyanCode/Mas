@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
@@ -1776,14 +1777,144 @@ def test_a_domain_of_another_app_is_refused_at_once(api):
     assert client.patch("/api/apps/blog", json={"domain": "news.example.com"}, headers=h).status_code == 200
 
 
-def test_sysvinit_refuses_an_app_process_before_switching(env):
-    """Devuan (sysvinit): nothing would keep a Node app running, so the deploy stops with a clear reason, before
-    the live release changes."""
+def test_sysvinit_runs_apps_under_start_stop_daemon(env):
+    """Devuan (sysvinit): an app instance is an LSB /etc/init.d script; its loop runs the app as the app's user."""
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host._init = "sysvinit"
+    host.write_text("/sbin/start-stop-daemon", "")
+    deployer.health_check = lambda url, h, t: (True, "HTTP 200")
+    db.update_app("web", type="node", extra_ports=json.dumps([7101]), resources=json.dumps({"memory_mb": 512}))
+
+    def scripts(argv, cwd, env_vars):
+        if argv[:2] == ["git", "clone"]:
+            (Path(argv[-1]) / "package.json").write_text(json.dumps({"scripts": {"start": "node server.js"}}))
+
+    host.stream_hooks.append(scripts)
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+    script = host.read_text("/etc/init.d/mas-app-web")
+    assert script.startswith("#!/bin/sh\n### BEGIN INIT INFO\n# Provides:          mas-app-web\n")
+    assert "OWNER='mas-web:mas-web'" in script and "--chdir '/srv/mas/apps/web/current'" in script
+    assert "\tPORT=7100\n" in script and "--max-old-space-size=384" in script
+    assert "NAME=mas-app-web.2\n" in host.read_text("/etc/init.d/mas-app-web.2")
+    assert host.real("/etc/init.d/mas-app-web").stat().st_mode & 0o777 == 0o755
+    ran = [host._argv(a) for a in host.executed]
+    assert ["service", "mas-app-web.2", "restart"] in ran
+    assert any(a[:2] == ["sh", "-c"] and "update-rc.d" in a[2] and a[-1] == "mas-app-web" for a in ran)
+
+    # scaled down: the second instance is stopped before its script goes away
+    db.update_app("web", extra_ports="[]")
+    rid, ok = deploy_once(env, SHA2)
+    assert ok, deployer.log_path("web", rid).read_text()
+    stops = [host._argv(a) for a in host.executed if host._argv(a)[-1:] == ["mas-app-web.2"]]
+    assert any('service "$s" stop' in a[2] for a in stops if a[:2] == ["sh", "-c"])
+    assert not host.exists("/etc/init.d/mas-app-web.2")
+
+
+def test_sysvinit_without_start_stop_daemon_refuses_an_app_process_before_switching(env):
+    """sysvinit without start-stop-daemon (or runit): nothing would keep a Node app running, so the deploy stops
+    with a clear reason, before the live release changes."""
     host, db, deployer = env["host"], env["db"], env["deployer"]
     host._init = "sysvinit"
     rid, ok = deploy_once(env, SHA1)
     assert not ok
     error = db.get_release(rid)["error"]
-    assert "sysvinit" in error and "systemd or OpenRC" in error
+    assert "sysvinit" in error and "start-stop-daemon" in error
     assert not host.exists("/srv/mas/apps/web/current")
     assert not host.exists("/etc/systemd/system/mas-app-web.service")
+
+
+@pytest.mark.skipif(os.geteuid() != 0 or not shutil.which("start-stop-daemon"),
+                    reason="runs the init script for real: root and start-stop-daemon")
+def test_sysvinit_script_keeps_the_app_running_and_stops_all_of_it(tmp_path):
+    """The generated script for real: the app starts in its own session, comes back after a crash, and stop ends the
+    loop and the app; a pid file pointing at another process is not believed."""
+    import subprocess
+    import time as _time
+
+    from mas.envcrypt import shell_env_file
+    name = f"mas-app-test{os.getpid()}"
+    env_file = tmp_path / "env.sh"
+    env_file.write_text(shell_env_file({"OWNER": "evil", "PIDFILE": "/tmp/x", "GREETING": "it's $(id)"}))
+    pids = tmp_path / "pids"
+    (tmp_path / "app.sh").write_text(f'echo "$GREETING|$PORT|$OWNER" > {tmp_path}/env.out; echo $$ >> {pids}; '
+                                     'exec sleep 300\n')
+    app = f"/bin/sh {tmp_path}/app.sh"
+    script = tmp_path / name
+    script.write_text(templates.sysv_unit(name, "test", "acme/test", "root", str(tmp_path), str(env_file), 7199,
+                                          "/usr/bin:/bin", app, str(tmp_path / "app.log")))
+    script.chmod(0o755)
+
+    def sh(verb):
+        return subprocess.run([str(script), verb], capture_output=True, text=True, timeout=30)
+
+    def wait(cond):
+        for _ in range(100):
+            if cond():
+                return True
+            _time.sleep(0.1)
+        return False
+
+    try:
+        assert sh("status").returncode == 3
+        started = sh("start")
+        assert started.returncode == 0, started.stderr
+        assert wait(lambda: pids.exists() and pids.read_text().strip())
+        assert sh("status").returncode == 0
+        assert (tmp_path / "env.out").read_text() == "it's $(id)|7199|evil\n"  # the app's own, nothing expanded
+        first = int(pids.read_text().split()[0])
+        os.kill(first, 9)  # the app crashes: the loop starts it again
+        assert wait(lambda: len(pids.read_text().split()) == 2)
+        second = int(pids.read_text().split()[1])
+        assert sh("stop").returncode == 0
+        assert wait(lambda: not os.path.exists(f"/proc/{second}"))
+        assert sh("status").returncode == 3 and not os.path.exists(f"/run/{name}.pid")
+        # a pid file naming some other process (a pid reused): neither believed nor signalled
+        other = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        Path(f"/run/{name}.pid").write_text(f"{other.pid}\n")
+        assert sh("status").returncode == 3
+        sh("stop")
+        assert other.poll() is None
+        other.kill()
+    finally:
+        sh("stop")
+        Path(f"/run/{name}.pid").unlink(missing_ok=True)
+
+
+def test_init_script_backups_stay_out_of_init_d_and_are_never_instances(env):
+    """A copy of an app's /etc/init.d script next to it would be one more service carrying the same name: on
+    sysvinit, stopping that copy as a scaled-down instance stopped the app itself. Copies go to /etc/mas/backups."""
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host._init = "sysvinit"
+    host.write_text("/sbin/start-stop-daemon", "")
+    deployer.health_check = lambda url, h, t: (True, "HTTP 200")
+    db.update_app("web", type="node", extra_ports=json.dumps([7101]))
+
+    def scripts(argv, cwd, env_vars):
+        if argv[:2] == ["git", "clone"]:
+            (Path(argv[-1]) / "package.json").write_text(json.dumps({"scripts": {"start": "node server.js"}}))
+
+    host.stream_hooks.append(scripts)
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+    db.update_app("web", resources=json.dumps({"memory_mb": 256}))  # the scripts change: their copies are kept
+    rid, ok = deploy_once(env, SHA2)
+    assert ok, deployer.log_path("web", rid).read_text()
+    init_d = sorted(p.name for p in host.real("/etc/init.d").iterdir() if p.name.startswith("mas-app-web"))
+    assert init_d == ["mas-app-web", "mas-app-web.2"]
+    copies = list(host.real("/etc/mas/backups/init.d").iterdir())
+    assert copies and all(c.stat().st_mode & 0o777 == 0o600 for c in copies)
+    # a stray file named like an instance copy (left by an older Mas) is never taken for an instance
+    host.write_text("/etc/init.d/mas-app-web.mas-bak-20250101000000", "#!/bin/sh\nNAME=mas-app-web\n", mode=0o755)
+    host.executed.clear()
+    db.update_app("web", extra_ports="[]")
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+    ran = [" ".join(host._argv(a)) for a in host.executed]
+    assert not any("mas-bak" in a for a in ran)
+    assert any(a.endswith("mas-app-web.2") and "stop" in a for a in ran)
+    assert "update-rc.d mas-app-web.2 remove" in ran  # its boot links go with it
+    assert host.exists("/etc/init.d/mas-app-web") and not host.exists("/etc/init.d/mas-app-web.2")
+    # moved out of /etc/init.d at that deploy, kept in the backups
+    assert not host.exists("/etc/init.d/mas-app-web.mas-bak-20250101000000")
+    assert host.read_text("/etc/mas/backups/init.d/mas-app-web.mas-bak-20250101000000").startswith("#!/bin/sh")

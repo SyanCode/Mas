@@ -81,8 +81,11 @@ class Env:
 def restart_hint() -> str:
     """The command that restarts Mas on this init system."""
     from .host import Host
-    if Host().init_system == "openrc":
+    init = Host().init_system
+    if init == "openrc":
         return "sudo rc-service mas restart"
+    if init == "sysvinit":
+        return "sudo service mas restart"
     return "sudo systemctl restart mas"
 
 
