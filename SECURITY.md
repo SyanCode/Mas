@@ -1141,3 +1141,6 @@ Found by an internal review and fixed:
     (a Bearer token, a connection string, a private key); the release log and its live stream now hide those for
     them, as the output of scheduled jobs already was (every line of a private key in the stream too).
     Administrators still read the log as written.
+  - **A sweep test guards every read route**: `tests/test_secret_sweep.py` plants app variables, the SMTP password,
+    the GitLab token and the signup code, then calls every GET route as a read-only account and with read and
+    write API tokens; a new route that returns one of them to those callers fails the suite.
