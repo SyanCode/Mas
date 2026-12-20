@@ -428,7 +428,19 @@ def merge_request_event(payload: dict) -> dict | None:
                              "head": {"ref": attrs.get("source_branch", ""), "sha": (attrs.get("last_commit") or {}).get("id", ""),
                                       "repo": {"full_name": source_repo}},
                              "base": {"ref": attrs.get("target_branch", "")},
-                             "user": {"login": (payload.get("user") or {}).get("username") or "gitlab"}}}
+                             "user": _mr_author(payload, attrs)}}
+
+
+def _mr_author(payload: dict, attrs: dict) -> dict:
+    """The merge request's author as far as the hook says: its ``user`` is whoever caused the event (a person
+    editing the title of a bot's merge request), the author only by its id. When they differ, or either is
+    missing, the author is unknown: taken as a bot (no preview with the app's secrets for code nobody checked)."""
+    user = payload.get("user") or {}
+    login = user.get("username") or "gitlab"
+    author = attrs.get("author_id")
+    if not isinstance(author, int) or user.get("id") != author:
+        return {"login": login, "type": "Bot", "unverified": True}
+    return {"login": login}
 
 
 # -- a GitLab of this machine ------------------------------------------------------------------------------

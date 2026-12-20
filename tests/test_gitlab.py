@@ -115,8 +115,8 @@ def test_webhooks_become_what_the_github_code_handles():
     assert gitlab.push_event(push)["branch"] == "main" and gitlab.push_event(push)["actor"] == "ann"
     assert gitlab.push_event({**push, "ref": "refs/tags/v1"}) is None
     assert gitlab.push_event({**push, "after": "0" * 40}) is None
-    mr = {"project": {"path_with_namespace": "acme/web"}, "user": {"username": "bob"},
-          "object_attributes": {"iid": 5, "action": "open", "source_branch": "menu", "target_branch": "main",
+    mr = {"project": {"path_with_namespace": "acme/web"}, "user": {"id": 2, "username": "bob"},
+          "object_attributes": {"iid": 5, "action": "open", "author_id": 2, "source_branch": "menu", "target_branch": "main",
                                 "source_project_id": 1, "target_project_id": 1, "last_commit": {"id": "b" * 40}}}
     pr = gitlab.merge_request_event(mr)
     assert pr["action"] == "opened" and pr["pull_request"]["number"] == 5
@@ -256,14 +256,24 @@ def test_connect_webhook_deploy_and_merge_request_preview(api, monkeypatch):
     client.put("/api/apps/web/previews", headers=csrf, json={"enabled": True})
     comments = []
     monkeypatch.setattr(gitlab.GitLab, "comment", lambda self, inst, repo, n, text: comments.append((repo, n, text)))
-    mr = {"project": {"path_with_namespace": "acme/front/web"}, "user": {"username": "bob"},
-          "object_attributes": {"iid": 5, "action": "open", "source_branch": "menu", "target_branch": "main",
+    mr = {"project": {"path_with_namespace": "acme/front/web"}, "user": {"id": 2, "username": "bob"},
+          "object_attributes": {"iid": 5, "action": "open", "author_id": 2, "source_branch": "menu", "target_branch": "main",
                                 "source_project_id": 1, "target_project_id": 1, "last_commit": {"id": "b" * 40}}}
     out = client.post("/api/gitlab/webhook", json=mr, headers={**head, "X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Event-UUID": "u2"}).json()
     assert out.get("previews"), out
     preview = db.get_app(out["previews"][0])
     assert preview["source"] == "gitlab" and preview["branch"] == "menu" and "MR !5" in preview["name"]
     assert comments and comments[0][1] == 5
+
+    # a bot's merge request edited by a person: the hook's user is that person, not the author
+    client.put("/api/apps/web/previews", headers=csrf, json={"enabled": True, "env": True})
+    renovate = {**mr, "user": {"id": 2, "username": "bob"},
+                "object_attributes": {**mr["object_attributes"], "iid": 7, "action": "update", "author_id": 99,
+                                      "source_branch": "renovate/lodash"}}
+    out = client.post("/api/gitlab/webhook", json=renovate, headers={**head, "X-Gitlab-Event": "Merge Request Hook",
+                                                                      "X-Gitlab-Event-UUID": "u3"}).json()
+    assert not out.get("previews"), out  # its author is unknown: a bot's, and previews of bots are off
+    assert gitlab.merge_request_event(renovate)["pull_request"]["user"]["type"] == "Bot"
 
 
 def test_mirror_a_github_repository_into_gitlab(api, monkeypatch):

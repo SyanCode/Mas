@@ -1097,3 +1097,7 @@ Found by an internal review and fixed:
     make passkey sign-in fail; a known device's count of wrong passwords is keyed by the account's id, out of
     reach of any name typed in the form; sign-up is also limited per network, and a sign-up code has 10
     characters at least.
+  - **GitLab merge request previews**: a merge request hook names whoever caused the event, the author only by
+    its id; when they differ (a person editing the title of Renovate's merge request) the author is unknown and
+    taken as a bot, so its preview never gets the app's variables (nor exists when bot previews are off). nginx
+    lets GitLab payloads through up to 25 MB, as GitHub's.
