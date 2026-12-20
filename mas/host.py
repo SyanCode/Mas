@@ -139,9 +139,19 @@ class Host:
             return None
         return st.st_ino, st.st_size
 
+    def _open_log(self, path: str):
+        """A log file read as it grows (nginx's): a regular file with a single link, never through a symbolic link,
+        and never blocking (a FIFO planted in a log folder its owner may write would hang root's read)."""
+        fd = os.open(self.real(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            os.close(fd)
+            raise OSError(errno.EPERM, "not a plain log file")
+        return os.fdopen(fd, "rb")
+
     def read_from(self, path: str, offset: int, max_bytes: int) -> bytes:
         try:
-            with open(self.real(path), "rb") as fh:
+            with self._open_log(path) as fh:
                 fh.seek(offset)
                 return fh.read(max_bytes)
         except OSError:
@@ -150,7 +160,7 @@ class Host:
     def read_tail(self, path: str, max_bytes: int) -> bytes:
         """The last ``max_bytes`` of a file (a log), from its first complete line."""
         try:
-            with open(self.real(path), "rb") as fh:
+            with self._open_log(path) as fh:
                 fh.seek(0, os.SEEK_END)
                 size = fh.tell()
                 fh.seek(max(0, size - max_bytes))

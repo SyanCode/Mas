@@ -1164,3 +1164,6 @@ Found by an internal review and fixed:
     refused a symbolic link. Where `fs.protected_hardlinks` is off (Alpine, Devuan without systemd), a service's user
     could otherwise link `/etc/shadow` into its log folder and have it shown in the dashboard. Health reports that
     setting off and turns it on with `fs.protected_symlinks` (`/etc/sysctl.d/60-mas-protect-links.conf`).
+  - **nginx logs read as they grow** (site statistics, cluster traffic) open only a regular file with a single link,
+    never through a symbolic link and never blocking: on Alpine, `/var/log/nginx` belongs to nginx's user, who could
+    otherwise plant a link to another file or a FIFO that hangs Mas.

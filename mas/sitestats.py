@@ -61,7 +61,7 @@ def access_logs(host: Host, config: Config, app: dict, service: Service | None =
 
 
 def _lines(host: Host, path: str, budget: list[int]):
-    data = host.read_bytes(path, max_bytes=min(budget[0], MAX_BYTES)) or b""
+    data = host.read_bytes(path, max_bytes=min(budget[0], MAX_BYTES), follow=False) or b""  # never through a link
     budget[0] -= len(data)
     if path.endswith(".gz"):
         try:

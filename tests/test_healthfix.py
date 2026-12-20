@@ -919,3 +919,21 @@ def test_logs_are_never_read_through_a_hard_link(tmp_path):
     assert host.tail("/log/error.log", 10) is None
     (tmp_path / "log" / "app.log").write_text("ok\n")
     assert host.tail("/log/app.log", 10) == ["ok"]
+
+
+def test_growing_logs_are_never_read_through_a_link_or_a_fifo(tmp_path):
+    """nginx's logs read as they grow (site statistics, cluster traffic): a link or a FIFO planted in a log folder
+    its owner may write (Alpine's /var/log/nginx belongs to nginx) gives nothing and never blocks."""
+    import os
+
+    from mas.host import Host
+    host = Host(tmp_path)
+    (tmp_path / "secret").write_text("root:$6$hash\n")
+    (tmp_path / "logs").mkdir()
+    os.symlink(tmp_path / "secret", tmp_path / "logs" / "sym.log")
+    os.link(tmp_path / "secret", tmp_path / "logs" / "hard.log")
+    os.mkfifo(tmp_path / "logs" / "fifo.log")
+    for name in ("sym.log", "hard.log", "fifo.log"):
+        assert host.read_tail(f"/logs/{name}", 1000) == b"" and host.read_from(f"/logs/{name}", 0, 1000) == b""
+    (tmp_path / "logs" / "access.log").write_bytes(b"a\nb\nc\n")
+    assert host.read_from("/logs/access.log", 2, 100) == b"b\nc\n" and host.read_tail("/logs/access.log", 4) == b"c\n"
