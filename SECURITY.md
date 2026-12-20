@@ -1134,3 +1134,6 @@ Found by an internal review and fixed:
   - **A failed rollback is reported as an outage**: when a deploy fails its health check, Mas checks the previous
     release answers again after the rollback; if it does not, the deploy error says the site is down, instead of
     reporting a plain failed deploy.
+  - **Conversion beacon limited per network**: `/t/e` (public, cross-origin) now also counts per /24 or /48, like
+    the cookie banner; one sender rotating IPv6 addresses can no longer turn it into an endless stream of database
+    writes that slows the dashboard.

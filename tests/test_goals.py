@@ -204,3 +204,18 @@ def test_consent_counted_per_provider_network():
     assert network_key("203.0.113.7") == network_key("203.0.113.200") == "net:203.0.113.0/24"
     assert network_key("::ffff:203.0.113.7") == "net:203.0.113.0/24"
     assert network_key("testclient") == "testclient"
+
+
+def test_rotating_ipv6_addresses_share_one_network_limit(tmp_path, monkeypatch):
+    """One sender with a /48 has endless addresses: past the per-network limit, goals are not written anymore."""
+    host, db = make(tmp_path)
+    app = create_app(host, Config(cookie_secure=False), db, background=False)
+    calls = []
+    monkeypatch.setattr("mas.goals.record", lambda *a, **k: calls.append(a) or True)
+    for i in range(1300):
+        TestClient(app, client=(f"2001:db8:1:{i:x}::1", 4000)).post(
+            "/t/e", content=json.dumps({"g": "book"}), headers={"origin": SITE, "user-agent": UA})
+    assert len(calls) == 1200
+    other = TestClient(app, client=("2001:db8:2::1", 4000))
+    assert other.post("/t/e", content=json.dumps({"g": "book"}), headers={"origin": SITE}).status_code == 204
+    assert len(calls) == 1201  # another network still counts

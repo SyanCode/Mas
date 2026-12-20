@@ -1734,6 +1734,8 @@ def create_app(
 
     # goals per visitor address; a full table makes room (a flood of addresses must not turn goals off for every site)
     goal_limiter = auth.RateLimiter(max_hits=120, window_seconds=60, evict=True)
+    # then per /24 or /48: rotating IPv6 addresses must not turn into an endless stream of database writes
+    goal_net_limiter = auth.RateLimiter(max_hits=1200, window_seconds=60, evict=True)
     # a flood of new addresses pushes the oldest out instead of closing every preview link for everyone
     preview_limiter = auth.RateLimiter(max_hits=120, window_seconds=600, evict=True)  # previews read GitHub: its hourly quota is shared
     # cookie choices per address and day, then per /24 or /48: a flood of addresses pushes the oldest out instead of
@@ -1756,8 +1758,10 @@ def create_app(
         try:
             body = await request.body()
             ip = client_ip(request)
-            if len(body) <= goals_mod.MAX_BODY and not goal_limiter.blocked(ip):
+            net = auth.network_key(ip)
+            if len(body) <= goals_mod.MAX_BODY and not goal_limiter.blocked(ip) and not goal_net_limiter.blocked(net):
                 goal_limiter.hit(ip)
+                goal_net_limiter.hit(net)
                 goal = str(json.loads(body).get("g", ""))
                 await asyncio.to_thread(goals_mod.record, db, request.headers.get("origin", ""), ip,
                                         request.headers.get("user-agent", ""), goal)
