@@ -113,6 +113,30 @@ def test_openrc_script_is_refreshed_with_its_backup_outside_init_d(tmp_path, mon
     assert len(list(etc.iterdir())) == 1
 
 
+def test_runit_run_script_of_mas_is_refreshed_with_its_backup_outside_its_folder(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from mas import selfupdate
+    sv, etc, rot = tmp_path / "sv-mas", tmp_path / "etc-mas", tmp_path / "logrotate.d"
+    sv.mkdir()
+    rot.mkdir()
+    monkeypatch.setattr(selfupdate, "OPENRC_PATH", tmp_path / "init.d-mas")
+    monkeypatch.setattr(selfupdate, "RUNIT_PATH", sv / "run")
+    monkeypatch.setattr(selfupdate, "OPENRC_BACKUPS", etc)
+    monkeypatch.setattr(selfupdate, "LOGROTATE_PATH", rot / "mas")
+    src = Path(__file__).resolve().parent.parent  # the real deploy/mas.runit
+    (sv / "run").write_text("#!/bin/sh\nexec my-own-mas\n")  # someone else's: left alone
+    selfupdate.refresh_openrc(src, log=lambda _: None)
+    assert (sv / "run").read_text() == "#!/bin/sh\nexec my-own-mas\n" and not etc.exists()
+    (sv / "run").write_text("#!/bin/sh\n# mas-runit-run\nexec old\n")
+    selfupdate.refresh_openrc(src, log=lambda _: None)
+    assert (sv / "run").read_text() == (src / "deploy/mas.runit").read_text()
+    assert (sv / "run").stat().st_mode & 0o777 == 0o755 and [p.name for p in sv.iterdir()] == ["run"]
+    assert [p.read_text() for p in etc.iterdir()] == ["#!/bin/sh\n# mas-runit-run\nexec old\n"]
+    selfupdate.refresh_logrotate(src, log=lambda _: None)
+    assert "/var/log/mas.log /var/log/mas/*.log {" in (rot / "mas").read_text()
+
+
 def test_logrotate_rule_on_openrc_follows_updates_but_not_your_edits(tmp_path, monkeypatch):
     from pathlib import Path
 

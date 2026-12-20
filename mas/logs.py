@@ -63,7 +63,7 @@ def get_logs(host: Host, svc: Service, lines: int = 200) -> list[LogSource]:
             sources += _files(host, svc.log_paths, lines)
         return sources
 
-    if svc.manager in (Manager.OPENRC, Manager.SYSVINIT):
+    if svc.manager in (Manager.OPENRC, Manager.SYSVINIT, Manager.RUNIT):
         if svc.log_paths:
             return _files(host, svc.log_paths, lines)
         # No log file of its own: the lines of the system log that name the service (syslog on Devuan).

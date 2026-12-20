@@ -31,9 +31,10 @@ FAMILIES = {
     "suse": ("opensuse", "opensuse-leap", "opensuse-tumbleweed", "sles", "suse"),
     "alpine": ("alpine", "postmarketos"),
     "gentoo": ("gentoo",),
+    "void": ("void",),
 }
 PACKAGE_MANAGERS = {"debian": "apt", "rhel": "dnf", "arch": "pacman", "suse": "zypper", "alpine": "apk",
-                    "gentoo": "emerge"}
+                    "gentoo": "emerge", "void": "xbps"}
 
 _UNIT_SUFFIX = re.compile(r"\.service$")
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9@._:-]+$")
@@ -60,8 +61,12 @@ def family_of(os_release: dict[str, str]) -> str:
     return "other"
 
 
+# The init systems Mas drives services and deploys apps on.
+SUPPORTED_INITS = ("systemd", "openrc", "sysvinit", "runit")
+
+
 def detect_init(host) -> str:
-    """"systemd", "openrc", "sysvinit" or "unknown". systemd wins when both look present (its runtime folder only
+    """"systemd", "openrc", "sysvinit", "runit" or "unknown". systemd wins when both look present (its runtime folder only
     exists when it is PID 1)."""
     if host.is_dir("/run/systemd/system"):
         return "systemd"
@@ -72,6 +77,9 @@ def detect_init(host) -> str:
         return "systemd"
     if comm in ("init", "openrc-init") and host.exists("/etc/init.d") and host.exists("/sbin/rc-service"):
         return "openrc"
+    # runit (Void, Artix): runit is PID 1 and keeps its state in /run/runit
+    if comm in ("runit", "runit-init") or (host.is_dir("/run/runit") and host.exists("/usr/bin/sv")):
+        return "runit"
     # sysvinit (Devuan, Debian without systemd): init is PID 1, services are /etc/init.d scripts run by `service`
     if comm == "init" and host.is_dir("/etc/init.d") and (host.exists("/usr/sbin/service") or host.exists("/sbin/service")):
         return "sysvinit"
@@ -126,8 +134,9 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
       ``compose``).
     - Without systemd as PID 1 (OpenRC, sysvinit as on Devuan, runit, a container), ``systemd-run … cmd`` runs ``cmd``
       itself: systemd-run cannot work there, and there is no sandbox of mas.service to leave.
-    - On OpenRC and sysvinit, ``systemctl start|stop|restart|reload|status|is-active|enable|disable <unit>…``
-      becomes the matching ``rc-service`` / ``rc-update`` or ``service`` / ``update-rc.d`` commands (_rc), and
+    - On OpenRC, sysvinit and runit, ``systemctl start|stop|restart|reload|status|is-active|enable|disable <unit>…``
+      becomes the matching ``rc-service`` / ``rc-update``, ``service`` / ``update-rc.d`` or ``sv`` / link commands
+      (_rc), and
       ``systemctl daemon-reload`` a no-op (``true``).
     """
     if not argv:
@@ -137,10 +146,17 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
         return ["podman", *argv[1:]]
     if head == "systemd-run" and init != "systemd":
         return _without_systemd_run(argv)
-    if head == "systemctl" and init in ("openrc", "sysvinit"):
+    if head == "systemctl" and init in ("openrc", "sysvinit", "runit"):
         return _rc(argv, init)
     return argv
 
+
+# runit: the folder runsvdir watches ($r), on Void and on Artix (a service is defined in /etc/sv, or /etc/runit/sv
+# on Artix: Mas writes its own in /etc/sv everywhere, so the folder is found per service); the wait
+# for runsv (a service just linked has no supervise/ok yet, and sv would fail).
+RUNIT_DIRS = 'r=/var/service; [ -d "$r" ] || r=/run/runit/service; '
+
+RUNIT_WAIT = ('i=0; while [ ! -e "$r/${s}/supervise/ok" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done; ')
 
 # One service's command on OpenRC and on sysvinit ($s is the service, set by the loop of _rc).
 _RC_VERBS = {
@@ -154,6 +170,16 @@ _RC_VERBS = {
                  "reload": "service $s reload", "status": "service $s status",
                  "is-active": "service $s status", "enable": "update-rc.d $s defaults && update-rc.d $s enable",
                  "disable": "update-rc.d $s disable"},
+    # runit (Void, Artix): a service runs while its folder is linked in the service folder, which runsvdir
+    # watches; sv drives it once runsv has started on it (supervise/ok, a few seconds after the link is made).
+    # Enabled means linked, so running: disable stops it as well, enable starts it.
+    # sv is given the service's folder: its default one differs between distributions (SVDIR).
+    "runit": {**{verb: f"{RUNIT_WAIT}sv {verb} \"$r/${{s}}\"" for verb in ("start", "stop", "restart", "status")},
+              "reload": f"{RUNIT_WAIT}sv hup \"$r/${{s}}\"",
+              "is-active": "sv status \"$r/${s}\" 2>/dev/null | grep -q '^run:'",
+              "enable": "{ d=/etc/sv; [ -d \"$d/${s}\" ] || d=/etc/runit/sv; "
+                        "[ -e \"$r/${s}\" ] || ln -s \"$d/${s}\" \"$r/${s}\"; }",
+              "disable": "{ sv stop \"$r/${s}\" >/dev/null 2>&1; rm -f \"$r/${s}\"; }"},
 }
 
 
@@ -177,10 +203,14 @@ def _rc(argv: list[str], init: str) -> list[str]:
     script = verbs[verb]
     if init == "openrc" and verb == "is-active" and {"--quiet", "-q"} & set(flags):
         script = "rc-service -q $s status"
-    if "--now" in flags and verb == "enable":
+    if "--now" in flags and verb == "enable" and init != "runit":
         script = f"{script} && {verbs['start']}"
-    elif "--now" in flags and verb == "disable":
+    elif "--now" in flags and verb == "disable" and init != "runit":
         script = f"{verbs['stop']}; {script}"  # stopped even where it was never enabled
+    if init == "runit":
+        if "--now" in flags and verb == "enable":
+            script = f"{verbs['enable']} && {{ {verbs['start']}; }}"
+        return ["sh", "-c", f"{RUNIT_DIRS}for s; do {{ {script}; }} || exit 1; done", "sh", *names]
     if len(names) == 1 and "&&" not in script and ";" not in script:
         return [w.replace("$s", names[0]) for w in script.split()]
     script = script.replace("$s", '"$s"')
@@ -306,24 +336,27 @@ def features(info: PlatformInfo, host) -> list[Feature]:
     """What works on this machine, one line per feature, with how to get what is missing."""
     pm = info.package_manager or "the package manager"
     install = {"apt": "apt install", "dnf": "dnf install", "pacman": "pacman -S", "zypper": "zypper install",
-               "apk": "apk add", "emerge": "emerge"}.get(info.package_manager or "", f"{pm} install")
+               "apk": "apk add", "emerge": "emerge", "xbps": "xbps-install"}.get(info.package_manager or "", f"{pm} install")
     out = [
         Feature("discovery", True, "Sites, ports, processes and containers are read on every Linux system."),
-        Feature("init", info.init in ("systemd", "openrc", "sysvinit"),
+        Feature("init", info.init in SUPPORTED_INITS,
                 {"systemd": "systemd: services listed, started, stopped and enabled at boot.",
                  "openrc": "OpenRC: services listed and driven with rc-service / rc-update.",
-                 "sysvinit": "sysvinit: services driven with service / update-rc.d."}.get(
-                    info.init, "No supported init system found (systemd, OpenRC or sysvinit)."),
-                None if info.init in ("systemd", "openrc", "sysvinit") else "Mas needs systemd, OpenRC or sysvinit."),
-        Feature("deploy", info.init in ("systemd", "openrc", "sysvinit"),
+                 "sysvinit": "sysvinit: services driven with service / update-rc.d.",
+                 "runit": "runit: services driven with sv, enabled by their link in /var/service."}.get(
+                    info.init, "No supported init system found (systemd, OpenRC, runit or sysvinit)."),
+                None if info.init in SUPPORTED_INITS else "Mas needs systemd, OpenRC, runit or sysvinit."),
+        Feature("deploy", info.init in SUPPORTED_INITS,
                 {"systemd": "Apps from GitHub / GitLab run as generated, hardened systemd units.",
                  "openrc": "Apps from GitHub / GitLab run under supervise-daemon (/etc/init.d/mas-app-*), as their "
                            "own user, without systemd's sandbox.",
                  "sysvinit": "Apps from GitHub / GitLab run from /etc/init.d/mas-app-* scripts that start them again "
-                             "after a crash, as their own user, without systemd's sandbox or a memory limit."}.get(
-                    info.init, "Deploying apps needs systemd, OpenRC or sysvinit; discovery and health checks work "
-                               "without."),
-                None if info.init in ("systemd", "openrc", "sysvinit") else "Use a systemd or OpenRC distribution."),
+                             "after a crash, as their own user, without systemd's sandbox or a memory limit.",
+                 "runit": "Apps from GitHub / GitLab run as runit services (/etc/sv/mas-app-*) that runsv starts "
+                          "again after a crash, as their own user, without systemd's sandbox or a memory limit."}.get(
+                    info.init, "Deploying apps needs systemd, OpenRC, runit or sysvinit; discovery and health checks "
+                               "work without."),
+                None if info.init in SUPPORTED_INITS else "Use a systemd or OpenRC distribution."),
         Feature("nginx", "nginx" in info.web_servers,
                 "nginx serves the sites Mas creates." if "nginx" in info.web_servers else "nginx is not installed.",
                 None if "nginx" in info.web_servers else f"{install} nginx"),

@@ -323,13 +323,21 @@ OPENRC_PATH = Path("/etc/init.d/mas")
 OPENRC_BACKUPS = Path("/etc/mas")
 
 
+RUNIT_PATH = Path("/etc/sv/mas/run")
+
+
 def refresh_openrc(src: Path, log=print) -> None:
-    """OpenRC (Alpine…) and sysvinit (Devuan): install the /etc/init.d/mas of the new version when it changed (taken
-    on the restart), the one written for the init system already there."""
-    if not OPENRC_PATH.is_file():
+    """OpenRC (Alpine…), sysvinit (Devuan) and runit (Void): install the /etc/init.d/mas, or /etc/sv/mas/run, of the
+    new version when it changed (taken on the restart), the one written for the init system already there."""
+    path = OPENRC_PATH if OPENRC_PATH.is_file() else RUNIT_PATH
+    if not path.is_file():
         return
-    current = OPENRC_PATH.read_text(encoding="utf-8", errors="replace")
-    if current.startswith("#!/sbin/openrc-run"):
+    current = path.read_text(encoding="utf-8", errors="replace")
+    if path == RUNIT_PATH:
+        if "mas-runit-run" not in current:
+            return  # written by someone else: left alone
+        name = "mas.runit"
+    elif current.startswith("#!/sbin/openrc-run"):
         name = "mas.openrc"
     elif "mas-supervise:" in current:
         name = "mas.sysv"
@@ -344,20 +352,21 @@ def refresh_openrc(src: Path, log=print) -> None:
     # Not next to it: every file of /etc/init.d is a service.
     backup = OPENRC_BACKUPS / f"{name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}"
     backup.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(OPENRC_PATH, backup)
+    shutil.copyfile(path, backup)
     backup.chmod(0o644)
-    _write_atomic(OPENRC_PATH, rendered, 0o755)
-    log(f"/etc/init.d/mas updated (previous: {backup})")
+    _write_atomic(path, rendered, 0o755)
+    log(f"{'/etc/init.d/mas' if path == OPENRC_PATH else '/etc/sv/mas/run'} updated (previous: {backup})")
 
 
 LOGROTATE_PATH = Path("/etc/logrotate.d/mas")
 
 
 def refresh_logrotate(src: Path, log=print) -> None:
-    """OpenRC and sysvinit: the rotation of /var/log/mas.log and /var/log/mas/*.log, as install.sh writes it. A file without
-    the "# Written by Mas" line is the administrator's and stays."""
+    """OpenRC, sysvinit and runit: the rotation of /var/log/mas.log and /var/log/mas/*.log, as install.sh writes it. A
+    file without the "# Written by Mas" line is the administrator's and stays."""
     template = src / "deploy" / "mas.logrotate"
-    if not OPENRC_PATH.is_file() or not template.is_file() or not LOGROTATE_PATH.parent.is_dir():
+    if not (OPENRC_PATH.is_file() or RUNIT_PATH.is_file()) or not template.is_file() \
+            or not LOGROTATE_PATH.parent.is_dir():
         return
     rendered = template.read_text(encoding="utf-8")
     try:

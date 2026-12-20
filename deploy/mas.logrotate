@@ -1,5 +1,5 @@
 # Written by Mas (deploy/mas.logrotate): rewritten at each update; remove this line to keep your own version.
-# OpenRC and sysvinit write Mas's output to /var/log/mas.log and each app's to /var/log/mas/ (systemd keeps them in
+# OpenRC, sysvinit and runit write Mas's output to /var/log/mas.log and each app's to /var/log/mas/ (systemd keeps them in
 # the journal, which has its own limit): copytruncate, since the running processes keep the files open.
 /var/log/mas.log /var/log/mas/*.log {
     weekly

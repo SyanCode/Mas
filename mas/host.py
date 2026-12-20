@@ -31,6 +31,9 @@ DOCKER_SOCKET = "/var/run/docker.sock"
 MAX_READ_BYTES = 4 * 1024 * 1024
 # Folders whose every file is read (every file of /etc/init.d is a service): their backups go elsewhere.
 BACKUP_ELSEWHERE = {"/etc/init.d": "/etc/mas/backups/init.d"}
+# runit service folders (Void, Artix): the copy of a ``run`` script is kept outside its folder, removed with the app.
+RUNIT_SV_DIRS = ("/etc/sv", "/etc/runit/sv")
+RUNIT_BACKUPS = "/etc/mas/backups/sv"
 
 
 @dataclass
@@ -462,14 +465,18 @@ class Host:
 
     def backup(self, path: str) -> str | None:
         """Copy ``path`` to ``<path>.mas-bak-<timestamp>`` before it is changed. A file of a folder where every file
-        counts (an /etc/init.d script: a copy there would be one more service, with the same name inside) is copied to
-        /etc/mas/backups/<folder> instead, not executable."""
+        counts (an /etc/init.d script: a copy there would be one more service, with the same name inside), or a runit
+        ``run`` script (its folder is removed with the app), is copied to /etc/mas/backups/<folder> instead, not
+        executable."""
         real = self.real(path)
         if not real.is_file():
             return None
         name = f"{real.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}"
-        parent = str(PurePosixPath(path).parent)
-        elsewhere = BACKUP_ELSEWHERE.get(parent)
+        parent = PurePosixPath(path).parent
+        elsewhere = BACKUP_ELSEWHERE.get(str(parent))
+        if str(parent.parent) in RUNIT_SV_DIRS:  # a runit service folder goes away whole when the app does
+            elsewhere = RUNIT_BACKUPS
+            name = f"{parent.name}.{name}"
         if elsewhere:
             self.makedirs(elsewhere, mode=0o700)
             dest = self.real(f"{elsewhere}/{name}")

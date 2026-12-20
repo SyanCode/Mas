@@ -81,6 +81,8 @@ def _list_units(ctx: ScanContext) -> list[SystemdUnit] | None:
 
 
 def collect(ctx: ScanContext) -> list[SystemdUnit]:
+    if ctx.host.init_system in ("openrc", "sysvinit", "runit"):
+        return []  # their own collectors list the services; no systemctl to ask, nothing to warn about
     units = _list_units(ctx)
     if units is None:
         ctx.warn("systemd: systemctl unavailable, systemd services not detected")

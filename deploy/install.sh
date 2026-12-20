@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install or upgrade Mas (idempotent) on Debian/Ubuntu, Fedora, RHEL/Rocky/AlmaLinux 9+, Amazon Linux 2023, Arch, openSUSE
-# (systemd), Alpine (OpenRC; run `apk add bash` first) or Gentoo (OpenRC or systemd), with nginx.
+# (systemd), Alpine (OpenRC; run `apk add bash` first), Gentoo (OpenRC or systemd), Devuan (sysvinit) or Void Linux
+# (runit; run `xbps-install -S bash` first on a minimal image), with nginx.
 #
 #   sudo ./deploy/install.sh                       # asks for the dashboard domain
 #   sudo ./deploy/install.sh --domain mas.example.com --email you@example.com
@@ -58,11 +59,16 @@ if [ -d /run/systemd/system ]; then
     INIT=systemd
 elif command -v openrc-run >/dev/null || [ -x /sbin/openrc-run ]; then
     INIT=openrc
+elif { [ "$(cat /proc/1/comm 2>/dev/null)" = runit ] || [ -d /run/runit ]; } && command -v sv >/dev/null \
+        && command -v chpst >/dev/null; then
+    INIT=runit  # Void, Artix
+    RUNIT_SERVICES=/var/service
+    [ -d "$RUNIT_SERVICES" ] || RUNIT_SERVICES=/run/runit/service
 elif [ "$(cat /proc/1/comm 2>/dev/null)" = init ] && [ -d /etc/init.d ] && command -v start-stop-daemon >/dev/null \
         && command -v update-rc.d >/dev/null && command -v service >/dev/null; then
     INIT=sysvinit  # Devuan
 else
-    die "Mas needs systemd, OpenRC or sysvinit (WSL without systemd, runit, s6… are not supported)"
+    die "Mas needs systemd, OpenRC, runit or sysvinit (WSL without systemd, s6… are not supported)"
 fi
 # Start, stop, reload and enable a service whatever the init system.
 svc() {  # svc <verb> <service>
@@ -71,6 +77,20 @@ svc() {  # svc <verb> <service>
             enable) systemctl enable --now --quiet "$2" ;;
             active) systemctl is-active --quiet "$2" ;;
             *) systemctl "$1" "$2" ;;
+        esac
+    elif [ "$INIT" = runit ]; then
+        # a service runs while its folder is linked where runsvdir looks; sv answers once runsv has started on it
+        local d=/etc/sv/$2 i=0
+        [ -d "$d" ] || d=/etc/runit/sv/$2
+        case "$1" in
+            enable) [ -d "$d" ] || return 1
+                [ -e "$RUNIT_SERVICES/$2" ] || ln -s "$d" "$RUNIT_SERVICES/$2" ;;
+            active) sv status "$RUNIT_SERVICES/$2" 2>/dev/null | grep -q '^run:'; return ;;
+        esac
+        while [ ! -e "$RUNIT_SERVICES/$2/supervise/ok" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+        case "$1" in
+            enable) sv start "$RUNIT_SERVICES/$2" >/dev/null 2>&1 ;;
+            *) sv "$1" "$RUNIT_SERVICES/$2" >/dev/null ;;
         esac
     elif [ "$INIT" = sysvinit ]; then
         case "$1" in
@@ -100,9 +120,10 @@ for id in $ID ${ID_LIKE:-}; do
         opensuse*|suse|sles) FAMILY=suse; break ;;
         alpine) FAMILY=alpine; break ;;
         gentoo) FAMILY=gentoo; break ;;
+        void) FAMILY=void; break ;;
     esac
 done
-[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Amazon Linux, Arch, openSUSE, Alpine or Gentoo)"
+[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Amazon Linux, Arch, openSUSE, Alpine, Gentoo or Void)"
 log "Distribution: ${PRETTY_NAME:-$ID} ($FAMILY, $INIT)"
 [ "$INIT" = systemd ] || warn "$INIT: every feature works, but apps (and Mas) run without systemd's sandbox \
 (see 'mas platform')"
@@ -162,6 +183,18 @@ case "$FAMILY" in
         # shellcheck disable=SC2086
         emerge --quiet --noreplace --getbinpkg $GENTOO_PKGS >/dev/null \
             || die "emerge failed: run it by hand to see why (emerge --ask $GENTOO_PKGS)" ;;
+    void)
+        # xbps updates itself first when the repository needs a newer one; nodejs brings npm, util-linux setpriv,
+        # cronie runs logrotate every day.
+        xbps-install -Suy xbps >/dev/null 2>&1 || true
+        # only the missing ones: xbps-install calls a package already there an error
+        VOID_PKGS=""
+        for p in python3 git certbot certbot-nginx iproute2 procps-ng util-linux logrotate cronie curl tar ${NEED/npm/}; do
+            xbps-query "$p" >/dev/null 2>&1 || VOID_PKGS="$VOID_PKGS $p"
+        done
+        # shellcheck disable=SC2086
+        [ -z "$VOID_PKGS" ] || xbps-install -Sy $VOID_PKGS >/dev/null \
+            || die "xbps-install failed: run it by hand to see why (xbps-install -S$VOID_PKGS)" ;;
     alpine)
         # iproute2 gives `ss` (Mas reads /proc/net without it), procps `pgrep`, tar a GNU tar for the copy below.
         # shellcheck disable=SC2086
@@ -206,7 +239,7 @@ if ! node_ok; then
         rhel) dnf install -y -q curl xz >/dev/null ;;
         suse) zypper --non-interactive --quiet install -y curl xz >/dev/null ;;
         arch) pacman -S --needed --noconfirm curl xz >/dev/null ;;
-        gentoo) ;;  # installed above
+        gentoo|void) ;;  # installed above
         alpine) die "Node.js 20+ is needed: upgrade Alpine (the official build does not run on musl)" ;;
     esac
     NODE_TMP=$(mktemp -d)
@@ -291,6 +324,9 @@ elif [ "$INIT" = sysvinit ] && ! svc active cron; then
     command -v cron >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cron >/dev/null \
         || warn "cron could not be installed"
     svc enable cron || warn "cron could not be started: the logs will not be rotated"
+elif [ "$INIT" = runit ] && ! svc active cronie; then
+    log "Starting cronie (it runs logrotate every day)"
+    svc enable cronie || warn "cronie could not be started: the logs will not be rotated"
 elif [ -x /etc/periodic/daily/logrotate ] && ! svc active crond; then
     log "Starting crond (it runs logrotate every day for the logs of nginx)"
     # Alpine: crond's service script comes with busybox-openrc, missing from minimal images
@@ -426,6 +462,17 @@ if [ "$INIT" = systemd ]; then
     systemctl daemon-reload
     systemctl enable --quiet mas
     systemctl restart mas
+elif [ "$INIT" = runit ]; then
+    log "Installing /etc/sv/mas (runit)"
+    install -d -m 755 /etc/sv/mas
+    if [ -f /etc/sv/mas/run ] && ! cmp -s "$SRC/deploy/mas.runit" /etc/sv/mas/run; then
+        install -m 600 /etc/sv/mas/run "$ETC/mas.runit.mas-bak-$STAMP"
+    fi
+    install -m 755 "$SRC/deploy/mas.runit" /etc/sv/mas/run
+    if [ -d /etc/logrotate.d ] && { [ ! -e /etc/logrotate.d/mas ] || grep -q '^# Written by Mas' /etc/logrotate.d/mas; }; then
+        install -m 644 "$SRC/deploy/mas.logrotate" /etc/logrotate.d/mas
+    fi
+    if svc active mas; then svc restart mas; else svc enable mas || die "Mas could not be started"; fi
 elif [ "$INIT" = sysvinit ]; then
     log "Installing /etc/init.d/mas (sysvinit)"
     if [ -f /etc/init.d/mas ] && ! cmp -s "$SRC/deploy/mas.sysv" /etc/init.d/mas; then

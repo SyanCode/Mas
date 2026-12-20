@@ -25,6 +25,8 @@ ALLOWED: dict[Manager, tuple[str, ...]] = {
     Manager.OPENRC: ("start", "stop", "restart", "reload", "enable", "disable"),
     # enable / disable: started at boot or not (update-rc.d).
     Manager.SYSVINIT: ("start", "stop", "restart", "reload", "enable", "disable"),
+    # enable / disable: linked in /var/service or not (disable stops it as well: runit runs what is linked).
+    Manager.RUNIT: ("start", "stop", "restart", "reload", "enable", "disable"),
     Manager.PM2: ("start", "stop", "restart", "reload"),
     # enable / disable: started again with Docker (restart policy unless-stopped) or never (no)
     Manager.DOCKER: ("start", "stop", "restart", "enable", "disable"),
@@ -66,7 +68,7 @@ def available_actions(svc: Service) -> list[str]:
     allowed = ALLOWED.get(svc.manager, ())
     if svc.manager == Manager.PHP_FPM and not svc.unit:
         return []
-    if svc.manager in (Manager.SYSTEMD, Manager.OPENRC, Manager.SYSVINIT, Manager.PM2, Manager.DOCKER) and not (svc.unit or svc.container_id):
+    if svc.manager in (Manager.SYSTEMD, Manager.OPENRC, Manager.SYSVINIT, Manager.RUNIT, Manager.PM2, Manager.DOCKER) and not (svc.unit or svc.container_id):
         return []
     return list(allowed)
 
@@ -102,9 +104,9 @@ def _command(host: Host, svc: Service, action: str) -> list[str]:
         if action in ("enable", "disable"):
             return ["rc-update", "add" if action == "enable" else "del", name, "default"]
         return ["rc-service", name, action]
-    if svc.manager == Manager.SYSVINIT:
-        # as systemctl: Host.run makes it service / update-rc.d (mas.platform), enable then also re-enables links
-        return ["systemctl", action, _check(RC_NAME_RE, svc.unit, "sysvinit service") + ".service"]
+    if svc.manager in (Manager.SYSVINIT, Manager.RUNIT):
+        # as systemctl: Host.run makes it service / update-rc.d or sv / links (mas.platform)
+        return ["systemctl", action, _check(RC_NAME_RE, svc.unit, f"{svc.manager.value} service") + ".service"]
     if svc.manager == Manager.PM2:
         name = _check(PM2_NAME_RE, svc.unit, "pm2 app name")
         user = next((u for u in load_users(host).values() if u.name == svc.user), None)

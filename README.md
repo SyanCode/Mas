@@ -6,7 +6,7 @@
 
 **Your server, mapped and deployed.**
 Self-hosted dashboard that adopts what already runs on your Linux server (Debian, Ubuntu, Fedora, RHEL, Arch, openSUSE,
-Alpine, Gentoo; nginx, Apache, Caddy, HAProxy, Traefik; Docker or Podman), deploys from GitHub on every push,
+Alpine, Gentoo, Devuan, Void; nginx, Apache, Caddy, HAProxy, Traefik; Docker or Podman), deploys from GitHub on every push,
 runs ready-made services and spreads your apps over several servers.
 
 ![status: beta](https://img.shields.io/badge/status-beta-8b5cf6)
@@ -35,7 +35,7 @@ enough, other servers join as agents and run copies of your apps behind the same
 | | |
 |---|---|
 | 🔎 **Discovery** | nginx, Apache, Caddy, HAProxy and Traefik routes, ports, `/proc`, systemd or OpenRC, PM2 and Docker or Podman read into one list of services: domain, user, folder, git repository. Read-only, no AI. |
-| 🐧 **Any Linux** | Debian, Ubuntu, Fedora, RHEL and rebuilds, Arch, openSUSE, Alpine, Gentoo; `mas platform` (and the Health page) says what works on this machine and how to get what is missing. |
+| 🐧 **Any Linux** | Debian, Ubuntu, Fedora, RHEL and rebuilds, Arch, openSUSE, Alpine, Gentoo, Devuan (sysvinit), Void (runit); `mas platform` (and the Health page) says what works on this machine and how to get what is missing. |
 | 🚀 **Deploy from GitHub** | Atomic releases on every push, generated systemd unit and nginx vhost, Let's Encrypt, health check, automatic rollback, live build logs. |
 | 🌐 **Domains** | DNS records created at OVH, Cloudflare, Gandi, Hetzner, DigitalOcean or Porkbun, then HTTPS. |
 | 🗄️ **Supabase** | The official stack self-hosted in one click, apps connected from their repository, migrations at deploy. |
@@ -85,7 +85,7 @@ and the Docker socket. No AI model is involved in discovery, which needs no exte
 ## Installation
 
 On the server, as root: Debian 12+ / Ubuntu 22.04+, Fedora, RHEL / Rocky / AlmaLinux 9+, Arch or openSUSE with
-systemd, Alpine 3.19+ with OpenRC (`apk add bash` first), or Gentoo (OpenRC or systemd). The installer finds the distribution and the init system
+systemd, Alpine 3.19+ with OpenRC (`apk add bash` first), Gentoo (OpenRC or systemd), Devuan (sysvinit) or Void Linux (runit; `xbps-install -S bash` first on a minimal image). The installer finds the distribution and the init system
 and uses its package manager (apt, dnf with EPEL on RHEL (Amazon Linux 2023 needs none), pacman, zypper, apk, emerge with Gentoo's binary packages where they fit, nginx built with the `realip` module), a Python 3.11+ (installed when the system one is older, as on Ubuntu 22.04), a Node.js 20+ (the nodejs:22 or :20 stream on RHEL 9 and its rebuilds, nodejs22 on Amazon Linux 2023, else the official build from nodejs.org checked against its SHA-256 list, as on Ubuntu 22.04), and its nginx layout: `sites-available` /
 `sites-enabled` on Debian and Ubuntu, `conf.d` elsewhere (added to `nginx.conf` when it is not included, as on Arch; on Alpine, whose `conf.d` is included
 outside `http`, that top-level include moves to `/etc/nginx/main.d`).
@@ -895,6 +895,10 @@ feature of Mas with ✓ or ✗ and the command that brings what is missing.
   `rc-service`. Every kind of app deploys: Node, Next.js and Python apps get an `/etc/init.d/mas-app-<id>` script
   run by `supervise-daemon` (restarted when they stop, output in `/var/log/mas/mas-app-<id>.log`, memory limit through
   `rc_cgroup_settings`), as their own user but without systemd's sandbox.
+- **runit** (Void, Artix): running services are read from their `supervise/` folder (pid, state, log file) and driven
+  with `sv` (start, stop, restart, reload); enabled means linked in `/var/service`. Node, Next.js and Python apps get a
+  folder `/etc/sv/mas-app-<id>` whose `run` script runs them as their own user through `chpst` (no new privileges),
+  restarted by runsv when they stop, output in `/var/log/mas/mas-app-<id>.log`; no memory limit (no cgroup).
 - **Logs on OpenRC**: `/var/log/mas.log` and the apps' `/var/log/mas/*.log` rotate weekly (`/etc/logrotate.d/mas`,
   4 weeks kept). On every system, Mas's own shared logs keep one older copy past 10 MB, and the build logs of the
   newest 100 deploys of each app stay in History.
@@ -1334,6 +1338,8 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Servers without IPv6**: on a Debian or Ubuntu where IPv6 is off, the nginx package fails to install (its default site listens on `[::]:80`); `install.sh` takes that line out and finishes the installation.
 - [x] **Services of Devuan in the dashboard**: on sysvinit, every `/etc/init.d` service whose pid file names a live process (the apps Mas deploys included) is a service of its own, not an unknown process: start, stop, restart, at boot or not (`service` / `update-rc.d`), and its log file (or its lines of `/var/log/syslog`). Nothing is run to find them, only files are read.
 - [x] **Links to other users' files**: Health warns when `fs.protected_hardlinks` or `fs.protected_symlinks` is off (the kernel's default, which systemd turns on but Alpine or Devuan may not) and turns both on in one click, now and at boot; Mas never shows a log file that has another hard link.
+- [x] **Void Linux (runit)**: `install.sh` installs Mas there (`xbps`, an `/etc/sv/mas` service that runsv starts again after a crash, cronie for the log rotation; run `xbps-install -S bash` first on a minimal image). Mas drives the server's services with `sv` and their link in `/var/service` (nginx, PHP-FPM…), lists every running runit service in the dashboard from `supervise/` (logs, restart, enable, disable; nothing is run to find them), and deploys apps: each instance is a folder `/etc/sv/mas-app-*` whose `run` script runs the app as its own user through `chpst`, with no new privileges. No cgroup there: no memory limit, a Node app only gets its heap limit. Checked on a real Void Linux: install, a Node app with two instances, a crash, a scale down and its removal.
+- [x] **`mas logs <name>` with several instances**: the instance named whole is taken, instead of "ambiguous" next to `<name>.2`.
 - [x] **Revocable Supabase keys**: a site's service key can be replaced from its Database card; the old one stops working at once, and a deleted site's key never comes back with a new app of the same id.
 - [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).

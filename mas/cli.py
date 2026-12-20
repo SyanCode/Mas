@@ -86,6 +86,8 @@ def restart_hint() -> str:
         return "sudo rc-service mas restart"
     if init == "sysvinit":
         return "sudo service mas restart"
+    if init == "runit":
+        return "sudo sv restart mas"
     return "sudo systemctl restart mas"
 
 
@@ -219,6 +221,12 @@ def resolve_service(env: Env, query: str) -> Service:
     if exact:
         return exact[0]
     q = query.lower()
+    # a name or unit given whole wins over the services whose id only contains it (mas-app-blog, mas-app-blog.2)
+    bare = q.removesuffix(".service")
+    named = [s for s in result.services
+             if q == s.name.lower() or (s.unit and bare == s.unit.lower().removesuffix(".service"))]
+    if len(named) == 1:
+        return named[0]
     matches = [s for s in result.services
                if q in s.id.lower() or q == s.name.lower() or any(q in d for d in s.domains)
                or (s.unit and q == s.unit.lower())]

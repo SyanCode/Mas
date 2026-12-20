@@ -30,9 +30,10 @@ export function PlatformCard() {
     switch (f.key) {
       case "discovery": return t("Sites, ports, processes and containers are read on every Linux system.");
       case "init": return f.ok ? t("{init}: services listed, started, stopped and enabled at boot.", { init: info.init })
-        : t("No supported init system found (systemd, OpenRC or sysvinit).");
-      case "deploy": return !f.ok ? t("Deploying apps needs systemd, OpenRC or sysvinit. Discovery and health checks work.")
+        : t("No supported init system found (systemd, OpenRC, runit or sysvinit).");
+      case "deploy": return !f.ok ? t("Deploying apps needs systemd, OpenRC, runit or sysvinit. Discovery and health checks work.")
         : info.init === "sysvinit" ? t("Apps from GitHub and GitLab run from init scripts that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.")
+        : info.init === "runit" ? t("Apps from GitHub and GitLab run as runit services that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.")
         : info.init === "openrc" ? t("Apps from GitHub and GitLab run under supervise-daemon, as their own user, without systemd's sandbox.")
         : t("Apps from GitHub and GitLab run as hardened systemd units.");
       case "nginx": return f.ok ? t("nginx serves the sites Mas creates.") : t("nginx is not installed.");

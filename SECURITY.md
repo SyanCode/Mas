@@ -1172,3 +1172,8 @@ Found by an internal review and fixed:
     repository's copy of a kept folder and making its link now go through each folder's descriptor (`O_NOFOLLOW`,
     `rmtree` with `dir_fd`), from the release folder down (its parent `releases/` is root's): root never removes or
     links anything outside the release.
+  - **Apps on runit (Void Linux)**: the `run` script of an instance runs as root only to set up its log file and
+    variables (sourced single-quoted and prefixed, as on OpenRC and sysvinit), then `chpst` runs the app as its own
+    user with no new privileges (`setpriv`). The copy of a changed `run` script is kept in `/etc/mas/backups/sv`
+    (root's only), not in the service folder, which goes away with the app. runit sets no cgroup: no memory limit
+    and none of systemd's sandbox; Health says so.

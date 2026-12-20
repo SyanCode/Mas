@@ -1811,6 +1811,55 @@ def test_sysvinit_runs_apps_under_start_stop_daemon(env):
     assert not host.exists("/etc/init.d/mas-app-web.2")
 
 
+def test_runit_runs_apps_as_services_of_runsv(env):
+    """Void (runit): an app instance is a folder of /etc/sv whose run script chpst runs as the app's user; scaling
+    down stops the instance and removes its folder, whose run script is kept in /etc/mas/backups/sv."""
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host._init = "runit"
+    for tool in ("sv", "chpst"):
+        host.write_text(f"/usr/bin/{tool}", "")
+    deployer.health_check = lambda url, h, t: (True, "HTTP 200")
+    db.update_app("web", type="node", extra_ports=json.dumps([7101]), resources=json.dumps({"memory_mb": 512}))
+
+    def scripts(argv, cwd, env_vars):
+        if argv[:2] == ["git", "clone"]:
+            (Path(argv[-1]) / "package.json").write_text(json.dumps({"scripts": {"start": "node server.js"}}))
+
+    host.stream_hooks.append(scripts)
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+    run = host.read_text("/etc/sv/mas-app-web/run")
+    assert run.startswith("#!/bin/sh\n") and "OWNER='mas-web:mas-web'" in run and "cd '/srv/mas/apps/web/current'" in run
+    assert "\nPORT=7100\n" in run and "--max-old-space-size=384" in run and 'exec chpst -u "$OWNER"' in run
+    assert "LOG='/var/log/mas/mas-app-web.log'" in run
+    assert "\nPORT=7101\n" in host.read_text("/etc/sv/mas-app-web.2/run")
+    assert host.real("/etc/sv/mas-app-web/run").stat().st_mode & 0o777 == 0o755
+    assert host.exists("/etc/mas/apps/web.env.sh")
+    ran = [host._argv(a) for a in host.executed]
+    assert any(a[:2] == ["sh", "-c"] and "ln -s" in a[2] and a[-1] == "mas-app-web" for a in ran)
+    assert any(a[:2] == ["sh", "-c"] and "sv restart" in a[2] and a[-1] == "mas-app-web.2" for a in ran)
+
+    db.update_app("web", extra_ports="[]")
+    rid, ok = deploy_once(env, SHA2)
+    assert ok, deployer.log_path("web", rid).read_text()
+    stops = [host._argv(a) for a in host.executed if host._argv(a)[-1:] == ["mas-app-web.2"]]
+    assert any("sv stop" in a[2] and "rm -f" in a[2] for a in stops if a[:2] == ["sh", "-c"])
+    assert not host.exists("/etc/sv/mas-app-web.2")
+    assert host.glob("/etc/mas/backups/sv/mas-app-web.2.run.mas-bak-*")
+
+    deployer.remove_app("web")
+    assert not host.exists("/etc/sv/mas-app-web") and not host.exists("/etc/mas/apps/web.env.sh")
+
+
+def test_runit_without_chpst_refuses_an_app_process(env):
+    host, db = env["host"], env["db"]
+    host._init = "runit"
+    host.write_text("/usr/bin/sv", "")
+    rid, ok = deploy_once(env, SHA1)
+    assert not ok and "runit" in db.get_release(rid)["error"]
+    assert not host.exists("/etc/sv/mas-app-web")
+
+
 def test_sysvinit_without_start_stop_daemon_refuses_an_app_process_before_switching(env):
     """sysvinit without start-stop-daemon (or runit): nothing would keep a Node app running, so the deploy stops
     with a clear reason, before the live release changes."""

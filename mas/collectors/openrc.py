@@ -36,7 +36,7 @@ class OpenRCService:
     user: str | None = None
     exec_start: str | None = None
     log_paths: list[str] = field(default_factory=list)
-    init: str = "openrc"  # or "sysvinit" (mas.collectors.sysvinit), driven with service / update-rc.d
+    init: str = "openrc"  # or "sysvinit" (mas.collectors.sysvinit) or "runit" (mas.collectors.runit)
 
 
 def parse_status(output: str) -> list[tuple[str, str]]:

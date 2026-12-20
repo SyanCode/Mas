@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 
+import pytest
+
 import server
 from typer.testing import CliRunner
 
@@ -156,3 +158,19 @@ def test_cli_table(server_dir):
     out = CliRunner().invoke(app, ["scan", "--fixture", str(server_dir)], env={"COLUMNS": "250"})
     assert out.exit_code == 0, out.output
     assert "app.example.com" in out.output and "no domain" in out.output
+
+
+def test_a_service_named_whole_is_not_ambiguous_with_the_ones_containing_its_name(monkeypatch):
+    """`mas logs mas-app-blog` with a second instance mas-app-blog.2: the first, not "ambiguous"."""
+    from types import SimpleNamespace
+
+    from mas import cli
+    from mas.models import Manager, Service
+    one = Service(id="runit-mas-app-blog", name="mas-app-blog", manager=Manager.RUNIT, unit="mas-app-blog")
+    two = Service(id="runit-mas-app-blog.2", name="mas-app-blog.2", manager=Manager.RUNIT, unit="mas-app-blog.2")
+    monkeypatch.setattr(cli, "run_scan_with_meta", lambda *a: SimpleNamespace(services=[one, two]))
+    env = SimpleNamespace(host=None, config=None, db=None)
+    assert cli.resolve_service(env, "mas-app-blog") is one
+    assert cli.resolve_service(env, "mas-app-blog.2.service") is two
+    with pytest.raises(Exception):
+        cli.resolve_service(env, "blog")  # only contained in both: still ambiguous

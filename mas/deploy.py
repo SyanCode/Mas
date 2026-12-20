@@ -205,6 +205,8 @@ def app_user(app_id: str) -> str:
 
 # Init systems whose services are /etc/init.d scripts Mas writes for the apps (systemd has units).
 INIT_SCRIPTS = ("openrc", "sysvinit")
+# runit: one folder per service, with its ``run`` script; a link in /var/service turns it on.
+RUNIT_SV = "/etc/sv"
 
 
 def unit_name(app_id: str) -> str:
@@ -216,23 +218,40 @@ def unit_path(app_id: str, init: str = "systemd") -> str:
 
 
 def unit_file(unit: str, init: str = "systemd") -> str:
-    """Where the service of an app instance is defined: a systemd unit, or on OpenRC and sysvinit an /etc/init.d script
-    named like the unit without ``.service`` (``rc-service mas-app-blog restart``, ``service mas-app-blog restart``)."""
+    """Where the service of an app instance is defined: a systemd unit, on OpenRC and sysvinit an /etc/init.d script
+    named like the unit without ``.service`` (``rc-service mas-app-blog restart``, ``service mas-app-blog restart``),
+    on runit the ``run`` script of its folder in /etc/sv (``sv restart mas-app-blog``)."""
     if init in INIT_SCRIPTS:
         return f"/etc/init.d/{unit.removesuffix('.service')}"
+    if init == "runit":
+        return f"{RUNIT_SV}/{unit.removesuffix('.service')}/run"
     return f"/etc/systemd/system/{unit}"
+
+
+def unit_holder(path: str, init: str = "systemd") -> str:
+    """What goes when the service goes: the file, or on runit the service folder of the ``run`` script."""
+    return str(PurePosixPath(path).parent) if init == "runit" else path
+
+
+def unit_of(path: str, init: str = "systemd") -> str:
+    """The unit name (``mas-app-<id>[.n].service``) of a file ``unit_file`` gives."""
+    name = PurePosixPath(unit_holder(path, init)).name
+    return name if name.endswith(".service") else f"{name}.service"
 
 
 def extra_unit_glob(app_id: str, init: str = "systemd") -> str:
     """Files of the instances after the first (``mas-app-<id>.<n>``)."""
+    if init == "runit":
+        return f"{RUNIT_SV}/mas-app-{app_id}.*/run"
     return f"/etc/init.d/mas-app-{app_id}.*" if init in INIT_SCRIPTS else f"/etc/systemd/system/mas-app-{app_id}.*.service"
 
 
 def extra_unit_paths(host: Host, app_id: str, init: str = "systemd") -> list[str]:
     """The files of the instances after the first: ``mas-app-<id>.<n>`` only, never a copy or another file whose name
     starts the same way (in /etc/init.d, a copy of the script would stop the app itself)."""
-    pattern = re.compile(rf"mas-app-{re.escape(app_id)}\.\d+" + ("" if init in INIT_SCRIPTS else r"\.service"))
-    return [p for p in host.glob(extra_unit_glob(app_id, init)) if pattern.fullmatch(PurePosixPath(p).name)]
+    pattern = re.compile(rf"mas-app-{re.escape(app_id)}\.\d+" + (r"\.service" if init == "systemd" else ""))
+    return [p for p in host.glob(extra_unit_glob(app_id, init))
+            if pattern.fullmatch(PurePosixPath(unit_holder(p, init)).name)]
 
 
 def shell_env_path(app_id: str) -> str:
@@ -241,7 +260,7 @@ def shell_env_path(app_id: str) -> str:
 
 
 def app_log(unit: str) -> str:
-    """Output of an app instance on OpenRC (systemd keeps it in the journal)."""
+    """Output of an app instance on OpenRC, sysvinit and runit (systemd keeps it in the journal)."""
     return f"/var/log/mas/{unit.removesuffix('.service')}.log"
 
 
@@ -1103,10 +1122,10 @@ class Deployer:
         init = self.host.init_system
         paths = [unit_path(app["id"], init), *extra_unit_paths(self.host, app["id"], init)]
         for path in [p for p in paths if self.host.exists(p)]:
-            unit = PurePosixPath(path).name
+            unit = unit_of(path, init)
             self.host.run(["systemctl", "disable", "--now", unit], timeout=120)
             self.host.backup(path)
-            self.host.remove(path)
+            self.host.remove(unit_holder(path, init))
             self._forget_boot_links(path)
             rlog.line(f"removed {unit} (nothing to run for a {app['type']} app)")
             self.host.run(["systemctl", "daemon-reload"])
@@ -1129,14 +1148,12 @@ class Deployer:
         removed = []
         init = self.host.init_system
         for path in extra_unit_paths(self.host, app_id, init):
-            unit = PurePosixPath(path).name
-            if init in INIT_SCRIPTS:
-                unit += ".service"
+            unit = unit_of(path, init)
             if unit in keep:
                 continue
             self.host.run(["systemctl", "disable", "--now", unit], timeout=120)
             self.host.backup(path)
-            self.host.remove(path)
+            self.host.remove(unit_holder(path, init))
             self._forget_boot_links(path)
             removed.append(unit)
             if rlog:
@@ -1147,7 +1164,7 @@ class Deployer:
                       workdir: str | None = None) -> None:
         self.host.makedirs(ENV_DIR, mode=0o700)
         self.host.write_text(env_file(app["id"]), systemd_env_file(env), mode=0o600)
-        if self.host.init_system in INIT_SCRIPTS:
+        if self.host.init_system in (*INIT_SCRIPTS, "runit"):
             self.host.write_text(shell_env_path(app["id"]), shell_env_file(env), mode=0o600)
         instances = app_instances(app)
         changed = self._write_units(app, app_type, paths, workdir, rlog)
@@ -1189,6 +1206,14 @@ class Deployer:
                     shell_env_path(app["id"]), port, self._unit_path(app_type, paths.current),
                     self._exec_start(one, app_type, paths.current, workdir, shell=True), app_log(unit), bind,
                     memory, node)
+            elif init == "runit":
+                self.host.makedirs("/var/log/mas", mode=0o755)
+                self.host.makedirs(unit_holder(unit_file(unit, init), init), mode=0o755)
+                content = templates.runit_unit(
+                    app["id"], app["repo"], app_user(app["id"]), paths.current, shell_env_path(app["id"]), port,
+                    self._unit_path(app_type, paths.current),
+                    self._exec_start(one, app_type, paths.current, workdir, shell=True), app_log(unit), bind,
+                    memory, node)
             else:
                 content = templates.unit(
                     app["id"], app["repo"], app_user(app["id"]), paths.current, env_file(app["id"]),
@@ -1199,7 +1224,7 @@ class Deployer:
             if self.host.read_text(path) != content:
                 rlog.line(f"writing {path}")
                 self.host.backup(path)
-                self.host.write_text(path, content, mode=0o755 if init in INIT_SCRIPTS else 0o644)
+                self.host.write_text(path, content, mode=0o644 if init == "systemd" else 0o755)
                 changed = True
         return changed
 
@@ -1285,6 +1310,9 @@ class Deployer:
         init = self.host.init_system
         if init == "sysvinit":  # the init scripts of the apps start their loop with it (dpkg's, as on Devuan)
             return any(self.host.exists(p) for p in ("/sbin/start-stop-daemon", "/usr/sbin/start-stop-daemon"))
+        if init == "runit":  # runsv keeps the app running, chpst runs it as its user
+            return all(any(self.host.exists(f"{d}/{b}") for d in ("/usr/bin", "/bin", "/usr/sbin", "/sbin"))
+                       for b in ("sv", "chpst"))
         return init in ("systemd", "openrc")
 
     def _openrc_no_new_privs(self) -> bool:
@@ -2019,9 +2047,9 @@ class Deployer:
                 raise DeployError(f"the folder to serve ({app['root_dir']}) leads outside the release (a symlink?)")
 
         if app_type in PROXY_TYPES and not self._can_supervise():
-            # runit, s6 or a container: nothing would keep the app's process running or restart it after a crash
+            # s6, a container or runit without chpst: nothing would keep the app's process running or restart it after a crash
             raise DeployError(f"this server runs {self.host.init_system} as init: an app with its own process needs "
-                              "systemd, OpenRC or sysvinit with start-stop-daemon to keep it running "
+                              "systemd, OpenRC, runit or sysvinit with start-stop-daemon to keep it running "
                               "(static sites and PHP work here)")
         rlog.step(f"Switching current → {PurePosixPath(rel).name}")
         self.host.symlink_atomic(rel, paths.current)
@@ -2330,7 +2358,7 @@ class Deployer:
             if self.host.exists(unit):
                 self.host.run(["systemctl", "disable", "--now", unit_name(app_id)], timeout=120)
                 self.host.backup(unit)
-                self.host.remove(unit)
+                self.host.remove(unit_holder(unit, self.host.init_system))
                 self._forget_boot_links(unit)
                 self.host.run(["systemctl", "daemon-reload"])
                 done.append(f"removed {unit}")

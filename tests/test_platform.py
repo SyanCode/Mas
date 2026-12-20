@@ -539,3 +539,108 @@ def test_sysvinit_services_are_found_and_driven_with_service(tmp_path):
 def test_sysvinit_collector_does_nothing_elsewhere(host):
     from mas.collectors import sysvinit
     assert sysvinit.collect(ScanContext(host)) == []
+
+
+# -- runit (Void Linux, Artix) ---------------------------------------------------------------------------------
+
+
+def test_runit_is_detected_and_void_is_a_family(tmp_path):
+    from mas.host import FixtureHost
+    from mas.platform import FAMILIES, PACKAGE_MANAGERS, detect_init
+    root = tmp_path / "root"
+    (root / "proc/1").mkdir(parents=True)
+    (root / "proc/1/comm").write_text("runit\n")
+    assert detect_init(FixtureHost(tmp_path)) == "runit"
+    (root / "proc/1/comm").write_text("init\n")  # a container: runit runs under another PID 1
+    assert detect_init(FixtureHost(tmp_path)) == "unknown"
+    (root / "run/runit").mkdir(parents=True)
+    (root / "usr/bin").mkdir(parents=True)
+    (root / "usr/bin/sv").write_text("")
+    assert detect_init(FixtureHost(tmp_path)) == "runit"
+    assert "void" in FAMILIES and PACKAGE_MANAGERS["void"] == "xbps"
+
+
+def test_runit_services_are_driven_with_sv_and_links(tmp_path):
+    """systemctl on runit: sv on the service's folder once runsv watches it; enable links the folder of /etc/sv into
+    the service folder, disable stops the service then removes the link. Names stay arguments, never shell code."""
+    import os
+    import subprocess
+    from mas.platform import RUNIT_DIRS
+    w = lambda name: None
+    assert translate_argv(["systemctl", "daemon-reload"], "runit", w) == ["true"]
+    assert translate_argv(["systemctl", "enable", "--now", "a;reboot"], "runit", w)[0] == "systemctl"
+    service, sv_dir = tmp_path / "service", tmp_path / "sv"
+    for name in ("a", "b"):
+        (sv_dir / name).mkdir(parents=True)
+    service.mkdir()
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    log = tmp_path / "log"
+    (bin_ / "sv").write_text(f'#!/bin/sh\n[ -d "$2" ] || exit 1\necho sv "$@" >> {log}\n'
+                            '[ "$1" != status ] || echo "run: $2: (pid 9) 3s"\n')
+    (bin_ / "sv").chmod(0o755)
+
+    def run(argv):
+        assert argv[:2] == ["sh", "-c"] and argv[2].startswith(RUNIT_DIRS)
+        script = argv[2].replace(RUNIT_DIRS, f"r={service}; ").replace("d=/etc/sv;", f"d={sv_dir};")
+        env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}
+        return subprocess.run([*argv[:2], script, *argv[3:]], env=env, timeout=30).returncode
+
+    for name in ("a", "b"):  # runsv answers at once
+        (sv_dir / name / "supervise").mkdir()
+        (sv_dir / name / "supervise/ok").write_text("")
+    assert run(translate_argv(["systemctl", "enable", "--now", "a.service", "b"], "runit", w)) == 0
+    assert os.readlink(service / "a") == str(sv_dir / "a") and os.readlink(service / "b") == str(sv_dir / "b")
+    assert log.read_text().splitlines() == [f"sv start {service}/a", f"sv start {service}/b"]
+    assert run(translate_argv(["systemctl", "is-active", "--quiet", "a"], "runit", w)) == 0
+    assert run(translate_argv(["systemctl", "reload", "nginx"], "runit", w)) != 0  # no such service: waits, fails
+    log.write_text("")
+    assert run(translate_argv(["systemctl", "disable", "--now", "a"], "runit", w)) == 0
+    assert not (service / "a").exists() and (sv_dir / "a/supervise/ok").exists()
+    assert log.read_text().splitlines() == [f"sv stop {service}/a"]
+
+
+def test_runit_services_are_found_and_driven_with_sv(tmp_path):
+    """Void: an app Mas deployed is a runit service (logs, restart, enable), read from supervise/ without running sv."""
+    from mas import templates
+    from mas.collectors import runit
+    from mas.logs import get_logs
+    dest = server.build(tmp_path / "srv")
+    root = dest / "root"
+    server._proc(root, 6999, name="runsv", argv=["runsv", "mas-app-demo"], cwd="/etc/sv/mas-app-demo",
+                 uid=0)
+    server._proc(root, 7001, name="node", argv=["node", "server.js"], cwd="/srv/mas/apps/demo/current", uid=998,
+                 ppid=6999)
+    ss = dest / "commands" / "ss-tcp.txt"
+    ss.write_text(ss.read_text() + 'LISTEN 0 511 127.0.0.1:7100 0.0.0.0:* users:(("node",pid=7001,fd=20))\n')
+    host = FixtureHost(dest)
+    host._init = "runit"
+    run = templates.runit_unit("demo", "acme/demo", "mas-demo", "/srv/mas/apps/demo/current",
+                               "/etc/mas/apps/demo.env.sh", 7100, "/usr/bin:/bin", "node server.js",
+                               "/var/log/mas/mas-app-demo.log")
+    host.write_text("/var/service/mas-app-demo/run", run, mode=0o755)  # the link to /etc/sv/mas-app-demo
+    host.write_text("/var/service/mas-app-demo/supervise/stat", "run\n")
+    host.write_text("/var/service/mas-app-demo/supervise/pid", "7001\n")
+    host.write_text("/var/log/mas/mas-app-demo.log", "listening on 7100\n")
+    host.write_text("/var/service/sshd/supervise/stat", "run\n")  # an OS service: never listed
+    host.write_text("/var/service/worker/supervise/stat", "down\n")  # stopped with sv down
+    host.write_text("/var/service/flappy/supervise/stat", "finish\n")  # exited, runsv starts it again
+    found = {s.name: s for s in runit.collect(ScanContext(host))}
+    assert set(found) == {"mas-app-demo", "flappy"} and found["flappy"].state == "crashed"
+    demo = found["mas-app-demo"]
+    assert (demo.main_pid, demo.user, demo.working_directory) == (7001, "mas-demo", "/srv/mas/apps/demo/current")
+    assert demo.log_paths == ["/var/log/mas/mas-app-demo.log"]
+
+    services = scan(host, Config()).services
+    svc = next(s for s in services if s.unit == "mas-app-demo")
+    assert svc.manager == Manager.RUNIT and svc.user == "mas-demo"
+    assert not [s for s in services if s.manager == Manager.UNKNOWN and s.name == "node"]
+    assert {"start", "stop", "restart", "enable", "disable"} <= set(available_actions(svc))
+    restart = host._argv(_command(host, svc, "restart"))
+    assert restart[:2] == ["sh", "-c"] and "sv restart" in restart[2] and restart[-1] == "mas-app-demo"
+    assert [s.lines for s in get_logs(host, svc)] == [["listening on 7100"]]
+    bad = Service(id="x", name="x", manager=Manager.RUNIT, unit="-x;reboot")
+    with pytest.raises(Exception):
+        _command(host, bad, "start")
+    host._init = "systemd"
+    assert runit.collect(ScanContext(host)) == []

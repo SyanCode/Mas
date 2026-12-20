@@ -2517,9 +2517,10 @@
   "Done.": "Erledigt.",
   "The fix did not work.": "Die Korrektur hat nicht funktioniert.",
   "Mas applies this fix on that server, after checking there that the problem is still present.": "Mas wendet diese Korrektur auf diesem Server an, nachdem dort geprüft wurde, dass das Problem noch besteht.",
-  "No supported init system found (systemd, OpenRC or sysvinit).": "Kein unterstütztes Init-System gefunden (systemd, OpenRC oder sysvinit).",
-  "Deploying apps needs systemd, OpenRC or sysvinit. Discovery and health checks work.": "Apps bereitzustellen erfordert systemd, OpenRC oder sysvinit. Erkennung und Zustandsprüfungen funktionieren.",
   "Apps from GitHub and GitLab run from init scripts that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.": "Apps aus GitHub und GitLab laufen über Init-Skripte, die sie nach einem Absturz neu starten, als eigener Benutzer, ohne die Sandbox von systemd und ohne Speicherlimit.",
   "Protect the links": "Links schützen",
-  "Mas turns on fs.protected_hardlinks and fs.protected_symlinks now and at boot (/etc/sysctl.d/60-mas-protect-links.conf): nobody can link another user's file anymore. Programs that relied on it are rare.": "Mas schaltet fs.protected_hardlinks und fs.protected_symlinks jetzt und beim Start ein (/etc/sysctl.d/60-mas-protect-links.conf): Niemand kann mehr die Datei eines anderen Benutzers verlinken. Programme, die darauf angewiesen waren, sind selten."
+  "Mas turns on fs.protected_hardlinks and fs.protected_symlinks now and at boot (/etc/sysctl.d/60-mas-protect-links.conf): nobody can link another user's file anymore. Programs that relied on it are rare.": "Mas schaltet fs.protected_hardlinks und fs.protected_symlinks jetzt und beim Start ein (/etc/sysctl.d/60-mas-protect-links.conf): Niemand kann mehr die Datei eines anderen Benutzers verlinken. Programme, die darauf angewiesen waren, sind selten.",
+  "No supported init system found (systemd, OpenRC, runit or sysvinit).": "Kein unterstütztes Init-System gefunden (systemd, OpenRC, runit oder sysvinit).",
+  "Deploying apps needs systemd, OpenRC, runit or sysvinit. Discovery and health checks work.": "Apps bereitzustellen erfordert systemd, OpenRC, runit oder sysvinit. Erkennung und Zustandsprüfungen funktionieren.",
+  "Apps from GitHub and GitLab run as runit services that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.": "Apps aus GitHub und GitLab laufen als runit-Dienste, die sie nach einem Absturz neu starten, unter ihrem eigenen Benutzer, ohne die Sandbox von systemd und ohne Speicherlimit."
 }
