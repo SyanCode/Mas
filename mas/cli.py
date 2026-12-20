@@ -88,6 +88,8 @@ def restart_hint() -> str:
         return "sudo service mas restart"
     if init == "runit":
         return "sudo sv restart mas"
+    if init == "dinit":
+        return "sudo dinitctl restart mas"
     return "sudo systemctl restart mas"
 
 

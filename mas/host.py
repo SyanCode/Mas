@@ -30,7 +30,8 @@ log = logging.getLogger(__name__)
 DOCKER_SOCKET = "/var/run/docker.sock"
 MAX_READ_BYTES = 4 * 1024 * 1024
 # Folders whose every file is read (every file of /etc/init.d is a service): their backups go elsewhere.
-BACKUP_ELSEWHERE = {"/etc/init.d": "/etc/mas/backups/init.d"}
+BACKUP_ELSEWHERE = {"/etc/init.d": "/etc/mas/backups/init.d", "/etc/dinit.d": "/etc/mas/backups/dinit.d",
+                    "/etc/mas/dinit": "/etc/mas/backups/dinit"}
 # runit service folders (Void, Artix): the copy of a ``run`` script is kept outside its folder, removed with the app.
 RUNIT_SV_DIRS = ("/etc/sv", "/etc/runit/sv")
 RUNIT_BACKUPS = "/etc/mas/backups/sv"

@@ -1,0 +1,9 @@
+# Mas agent + dashboard on dinit (Artix, Chimera). Installed by deploy/install.sh as /etc/dinit.d/mas, enabled by
+# its link in /etc/dinit.d/boot.d. It runs /etc/mas/dinit/mas.run (deploy/mas.runit: root, umask 0077, output in
+# /var/log/mas.log) and starts it again when Mas stops; dinitctl stop mas ends it. Marker for updates: mas-dinit-service
+type = process
+command = /bin/sh /etc/mas/dinit/mas.run
+restart = yes
+restart-delay = 3
+restart-limit-count = 0
+stop-timeout = 10

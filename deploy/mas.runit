@@ -1,6 +1,7 @@
 #!/bin/sh
-# Mas agent + dashboard on runit (Void Linux, Artix). Installed by deploy/install.sh as /etc/sv/mas/run, turned on by
-# its link in /var/service: runsv runs it again when Mas stops (as Restart=on-failure does); sv stop mas ends it.
+# Mas agent + dashboard on runit (Void Linux, Artix), installed by deploy/install.sh as /etc/sv/mas/run (turned on by
+# its link in /var/service), and on dinit as /etc/mas/dinit/mas.run (deploy/mas.dinit). runsv or dinit runs it again
+# when Mas stops, as Restart=on-failure does.
 #
 # Runs as root for the same reasons as mas.service (read /proc of every user and the container socket, restart
 # services). runit has no sandbox like systemd's: the API still listens on 127.0.0.1 only. The update Mas starts runs

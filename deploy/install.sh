@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install or upgrade Mas (idempotent) on Debian/Ubuntu, Fedora, RHEL/Rocky/AlmaLinux 9+, Amazon Linux 2023, Arch, openSUSE
 # (systemd), Alpine (OpenRC; run `apk add bash` first), Gentoo (OpenRC or systemd), Devuan (sysvinit) or Void Linux
-# (runit; run `xbps-install -S bash` first on a minimal image), with nginx.
+# (runit; run `xbps-install -S bash` first on a minimal image) or Artix (runit, OpenRC or dinit), with nginx.
 #
 #   sudo ./deploy/install.sh                       # asks for the dashboard domain
 #   sudo ./deploy/install.sh --domain mas.example.com --email you@example.com
@@ -59,6 +59,8 @@ if [ -d /run/systemd/system ]; then
     INIT=systemd
 elif command -v openrc-run >/dev/null || [ -x /sbin/openrc-run ]; then
     INIT=openrc
+elif [ "$(cat /proc/1/comm 2>/dev/null)" = dinit ] && command -v dinitctl >/dev/null; then
+    INIT=dinit  # Artix, Chimera
 elif { [ "$(cat /proc/1/comm 2>/dev/null)" = runit ] || [ -d /run/runit ]; } && command -v sv >/dev/null \
         && command -v chpst >/dev/null; then
     INIT=runit  # Void, Artix
@@ -68,7 +70,7 @@ elif [ "$(cat /proc/1/comm 2>/dev/null)" = init ] && [ -d /etc/init.d ] && comma
         && command -v update-rc.d >/dev/null && command -v service >/dev/null; then
     INIT=sysvinit  # Devuan
 else
-    die "Mas needs systemd, OpenRC, runit or sysvinit (WSL without systemd, s6… are not supported)"
+    die "Mas needs systemd, OpenRC, runit, dinit or sysvinit (WSL without systemd, s6… are not supported)"
 fi
 # Start, stop, reload and enable a service whatever the init system.
 svc() {  # svc <verb> <service>
@@ -77,6 +79,15 @@ svc() {  # svc <verb> <service>
             enable) systemctl enable --now --quiet "$2" ;;
             active) systemctl is-active --quiet "$2" ;;
             *) systemctl "$1" "$2" ;;
+        esac
+    elif [ "$INIT" = dinit ]; then
+        # dinitctl waits for the service and what it depends on: never forever (a dependency that cannot start)
+        case "$1" in
+            enable) timeout 120 dinitctl --quiet enable "$2" >/dev/null 2>&1 || timeout 120 dinitctl --quiet start "$2" ;;
+            active) dinitctl is-started "$2" >/dev/null 2>&1 ;;
+            reload) dinitctl --quiet signal HUP "$2" ;;
+            restart) dinitctl --quiet reload "$2" >/dev/null 2>&1; timeout 120 dinitctl --quiet restart "$2" ;;
+            *) timeout 120 dinitctl --quiet "$1" "$2" ;;
         esac
     elif [ "$INIT" = runit ]; then
         # a service runs while its folder is linked where runsvdir looks; sv answers once runsv has started on it
@@ -167,9 +178,9 @@ case "$FAMILY" in
         # Artix (no systemd): the service definition of nginx and cron comes in a package per init system
         # (nginx-runit, cronie-openrc…), and cronie runs logrotate there (no logrotate.timer).
         ARTIX=""
-        if [ "$INIT" = runit ] || [ "$INIT" = openrc ]; then
+        if [ "$INIT" = runit ] || [ "$INIT" = openrc ] || [ "$INIT" = dinit ]; then
             ARTIX="cronie cronie-$INIT"
-            command -v nginx >/dev/null && [ -e "/etc/runit/sv/nginx" -o -e /etc/init.d/nginx ] \
+            command -v nginx >/dev/null && [ -e /etc/runit/sv/nginx -o -e /etc/init.d/nginx -o -e /etc/dinit.d/nginx ] \
                 || ARTIX="$ARTIX nginx-$INIT"
         fi
         # shellcheck disable=SC2086
@@ -332,7 +343,8 @@ elif [ "$INIT" = sysvinit ] && ! svc active cron; then
     command -v cron >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cron >/dev/null \
         || warn "cron could not be installed"
     svc enable cron || warn "cron could not be started: the logs will not be rotated"
-elif { [ "$INIT" = runit ] || { [ "$INIT" = openrc ] && [ "$FAMILY" = arch ]; }; } && ! svc active cronie; then
+elif { [ "$INIT" = runit ] || [ "$INIT" = dinit ] || { [ "$INIT" = openrc ] && [ "$FAMILY" = arch ]; }; } \
+        && ! svc active cronie; then
     log "Starting cronie (it runs logrotate every day)"
     svc enable cronie || warn "cronie could not be started: the logs will not be rotated"
 elif [ -x /etc/periodic/daily/logrotate ] && ! svc active crond; then
@@ -477,6 +489,20 @@ if [ "$INIT" = systemd ]; then
     systemctl daemon-reload
     systemctl enable --quiet mas
     systemctl restart mas
+elif [ "$INIT" = dinit ]; then
+    log "Installing /etc/dinit.d/mas (dinit)"
+    install -d -m 700 /etc/mas/dinit
+    for f in /etc/dinit.d/mas:mas.dinit /etc/mas/dinit/mas.run:mas.runit; do
+        if [ -f "${f%%:*}" ] && ! cmp -s "$SRC/deploy/${f#*:}" "${f%%:*}"; then
+            install -m 600 "${f%%:*}" "$ETC/${f#*:}.mas-bak-$STAMP"  # out of /etc/dinit.d: every file is a service
+        fi
+    done
+    install -m 700 "$SRC/deploy/mas.runit" /etc/mas/dinit/mas.run
+    install -m 644 "$SRC/deploy/mas.dinit" /etc/dinit.d/mas
+    if [ -d /etc/logrotate.d ] && { [ ! -e /etc/logrotate.d/mas ] || grep -q '^# Written by Mas' /etc/logrotate.d/mas; }; then
+        install -m 644 "$SRC/deploy/mas.logrotate" /etc/logrotate.d/mas
+    fi
+    if svc active mas; then svc restart mas; else svc enable mas || die "Mas could not be started"; fi
 elif [ "$INIT" = runit ]; then
     log "Installing /etc/sv/mas (runit)"
     install -d -m 755 /etc/sv/mas

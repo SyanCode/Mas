@@ -62,11 +62,11 @@ def family_of(os_release: dict[str, str]) -> str:
 
 
 # The init systems Mas drives services and deploys apps on.
-SUPPORTED_INITS = ("systemd", "openrc", "sysvinit", "runit")
+SUPPORTED_INITS = ("systemd", "openrc", "sysvinit", "runit", "dinit")
 
 
 def detect_init(host) -> str:
-    """"systemd", "openrc", "sysvinit", "runit" or "unknown". systemd wins when both look present (its runtime folder only
+    """"systemd", "openrc", "sysvinit", "runit", "dinit" or "unknown". systemd wins when both look present (its runtime folder only
     exists when it is PID 1)."""
     if host.is_dir("/run/systemd/system"):
         return "systemd"
@@ -77,6 +77,9 @@ def detect_init(host) -> str:
         return "systemd"
     if comm in ("init", "openrc-init") and host.exists("/etc/init.d") and host.exists("/sbin/rc-service"):
         return "openrc"
+    # dinit (Artix, Chimera): dinit is PID 1, dinitctl talks to it
+    if comm == "dinit":
+        return "dinit"
     # runit (Void, Artix): runit is PID 1 and keeps its state in /run/runit
     if comm in ("runit", "runit-init") or (host.is_dir("/run/runit") and host.exists("/usr/bin/sv")):
         return "runit"
@@ -146,7 +149,7 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
         return ["podman", *argv[1:]]
     if head == "systemd-run" and init != "systemd":
         return _without_systemd_run(argv)
-    if head == "systemctl" and init in ("openrc", "sysvinit", "runit"):
+    if head == "systemctl" and init in ("openrc", "sysvinit", "runit", "dinit"):
         return _rc(argv, init)
     return argv
 
@@ -180,6 +183,17 @@ _RC_VERBS = {
               "enable": "{ d=/etc/sv; [ -d \"$d/${s}\" ] || d=/etc/runit/sv; "
                         "[ -e \"$r/${s}\" ] || ln -s \"$d/${s}\" \"$r/${s}\"; }",
               "disable": "{ sv stop \"$r/${s}\" >/dev/null 2>&1; rm -f \"$r/${s}\"; }"},
+    # dinit (Artix, Chimera): dinitctl. A changed service file is read again (reload) before a restart; reload of a
+    # service file is not systemd's reload, which sends HUP. enable starts the service and adds it to boot.
+    "dinit": {"start": "dinitctl --quiet start $s", "stop": "dinitctl --quiet stop $s",
+              "restart": "{ dinitctl --quiet reload $s 2>/dev/null; dinitctl --quiet restart $s 2>/dev/null "
+                         "|| dinitctl --quiet start $s; }",
+              "reload": "dinitctl --quiet signal HUP $s", "status": "dinitctl status $s",
+              # enable and disable refuse a service already in that state: done all the same (its boot link)
+              "is-active": "dinitctl is-started $s",
+              "enable": "{ dinitctl --quiet enable $s 2>/dev/null || { [ -L /etc/dinit.d/boot.d/$s ] "
+                        "&& dinitctl --quiet start $s; }; }",
+              "disable": "{ dinitctl --quiet disable $s 2>/dev/null || [ ! -L /etc/dinit.d/boot.d/$s ]; }"},
 }
 
 
@@ -203,10 +217,12 @@ def _rc(argv: list[str], init: str) -> list[str]:
     script = verbs[verb]
     if init == "openrc" and verb == "is-active" and {"--quiet", "-q"} & set(flags):
         script = "rc-service -q $s status"
-    if "--now" in flags and verb == "enable" and init != "runit":
+    if "--now" in flags and verb == "enable" and init not in ("runit", "dinit"):
         script = f"{script} && {verbs['start']}"
     elif "--now" in flags and verb == "disable" and init != "runit":
         script = f"{verbs['stop']}; {script}"  # stopped even where it was never enabled
+    if init == "dinit" and verb == "enable":
+        script = verbs["enable"]  # enable starts it: --now changes nothing
     if init == "runit":
         if "--now" in flags and verb == "enable":
             script = f"{verbs['enable']} && {{ {verbs['start']}; }}"
@@ -343,9 +359,10 @@ def features(info: PlatformInfo, host) -> list[Feature]:
                 {"systemd": "systemd: services listed, started, stopped and enabled at boot.",
                  "openrc": "OpenRC: services listed and driven with rc-service / rc-update.",
                  "sysvinit": "sysvinit: services driven with service / update-rc.d.",
-                 "runit": "runit: services driven with sv, enabled by their link in /var/service."}.get(
-                    info.init, "No supported init system found (systemd, OpenRC, runit or sysvinit)."),
-                None if info.init in SUPPORTED_INITS else "Mas needs systemd, OpenRC, runit or sysvinit."),
+                 "runit": "runit: services driven with sv, enabled by their link in /var/service.",
+                 "dinit": "dinit: services listed and driven with dinitctl."}.get(
+                    info.init, "No supported init system found (systemd, OpenRC, runit, dinit or sysvinit)."),
+                None if info.init in SUPPORTED_INITS else "Mas needs systemd, OpenRC, runit, dinit or sysvinit."),
         Feature("deploy", info.init in SUPPORTED_INITS,
                 {"systemd": "Apps from GitHub / GitLab run as generated, hardened systemd units.",
                  "openrc": "Apps from GitHub / GitLab run under supervise-daemon (/etc/init.d/mas-app-*), as their "
@@ -353,8 +370,10 @@ def features(info: PlatformInfo, host) -> list[Feature]:
                  "sysvinit": "Apps from GitHub / GitLab run from /etc/init.d/mas-app-* scripts that start them again "
                              "after a crash, as their own user, without systemd's sandbox or a memory limit.",
                  "runit": "Apps from GitHub / GitLab run as runit services (/etc/sv/mas-app-*) that runsv starts "
-                          "again after a crash, as their own user, without systemd's sandbox or a memory limit."}.get(
-                    info.init, "Deploying apps needs systemd, OpenRC, runit or sysvinit; discovery and health checks "
+                          "again after a crash, as their own user, without systemd's sandbox or a memory limit.",
+                 "dinit": "Apps from GitHub / GitLab run as dinit services (/etc/dinit.d/mas-app-*) started again "
+                          "after a crash, as their own user, without systemd's sandbox or a memory limit."}.get(
+                    info.init, "Deploying apps needs systemd, OpenRC, runit, dinit or sysvinit; discovery and health checks "
                                "work without."),
                 None if info.init in SUPPORTED_INITS else "Use a systemd or OpenRC distribution."),
         Feature("nginx", "nginx" in info.web_servers,

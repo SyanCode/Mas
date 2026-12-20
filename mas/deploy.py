@@ -207,6 +207,10 @@ def app_user(app_id: str) -> str:
 INIT_SCRIPTS = ("openrc", "sysvinit")
 # runit: one folder per service, with its ``run`` script; a link in /var/service turns it on.
 RUNIT_SV = "/etc/sv"
+# dinit: a service file in /etc/dinit.d, whose run script Mas keeps in /etc/mas/dinit (root's only); enabled
+# means linked in /etc/dinit.d/boot.d.
+DINIT_D = "/etc/dinit.d"
+DINIT_RUN = "/etc/mas/dinit"
 
 
 def unit_name(app_id: str) -> str:
@@ -225,7 +229,14 @@ def unit_file(unit: str, init: str = "systemd") -> str:
         return f"/etc/init.d/{unit.removesuffix('.service')}"
     if init == "runit":
         return f"{RUNIT_SV}/{unit.removesuffix('.service')}/run"
+    if init == "dinit":
+        return f"{DINIT_D}/{unit.removesuffix('.service')}"
     return f"/etc/systemd/system/{unit}"
+
+
+def unit_companions(path: str, init: str = "systemd") -> list[str]:
+    """Files that go with a service file and away with it: the run script of a dinit service."""
+    return [f"{DINIT_RUN}/{PurePosixPath(path).name}.run"] if init == "dinit" else []
 
 
 def unit_holder(path: str, init: str = "systemd") -> str:
@@ -243,6 +254,8 @@ def extra_unit_glob(app_id: str, init: str = "systemd") -> str:
     """Files of the instances after the first (``mas-app-<id>.<n>``)."""
     if init == "runit":
         return f"{RUNIT_SV}/mas-app-{app_id}.*/run"
+    if init == "dinit":
+        return f"{DINIT_D}/mas-app-{app_id}.*"
     return f"/etc/init.d/mas-app-{app_id}.*" if init in INIT_SCRIPTS else f"/etc/systemd/system/mas-app-{app_id}.*.service"
 
 
@@ -1125,8 +1138,7 @@ class Deployer:
             unit = unit_of(path, init)
             self.host.run(["systemctl", "disable", "--now", unit], timeout=120)
             self.host.backup(path)
-            self.host.remove(unit_holder(path, init))
-            self._forget_boot_links(path)
+            self._remove_unit(path)
             rlog.line(f"removed {unit} (nothing to run for a {app['type']} app)")
             self.host.run(["systemctl", "daemon-reload"])
 
@@ -1153,8 +1165,7 @@ class Deployer:
                 continue
             self.host.run(["systemctl", "disable", "--now", unit], timeout=120)
             self.host.backup(path)
-            self.host.remove(unit_holder(path, init))
-            self._forget_boot_links(path)
+            self._remove_unit(path)
             removed.append(unit)
             if rlog:
                 rlog.line(f"removed {unit} (scaled down)")
@@ -1164,7 +1175,7 @@ class Deployer:
                       workdir: str | None = None) -> None:
         self.host.makedirs(ENV_DIR, mode=0o700)
         self.host.write_text(env_file(app["id"]), systemd_env_file(env), mode=0o600)
-        if self.host.init_system in (*INIT_SCRIPTS, "runit"):
+        if self.host.init_system != "systemd":
             self.host.write_text(shell_env_path(app["id"]), shell_env_file(env), mode=0o600)
         instances = app_instances(app)
         changed = self._write_units(app, app_type, paths, workdir, rlog)
@@ -1206,14 +1217,25 @@ class Deployer:
                     shell_env_path(app["id"]), port, self._unit_path(app_type, paths.current),
                     self._exec_start(one, app_type, paths.current, workdir, shell=True), app_log(unit), bind,
                     memory, node)
-            elif init == "runit":
+            elif init in ("runit", "dinit"):
                 self.host.makedirs("/var/log/mas", mode=0o755)
-                self.host.makedirs(unit_holder(unit_file(unit, init), init), mode=0o755)
-                content = templates.runit_unit(
+                run = templates.runit_unit(
                     app["id"], app["repo"], app_user(app["id"]), paths.current, shell_env_path(app["id"]), port,
                     self._unit_path(app_type, paths.current),
                     self._exec_start(one, app_type, paths.current, workdir, shell=True), app_log(unit), bind,
-                    memory, node)
+                    memory, node, init=init, instance=unit.removesuffix(".service"))
+                if init == "runit":
+                    self.host.makedirs(unit_holder(unit_file(unit, init), init), mode=0o755)
+                    content = run
+                else:  # the service file names its run script, kept in /etc/mas/dinit
+                    [script] = unit_companions(unit_file(unit, init), init)
+                    self.host.makedirs(DINIT_RUN, mode=0o700)
+                    if self.host.read_text(script, follow=False) != run:
+                        rlog.line(f"writing {script}")
+                        self.host.backup(script)
+                        self.host.write_text(script, run, mode=0o700)
+                        changed = True
+                    content = templates.dinit_service(app["id"], app["repo"], script)
             else:
                 content = templates.unit(
                     app["id"], app["repo"], app_user(app["id"]), paths.current, env_file(app["id"]),
@@ -1305,16 +1327,31 @@ class Deployer:
             self.host.remove(path)
             rlog.line(f"moved /etc/init.d/{name} to {BACKUP_ELSEWHERE['/etc/init.d']} (a copy is no service)")
 
+    def _remove_unit(self, path: str) -> None:
+        """The service file of an instance (or its runit folder), what goes with it, and its boot links."""
+        init = self.host.init_system
+        self.host.remove(unit_holder(path, init))
+        for extra in unit_companions(path, init):
+            self.host.backup(extra)
+            self.host.remove(extra)
+        self._forget_boot_links(path)
+
     def _forget_boot_links(self, path: str) -> None:
         """sysvinit: update-rc.d disable leaves the links of /etc/rc?.d (as stop links); once the script is gone they
         go too, so a later app of the same name starts from a clean state."""
         if self.host.init_system == "sysvinit":
             self.host.run(["update-rc.d", PurePosixPath(path).name, "remove"], timeout=60)
+        if self.host.init_system == "dinit":  # dinit would fail to load boot with a link to a missing service
+            link = f"{DINIT_D}/boot.d/{PurePosixPath(path).name}"
+            if self.host.is_symlink(link):
+                self.host.remove(link)
 
     def _can_supervise(self) -> bool:
         init = self.host.init_system
         if init == "sysvinit":  # the init scripts of the apps start their loop with it (dpkg's, as on Devuan)
             return any(self.host.exists(p) for p in ("/sbin/start-stop-daemon", "/usr/sbin/start-stop-daemon"))
+        if init == "dinit":  # dinit keeps the app running, setpriv runs it as its user
+            return any(self.host.exists(f"{d}/setpriv") for d in ("/usr/bin", "/bin", "/usr/sbin", "/sbin"))
         if init == "runit":  # runsv keeps the app running, chpst runs it as its user
             return all(any(self.host.exists(f"{d}/{b}") for d in ("/usr/bin", "/bin", "/usr/sbin", "/sbin"))
                        for b in ("sv", "chpst"))
@@ -2054,7 +2091,7 @@ class Deployer:
         if app_type in PROXY_TYPES and not self._can_supervise():
             # s6, a container or runit without chpst: nothing would keep the app's process running or restart it after a crash
             raise DeployError(f"this server runs {self.host.init_system} as init: an app with its own process needs "
-                              "systemd, OpenRC, runit or sysvinit with start-stop-daemon to keep it running "
+                              "systemd, OpenRC, runit, dinit (with setpriv) or sysvinit with start-stop-daemon to keep it running "
                               "(static sites and PHP work here)")
         rlog.step(f"Switching current → {PurePosixPath(rel).name}")
         self.host.symlink_atomic(rel, paths.current)
@@ -2363,8 +2400,7 @@ class Deployer:
             if self.host.exists(unit):
                 self.host.run(["systemctl", "disable", "--now", unit_name(app_id)], timeout=120)
                 self.host.backup(unit)
-                self.host.remove(unit_holder(unit, self.host.init_system))
-                self._forget_boot_links(unit)
+                self._remove_unit(unit)
                 self.host.run(["systemctl", "daemon-reload"])
                 done.append(f"removed {unit}")
             done += [f"removed {u}" for u in self._remove_extra_units(app_id, set(), None)]

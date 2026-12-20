@@ -27,6 +27,8 @@ ALLOWED: dict[Manager, tuple[str, ...]] = {
     Manager.SYSVINIT: ("start", "stop", "restart", "reload", "enable", "disable"),
     # enable / disable: linked in /var/service or not (disable stops it as well: runit runs what is linked).
     Manager.RUNIT: ("start", "stop", "restart", "reload", "enable", "disable"),
+    # enable / disable: linked in /etc/dinit.d/boot.d or not (enable starts it as well).
+    Manager.DINIT: ("start", "stop", "restart", "reload", "enable", "disable"),
     Manager.PM2: ("start", "stop", "restart", "reload"),
     # enable / disable: started again with Docker (restart policy unless-stopped) or never (no)
     Manager.DOCKER: ("start", "stop", "restart", "enable", "disable"),
@@ -68,7 +70,7 @@ def available_actions(svc: Service) -> list[str]:
     allowed = ALLOWED.get(svc.manager, ())
     if svc.manager == Manager.PHP_FPM and not svc.unit:
         return []
-    if svc.manager in (Manager.SYSTEMD, Manager.OPENRC, Manager.SYSVINIT, Manager.RUNIT, Manager.PM2, Manager.DOCKER) and not (svc.unit or svc.container_id):
+    if svc.manager in (Manager.SYSTEMD, Manager.OPENRC, Manager.SYSVINIT, Manager.RUNIT, Manager.DINIT, Manager.PM2, Manager.DOCKER) and not (svc.unit or svc.container_id):
         return []
     return list(allowed)
 
@@ -104,7 +106,7 @@ def _command(host: Host, svc: Service, action: str) -> list[str]:
         if action in ("enable", "disable"):
             return ["rc-update", "add" if action == "enable" else "del", name, "default"]
         return ["rc-service", name, action]
-    if svc.manager in (Manager.SYSVINIT, Manager.RUNIT):
+    if svc.manager in (Manager.SYSVINIT, Manager.RUNIT, Manager.DINIT):
         # as systemctl: Host.run makes it service / update-rc.d or sv / links (mas.platform)
         return ["systemctl", action, _check(RC_NAME_RE, svc.unit, f"{svc.manager.value} service") + ".service"]
     if svc.manager == Manager.PM2:

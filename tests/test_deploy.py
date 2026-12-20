@@ -1853,6 +1853,46 @@ def test_runit_runs_apps_as_services_of_runsv(env):
     assert not host.exists("/etc/sv/mas-app-web") and not host.exists("/etc/mas/apps/web.env.sh")
 
 
+def test_dinit_runs_apps_as_dinit_services(env):
+    """Artix with dinit: a service file in /etc/dinit.d runs the instance's script, kept in /etc/mas/dinit; scaling
+    down stops the instance and removes both, its boot link included, and keeps copies out of /etc/dinit.d."""
+    host, db, deployer = env["host"], env["db"], env["deployer"]
+    host._init = "dinit"
+    host.write_text("/usr/bin/setpriv", "")
+    deployer.health_check = lambda url, h, t: (True, "HTTP 200")
+    db.update_app("web", type="node", extra_ports=json.dumps([7101]))
+
+    def scripts(argv, cwd, env_vars):
+        if argv[:2] == ["git", "clone"]:
+            (Path(argv[-1]) / "package.json").write_text(json.dumps({"scripts": {"start": "node server.js"}}))
+
+    host.stream_hooks.append(scripts)
+    rid, ok = deploy_once(env, SHA1)
+    assert ok, deployer.log_path("web", rid).read_text()
+    service = host.read_text("/etc/dinit.d/mas-app-web.2")
+    assert "type = process\ncommand = /bin/sh /etc/mas/dinit/mas-app-web.2.run\nrestart = yes\n" in service
+    run = host.read_text("/etc/mas/dinit/mas-app-web.2.run")
+    assert "\nPORT=7101\n" in run and "PGFILE=/run/mas-mas-app-web.2.pgid" in run
+    assert 'exec setpriv --reuid "${OWNER%%:*}" --regid "${OWNER#*:}" --init-groups --no-new-privs' in run
+    assert host.real("/etc/mas/dinit/mas-app-web.2.run").stat().st_mode & 0o777 == 0o700
+    ran = [host._argv(a) for a in host.executed]
+    assert any(a[:2] == ["sh", "-c"] and "dinitctl --quiet enable" in a[2] and a[-1] == "mas-app-web" for a in ran)
+
+    host.makedirs("/etc/dinit.d/boot.d")
+    (Path(host.real("/etc/dinit.d/boot.d")) / "mas-app-web.2").symlink_to("../mas-app-web.2")
+    db.update_app("web", extra_ports="[]")
+    rid, ok = deploy_once(env, SHA2)
+    assert ok, deployer.log_path("web", rid).read_text()
+    for gone in ("/etc/dinit.d/mas-app-web.2", "/etc/mas/dinit/mas-app-web.2.run", "/etc/dinit.d/boot.d/mas-app-web.2"):
+        assert not host.exists(gone) and not host.is_symlink(gone), gone
+    assert host.glob("/etc/mas/backups/dinit.d/mas-app-web.2.mas-bak-*")
+    assert not [p for p in host.glob("/etc/dinit.d/*") + host.glob("/etc/mas/dinit/*") if "mas-bak" in p]
+    assert host.glob("/etc/mas/backups/dinit/mas-app-web.2.run.mas-bak-*")
+
+    deployer.remove_app("web")
+    assert not host.exists("/etc/dinit.d/mas-app-web") and not host.exists("/etc/mas/dinit/mas-app-web.run")
+
+
 def test_runit_without_chpst_refuses_an_app_process(env):
     host, db = env["host"], env["db"]
     host._init = "runit"

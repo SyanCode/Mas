@@ -644,3 +644,95 @@ def test_runit_services_are_found_and_driven_with_sv(tmp_path):
         _command(host, bad, "start")
     host._init = "systemd"
     assert runit.collect(ScanContext(host)) == []
+
+
+# -- dinit (Artix, Chimera Linux) ------------------------------------------------------------------------------
+
+
+def test_dinit_is_detected_and_driven_with_dinitctl(tmp_path):
+    from mas.host import FixtureHost
+    from mas.platform import detect_init
+    root = tmp_path / "root"
+    (root / "proc/1").mkdir(parents=True)
+    (root / "proc/1/comm").write_text("dinit\n")
+    assert detect_init(FixtureHost(tmp_path)) == "dinit"
+    w = lambda name: None
+    assert translate_argv(["systemctl", "reload", "nginx"], "dinit", w) == ["dinitctl", "--quiet", "signal", "HUP", "nginx"]
+    assert translate_argv(["systemctl", "is-active", "--quiet", "a.service"], "dinit", w) == ["dinitctl", "is-started", "a"]
+    assert translate_argv(["systemctl", "daemon-reload"], "dinit", w) == ["true"]
+    # enable starts it already; a changed service file is read again before a restart
+    enable = translate_argv(["systemctl", "enable", "--now", "a", "b"], "dinit", w)
+    assert enable[:2] == ["sh", "-c"] and enable[3:] == ["sh", "a", "b"] and enable[2].count("dinitctl") == 2
+    restart = translate_argv(["systemctl", "restart", "mas-app-x.service"], "dinit", w)
+    assert restart[:2] == ["sh", "-c"] and restart[-1] == "mas-app-x"
+    assert restart[2].index("reload") < restart[2].index("restart")
+    assert translate_argv(["systemctl", "start", "a;reboot"], "dinit", w)[0] == "systemctl"
+
+
+def test_dinit_services_are_found_and_driven_with_dinitctl(tmp_path):
+    """Artix with dinit: an app Mas deployed is a dinit service (logs, restart, enable) with its user and folder."""
+    from mas import templates
+    from mas.collectors import dinit
+    from mas.logs import get_logs
+    dest = server.build(tmp_path / "srv")
+    root = dest / "root"
+    server._proc(root, 7001, name="node", argv=["node", "server.js"], cwd="/srv/mas/apps/demo/current", uid=998)
+    ss = dest / "commands" / "ss-tcp.txt"
+    ss.write_text(ss.read_text() + 'LISTEN 0 511 127.0.0.1:7100 0.0.0.0:* users:(("node",pid=7001,fd=20))\n')
+    commands = json.loads((dest / "commands.json").read_text())
+    commands["dinitctl --system list"] = {"output": "[[+]     ] boot\n[{+}     ] mas-app-demo (pid: 7001)\n"
+                                                    "[{+}     ] logind (pid: 300)\n[{+}     ] redis (pid: 400)\n"
+                                                    "[     {-}] broken (exit status: 1)\n"}
+    (dest / "commands.json").write_text(json.dumps(commands))
+    host = FixtureHost(dest)
+    host._init = "dinit"
+    run = templates.runit_unit("demo", "acme/demo", "mas-demo", "/srv/mas/apps/demo/current",
+                               "/etc/mas/apps/demo.env.sh", 7100, "/usr/bin:/bin", "node server.js",
+                               "/var/log/mas/mas-app-demo.log", init="dinit")
+    host.write_text("/etc/mas/dinit/mas-app-demo.run", run)
+    host.write_text("/etc/dinit.d/mas-app-demo", templates.dinit_service("demo", "acme/demo",
+                                                                        "/etc/mas/dinit/mas-app-demo.run"))
+    host.write_text("/usr/lib/dinit.d/redis", "type = process\ncommand = /usr/bin/redis-server\n"
+                                              "logfile = /var/log/dinit/redis.log\n")
+    host.write_text("/var/log/mas/mas-app-demo.log", "listening on 7100\n")
+    found = {s.name: s for s in dinit.collect(ScanContext(host))}
+    assert set(found) == {"mas-app-demo", "redis"} and found["redis"].log_paths == ["/var/log/dinit/redis.log"]
+    demo = found["mas-app-demo"]
+    assert (demo.main_pid, demo.user, demo.working_directory) == (7001, "mas-demo", "/srv/mas/apps/demo/current")
+    assert demo.log_paths == ["/var/log/mas/mas-app-demo.log"]
+
+    services = scan(host, Config()).services
+    svc = next(s for s in services if s.unit == "mas-app-demo")
+    assert svc.manager == Manager.DINIT and svc.user == "mas-demo"
+    assert {"start", "stop", "restart", "enable", "disable"} <= set(available_actions(svc))
+    assert host._argv(_command(host, svc, "stop")) == ["dinitctl", "--quiet", "stop", "mas-app-demo"]
+    assert [s.lines for s in get_logs(host, svc)] == [["listening on 7100"]]
+    host._init = "runit"
+    assert dinit.collect(ScanContext(host)) == []
+
+
+def test_dinit_enable_and_disable_do_not_fail_when_already_done(tmp_path):
+    """dinitctl refuses to enable a service already enabled (every deploy after the first did): Mas then starts it."""
+    import os
+    import subprocess
+    w = lambda name: None
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    log, boot = tmp_path / "log", tmp_path / "boot.d"
+    boot.mkdir()
+    (bin_ / "dinitctl").write_text(f'#!/bin/sh\necho "$@" >> {log}\n'
+                                   f'case "$2" in enable) [ ! -e {boot}/"$3" ] && ln -s x {boot}/"$3" ;;\n'
+                                   f'disable) [ -L {boot}/"$3" ] && rm {boot}/"$3" ;; *) exit 0 ;; esac\n')
+    (bin_ / "dinitctl").chmod(0o755)
+
+    def run(argv):
+        script = argv[2].replace("/etc/dinit.d/boot.d", str(boot))
+        env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}
+        return subprocess.run([*argv[:2], script, *argv[3:]], env=env, timeout=30).returncode
+
+    assert run(translate_argv(["systemctl", "enable", "a", "b"], "dinit", w)) == 0
+    assert run(translate_argv(["systemctl", "enable", "a"], "dinit", w)) == 0  # already: started
+    assert log.read_text().splitlines()[-2:] == ["--quiet enable a", "--quiet start a"]
+    assert run(translate_argv(["systemctl", "disable", "--now", "a"], "dinit", w)) == 0
+    assert run(translate_argv(["systemctl", "disable", "--now", "a"], "dinit", w)) == 0  # already: fine
+    assert not (boot / "a").exists() and (boot / "b").is_symlink()

@@ -691,9 +691,10 @@ def check_platform(host: Host) -> list[Check]:
                          "without the read-only system, private /tmp and other protections systemd adds.",
                          "Use a systemd distribution for apps you do not trust, or run them as a ready-made "
                          "service (container)."))
-    if init == "runit":
-        out.append(Check("info", "platform", "runit: apps run without systemd's sandbox",
-                         "Node, Next.js and Python apps run as runit services (/etc/sv/mas-app-*) that runsv starts "
+    if init in ("runit", "dinit"):
+        out.append(Check("info", "platform", f"{init}: apps run without systemd's sandbox",
+                         f"Node, Next.js and Python apps run as {init} services "
+                         f"({'/etc/sv' if init == 'runit' else '/etc/dinit.d'}/mas-app-*) that {init} starts "
                          "again after a crash, as their own user, but with no memory limit (no cgroup is set up here) "
                          "and without the read-only system, private /tmp and other protections systemd adds.",
                          "Use a systemd distribution for apps you do not trust, or run them as a ready-made "

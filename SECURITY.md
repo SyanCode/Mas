@@ -1180,3 +1180,10 @@ Found by an internal review and fixed:
   - **Whole app stopped on runit**: runsv sends TERM to the app's first process only, so the processes it started
     (npm, a shell) kept running under the app's user after a stop or a restart, one more at each restart. The app now
     leads its own process group (`chpst -P`) and the service's `control/t` ends the whole group.
+  - **Apps on dinit**: the service file of an instance (`/etc/dinit.d/mas-app-*`) only names its run script, kept in
+    `/etc/mas/dinit` (root's only, 0700); the script sets up the log file and variables as root, then `setpriv`
+    runs the app as its own user with no new privileges. Copies of changed files go to `/etc/mas/backups`, never next
+    to them (every file of `/etc/dinit.d` is a service), and a removed instance's boot link goes with it: dinit would
+    not load its boot service with a link to a missing service.
+  - **Leftovers of a killed app**: before an app starts again on runit or dinit, the processes left in its previous
+    process group are killed, only those running as the app's own user (`pkill -g <group> -u <user>`).

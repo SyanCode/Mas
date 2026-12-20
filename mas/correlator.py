@@ -28,6 +28,7 @@ from mas.collectors import (
     processes,
     proxies,
     systemd,
+    dinit,
     runit,
     sysvinit,
     webservers,
@@ -59,7 +60,7 @@ def slugify(value: str) -> str:
 
 
 # The init systems of the services mas.collectors.openrc / sysvinit / runit find.
-RC_MANAGERS = {"sysvinit": Manager.SYSVINIT, "runit": Manager.RUNIT}
+RC_MANAGERS = {"sysvinit": Manager.SYSVINIT, "runit": Manager.RUNIT, "dinit": Manager.DINIT}
 
 
 @dataclass
@@ -105,7 +106,7 @@ class Correlator:
         self.rc_services = {r.name: r for r in rc_services or []}
         # sysvinit and runit set no cgroup: a process belongs to the service whose pid (file) names it or a parent
         self.rc_by_pid = {r.main_pid: r for r in self.rc_services.values()
-                          if r.init in ("sysvinit", "runit") and r.main_pid}
+                          if r.init in ("sysvinit", "runit", "dinit") and r.main_pid}
 
         self.by_port: dict[int, ListeningSocket] = {}
         for s in sockets:
@@ -442,7 +443,7 @@ def scan(
         apps=safe("pm2", pm2.collect, users),
         containers=safe("docker", docker.collect),
         rc_services=safe("openrc", openrc.collect) + safe("sysvinit", sysvinit.collect)
-        + safe("runit", runit.collect),
+        + safe("runit", runit.collect) + safe("dinit", dinit.collect),
     )
     services = correlator.run()
     for svc in services:

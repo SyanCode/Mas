@@ -324,38 +324,48 @@ OPENRC_BACKUPS = Path("/etc/mas")
 
 
 RUNIT_PATH = Path("/etc/sv/mas/run")
+DINIT_PATH = Path("/etc/dinit.d/mas")
+DINIT_RUN_PATH = Path("/etc/mas/dinit/mas.run")
+
+
+def _service_files() -> list[tuple[Path, str, int]]:
+    """(file, its deploy/ template, mode) of Mas's own service on this server, when Mas wrote it (else none)."""
+    def text(path: Path) -> str:
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+    if OPENRC_PATH.is_file():
+        current = text(OPENRC_PATH)
+        if current.startswith("#!/sbin/openrc-run"):
+            return [(OPENRC_PATH, "mas.openrc", 0o755)]
+        return [(OPENRC_PATH, "mas.sysv", 0o755)] if "mas-supervise:" in current else []
+    if DINIT_PATH.is_file():
+        if "mas-dinit-service" not in text(DINIT_PATH):
+            return []
+        return [(DINIT_PATH, "mas.dinit", 0o644)] + (
+            [(DINIT_RUN_PATH, "mas.runit", 0o700)] if "mas-runit-run" in text(DINIT_RUN_PATH) else [])
+    return [(RUNIT_PATH, "mas.runit", 0o755)] if "mas-runit-run" in text(RUNIT_PATH) else []
 
 
 def refresh_openrc(src: Path, log=print) -> None:
-    """OpenRC (Alpine…), sysvinit (Devuan) and runit (Void): install the /etc/init.d/mas, or /etc/sv/mas/run, of the
-    new version when it changed (taken on the restart), the one written for the init system already there."""
-    path = OPENRC_PATH if OPENRC_PATH.is_file() else RUNIT_PATH
-    if not path.is_file():
-        return
-    current = path.read_text(encoding="utf-8", errors="replace")
-    if path == RUNIT_PATH:
-        if "mas-runit-run" not in current:
-            return  # written by someone else: left alone
-        name = "mas.runit"
-    elif current.startswith("#!/sbin/openrc-run"):
-        name = "mas.openrc"
-    elif "mas-supervise:" in current:
-        name = "mas.sysv"
-    else:
-        return  # written by someone else: left alone
-    template = src / "deploy" / name
-    if not template.is_file():
-        return
-    rendered = template.read_text(encoding="utf-8")
-    if rendered == current:
-        return
-    # Not next to it: every file of /etc/init.d is a service.
-    backup = OPENRC_BACKUPS / f"{name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}"
-    backup.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(path, backup)
-    backup.chmod(0o644)
-    _write_atomic(path, rendered, 0o755)
-    log(f"{'/etc/init.d/mas' if path == OPENRC_PATH else '/etc/sv/mas/run'} updated (previous: {backup})")
+    """OpenRC (Alpine…), sysvinit (Devuan), runit (Void) and dinit (Artix): install Mas's service files of the new
+    version when they changed (taken on the restart), those written for the init system already there. A file
+    someone else wrote is left alone."""
+    for path, name, mode in _service_files():
+        template = src / "deploy" / name
+        if not template.is_file():
+            continue
+        rendered = template.read_text(encoding="utf-8")
+        if rendered == path.read_text(encoding="utf-8", errors="replace"):
+            continue
+        # Not next to it: every file of /etc/init.d (or /etc/dinit.d) is a service.
+        backup = OPENRC_BACKUPS / f"{name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, backup)
+        backup.chmod(0o644 if mode != 0o700 else 0o600)
+        _write_atomic(path, rendered, mode)
+        log(f"{path} updated (previous: {backup})")
 
 
 LOGROTATE_PATH = Path("/etc/logrotate.d/mas")
@@ -365,7 +375,7 @@ def refresh_logrotate(src: Path, log=print) -> None:
     """OpenRC, sysvinit and runit: the rotation of /var/log/mas.log and /var/log/mas/*.log, as install.sh writes it. A
     file without the "# Written by Mas" line is the administrator's and stays."""
     template = src / "deploy" / "mas.logrotate"
-    if not (OPENRC_PATH.is_file() or RUNIT_PATH.is_file()) or not template.is_file() \
+    if not (OPENRC_PATH.is_file() or RUNIT_PATH.is_file() or DINIT_PATH.is_file()) or not template.is_file() \
             or not LOGROTATE_PATH.parent.is_dir():
         return
     rendered = template.read_text(encoding="utf-8")

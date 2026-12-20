@@ -137,6 +137,31 @@ def test_runit_run_script_of_mas_is_refreshed_with_its_backup_outside_its_folder
     assert "/var/log/mas.log /var/log/mas/*.log {" in (rot / "mas").read_text()
 
 
+def test_dinit_service_of_mas_and_its_run_script_are_refreshed(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from mas import selfupdate
+    dinit_d, run_dir, etc = tmp_path / "dinit.d", tmp_path / "mas-dinit", tmp_path / "etc-mas"
+    dinit_d.mkdir()
+    run_dir.mkdir()
+    monkeypatch.setattr(selfupdate, "OPENRC_PATH", tmp_path / "init.d-mas")
+    monkeypatch.setattr(selfupdate, "RUNIT_PATH", tmp_path / "sv-mas-run")
+    monkeypatch.setattr(selfupdate, "DINIT_PATH", dinit_d / "mas")
+    monkeypatch.setattr(selfupdate, "DINIT_RUN_PATH", run_dir / "mas.run")
+    monkeypatch.setattr(selfupdate, "OPENRC_BACKUPS", etc)
+    src = Path(__file__).resolve().parent.parent
+    (dinit_d / "mas").write_text("type = process\ncommand = /usr/bin/my-mas\n")  # someone else's: left alone
+    selfupdate.refresh_openrc(src, log=lambda _: None)
+    assert (dinit_d / "mas").read_text() == "type = process\ncommand = /usr/bin/my-mas\n"
+    (dinit_d / "mas").write_text("# mas-dinit-service\ntype = process\n")
+    (run_dir / "mas.run").write_text("#!/bin/sh\n# mas-runit-run\nexec old\n")
+    selfupdate.refresh_openrc(src, log=lambda _: None)
+    assert (dinit_d / "mas").read_text() == (src / "deploy/mas.dinit").read_text()
+    assert (run_dir / "mas.run").read_text() == (src / "deploy/mas.runit").read_text()
+    assert (run_dir / "mas.run").stat().st_mode & 0o777 == 0o700 and [p.name for p in dinit_d.iterdir()] == ["mas"]
+    assert len(list(etc.iterdir())) == 2
+
+
 def test_logrotate_rule_on_openrc_follows_updates_but_not_your_edits(tmp_path, monkeypatch):
     from pathlib import Path
 
