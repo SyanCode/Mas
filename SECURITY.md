@@ -1128,3 +1128,6 @@ Found by an internal review and fixed:
   - **No hidden characters in the sources**: a test refuses any invisible or text-direction character written as
     such in the code (a line that reads differently from what runs, the "Trojan Source" trick); the few the code
     needs are written as `\u` escapes.
+  - **No secret in a failed container command**: podman-compose prints a whole command when it fails; Mas now hides
+    in every such error the service's secrets, the value after `--password` or `--token` and GitLab tokens, whether
+    or not the command was labelled (before, a mailbox password could reach the release log on Podman).

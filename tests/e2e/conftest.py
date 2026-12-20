@@ -29,8 +29,8 @@ def pytest_collection_modifyitems(config, items):
         reason = "Mas is installed on this machine: end-to-end tests only run on a throwaway one"
     elif hasattr(os, "geteuid") and os.geteuid() != 0:
         reason = "end-to-end tests need root (Docker, ports 25 and 993, /etc/letsencrypt)"
-    elif shutil.which("docker") is None:
-        reason = "Docker is not installed"
+    elif shutil.which("docker") is None and shutil.which("podman") is None:
+        reason = "neither Docker nor Podman is installed (Mas runs `podman` where there is no `docker`)"
     if reason:
         for item in items:
             if "/e2e/" in str(item.fspath).replace("\\", "/"):

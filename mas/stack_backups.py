@@ -168,15 +168,9 @@ class StackBackups:
         return app
 
     def _running(self, app: dict) -> bool:
+        from mas.stacks import compose_states
         res = self.host.run(self.stacks._cmd(app, ["ps", "--format", "json"]), timeout=30)
-        for line in (res.stdout.splitlines() if res is not None and res.ok else []):
-            try:
-                items = json.loads(line)
-            except ValueError:
-                continue
-            if any(c.get("State") == "running" for c in (items if isinstance(items, list) else [items])):
-                return True
-        return False
+        return any(state == "running" for _, state, _ in compose_states(res.stdout if res is not None and res.ok else ""))
 
     MIN_FREE = 1024 ** 3  # left free after the copy: the database, the logs and the sites keep writing
 

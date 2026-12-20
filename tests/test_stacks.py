@@ -194,7 +194,7 @@ def test_mail_server_setup(env, tmp_path):
     assert len(ctx.secrets["mailbox_password"]) >= 16
 
     calls: list[list[str]] = []
-    stacks.exec = lambda a, service, args, retries=1: calls.append(args) or ""
+    stacks.exec = lambda a, service, args, retries=1, label=None: calls.append(args) or ""
     stacks.compose = lambda a, args, rlog=None, timeout=900: calls.append(["compose", *args]) or ""
     stacks._wait = lambda a, rlog, timeout=180, healthy=False: calls.append(["wait", healthy])
     TEMPLATES["mail"].after(stacks, app, ctx, ReleaseLog(tmp_path / "m.log"))
@@ -979,3 +979,39 @@ def test_gitea_has_no_install_page_and_mas_makes_its_administrator():
     for tid in ("n8n", "uptime-kuma"):
         assert "anyone who opens it" in TEMPLATES[tid].info(ctx(tid, {"timezone": "UTC"}, domain="x.example.com"),
                                                                None, None)["notes"][0]["text"]
+
+
+def test_a_failed_command_in_a_container_never_shows_its_secrets(env, tmp_path):
+    """podman-compose prints the whole command on any error: the password it carried must not reach the message."""
+    from mas.stacks import StackError
+    from mas.stacks import StackManager
+    _, host, db, deployer, _ = env
+    stacks = StackManager(host, Config(cookie_secure=False), db, deployer)
+    app = {"id": "mail", "mode": "stack"}
+    stacks.secret_values = lambda a: {"S3cretMailboxPw"}
+    echoed = ("Error: executing /usr/bin/podman-compose -p mas-mail exec -T mailserver doveadm auth test "
+              "a@b.c S3cretMailboxPw --password Fl4gValue99 glpat-abcdefghijklmnopqrst: exit status 75")
+    stacks.host.run = lambda argv, timeout=120: type("R", (), {"ok": False, "stderr": echoed, "stdout": ""})()
+    stacks._cmd = lambda a, args: ["docker", "compose", *args]
+    with pytest.raises(StackError) as e:
+        stacks.exec(app, "mailserver", ["doveadm", "auth", "test", "a@b.c", "--password", "Fl4gValue99", "x"])
+    text = str(e.value)
+    assert "S3cretMailboxPw" not in text and "Fl4gValue99" not in text and "abcdefghijklmnop" not in text
+
+
+def test_containers_read_from_docker_compose_and_podman_compose():
+    from mas.stacks import compose_states, qualified_images, qualify_image
+    docker = '{"Service":"app","State":"running","Health":""}\n{"Service":"db","State":"running","Health":"healthy"}\n'
+    assert compose_states(docker) == [("app", "running", ""), ("db", "running", "healthy")]
+    podman = """[
+      {"Names": ["mas-x_app_1"], "Labels": {"com.docker.compose.service": "app"}, "State": "running",
+       "Status": "Up 3 seconds (healthy)"},
+      {"Names": ["mas-x_job_1"], "State": "exited", "Status": "Exited (1) 2 seconds ago"}
+    ]"""
+    assert compose_states(podman) == [("app", "running", "healthy"), ("mas-x_job_1", "exited", "")]
+    assert compose_states("") == [] and compose_states("not json") == []
+    assert qualify_image("louislam/uptime-kuma:1") == "docker.io/louislam/uptime-kuma:1"
+    assert qualify_image("nginx:alpine") == "docker.io/library/nginx:alpine"
+    assert qualify_image("ghcr.io/a/b:1") == "ghcr.io/a/b:1" and qualify_image("localhost:5000/x") == "localhost:5000/x"
+    built = {"services": {"a": {"image": "x/y"}, "b": {"image": "mine", "build": "."}}}
+    assert qualified_images(built)["services"] == {"a": {"image": "docker.io/x/y"}, "b": {"image": "mine", "build": "."}}

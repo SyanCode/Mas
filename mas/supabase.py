@@ -262,6 +262,8 @@ def apply_profile(compose: str, components: list[str]) -> str:
             db["command"] = command + POSTGRES_FLAGS
         elif isinstance(command, str) and "shared_buffers" not in command:
             db["command"] = f"{command} {' '.join(POSTGRES_FLAGS)}"
+    from mas.stacks import qualified_images  # Podman refuses short image names without a terminal
+    qualified_images(data)
     return bind_loopback(yaml.safe_dump(data, sort_keys=False, width=1000))
 
 
@@ -411,7 +413,8 @@ class SupabaseManager:
     # -- compose -----------------------------------------------------------
 
     def _compose(self, *args: str) -> list[str]:
-        return ["docker", "compose", "-p", PROJECT, "--project-directory", str(self.host.real(self.dir)),
+        # no --project-directory: compose takes the file's folder, and podman-compose (Fedora, RHEL) refuses it
+        return ["docker", "compose", "-p", PROJECT,
                 "--env-file", str(self.host.real(f"{self.dir}/.env")),
                 "-f", str(self.host.real(f"{self.dir}/docker-compose.yml")), *args]
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import socket
 import subprocess
 import time
@@ -16,6 +17,8 @@ from mas.host import Host
 
 
 def sh(*argv: str, check: bool = True, timeout: float = 600) -> str:
+    if argv and argv[0] == "docker" and shutil.which("docker") is None:  # a Podman-only machine, as Mas does
+        argv = ("podman", *argv[1:])
     res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     if check and res.returncode != 0:
         raise AssertionError(f"{' '.join(argv)} failed ({res.returncode}): {res.stderr.strip()[-2000:]}")

@@ -188,6 +188,31 @@ def _minecraft(ctx: Ctx) -> dict:
         ports=[f"{ctx.ports['game']}:25565/tcp"], volumes=[f"{ctx.data}:/data"], stop_grace_period="60s")}}
 
 
+SECRET_FLAGS = ("--password", "--token", "--registration-token", "-p")
+
+
+def qualify_image(ref: str) -> str:
+    """``louislam/uptime-kuma:1`` → ``docker.io/louislam/uptime-kuma:1``: Docker Hub said in full. Podman on Fedora and
+    RHEL refuses a short name when no terminal can ask which registry to use ("short-name resolution enforced"),
+    and Docker reads both the same. A name that already says its registry (``ghcr.io/…``, ``localhost:5000/…``)
+    is kept."""
+    ref = str(ref or "").strip()
+    if not ref:
+        return ref
+    first, _, rest = ref.partition("/")
+    if rest and ("." in first or ":" in first or first == "localhost"):
+        return ref  # a registry is named
+    return f"docker.io/{ref}" if rest else f"docker.io/library/{ref}"
+
+
+def qualified_images(compose: dict) -> dict:
+    """The compose file with every ``image`` in full (built services keep their local tag)."""
+    for svc in (compose.get("services") or {}).values():
+        if isinstance(svc, dict) and isinstance(svc.get("image"), str) and "build" not in svc:
+            svc["image"] = qualify_image(svc["image"])
+    return compose
+
+
 def literal_dollars(value):
     """Every $ doubled: docker compose (run as root, with Mas's environment) would otherwise expand ${HOME} or
     $ANY_VARIABLE written in a value someone typed (a variable of a custom service, a server name...).
@@ -551,7 +576,8 @@ def _mail_after(mgr: "StackManager", app: dict, ctx: Ctx, rlog: ReleaseLog) -> N
     if not mgr.host.exists(f"{ctx.files}/config/postfix-accounts.cf"):
         address = f"{ctx.options['mailbox']}@{domain}"
         rlog.line(f"creating the mailbox {address}")
-        mgr.exec(app, "mailserver", ["setup", "email", "add", address, ctx.secrets["mailbox_password"]], retries=20)
+        mgr.exec(app, "mailserver", ["setup", "email", "add", address, ctx.secrets["mailbox_password"]], retries=20,
+                 label="setup email add")
     if not mgr.host.is_dir(f"{ctx.files}/config/opendkim/keys/{domain}"):
         rlog.line("creating the DKIM key")
         mgr.exec(app, "mailserver", ["setup", "config", "dkim", "domain", domain], retries=5)
@@ -563,7 +589,7 @@ def _mail_after(mgr: "StackManager", app: dict, ctx: Ctx, rlog: ReleaseLog) -> N
 
 def _mail_ready(mgr: "StackManager", app: dict, address: str, password: str) -> None:
     """docker-mailserver picks up new accounts a few seconds later: wait until Dovecot accepts it."""
-    mgr.exec(app, "mailserver", ["doveadm", "auth", "test", address, password], retries=30)
+    mgr.exec(app, "mailserver", ["doveadm", "auth", "test", address, password], retries=30, label="doveadm auth test")
 
 
 def _mail_add(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
@@ -572,7 +598,7 @@ def _mail_add(mgr: "StackManager", app: dict, ctx: Ctx, values: dict) -> str:
         raise StackError("mailbox name: letters, digits, . _ + -")
     password = secrets.token_urlsafe(12)
     address = f"{local}@{ctx.options['mail_domain']}"
-    mgr.exec(app, "mailserver", ["setup", "email", "add", address, password])
+    mgr.exec(app, "mailserver", ["setup", "email", "add", address, password], label="setup email add")
     _mail_ready(mgr, app, address, password)
     return f"{address} created. Password: {password}"
 
@@ -1033,6 +1059,42 @@ def check_options(template: Template, raw: dict, previous: dict | None = None) -
     return out
 
 
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def compose_states(output: str) -> list[tuple[str, str, str]]:
+    """(service, state, health) of each container in ``compose ps --format json``, whichever tool wrote it.
+
+    Docker Compose writes one object per line, with Service, State and Health. podman-compose (``podman compose``
+    on Fedora and RHEL) writes ``podman ps``: one array over many lines, the service in a label, the name in Names,
+    the health only in Status ("Up 3 seconds (healthy)")."""
+    text = (output or "").strip()
+    try:
+        parsed = [json.loads(text)] if text else []
+    except ValueError:  # one object per line
+        parsed = []
+        for line in text.splitlines():
+            try:
+                parsed.append(json.loads(line))
+            except ValueError:
+                continue
+    states = []
+    for items in parsed:
+        for c in items if isinstance(items, list) else [items]:
+            if not isinstance(c, dict):
+                continue
+            labels = c.get("Labels") if isinstance(c.get("Labels"), dict) else {}
+            names = c.get("Names") if isinstance(c.get("Names"), list) else []
+            name = c.get("Service") or labels.get("com.docker.compose.service") or c.get("Name") or \
+                (names[0] if names else "")
+            health = c.get("Health") or ""
+            if not health:
+                found = re.search(r"\((healthy|unhealthy|starting|health: starting)\)", str(c.get("Status") or ""))
+                health = (found.group(1).replace("health: ", "") if found else "")
+            states.append((str(name), str(c.get("State") or "").lower(), str(health)))
+    return states
+
+
 class StackManager:
     def __init__(self, host: Host, config: Config, db: Database, deployer, opener=None) -> None:
         self.host, self.config, self.db, self.deployer = host, config, db, deployer
@@ -1076,13 +1138,16 @@ class StackManager:
 
     def _cmd(self, app: dict, args: list[str]) -> list[str]:
         folder = self.dir(app["id"])
-        return ["docker", "compose", "-p", f"mas-{app['id']}", "--project-directory", str(self.host.real(folder)),
+        # No --project-directory: compose takes the folder of the file anyway, and podman-compose (the provider of
+        # `podman compose` on Fedora and RHEL) does not know the option, so every service failed there.
+        return ["docker", "compose", "-p", f"mas-{app['id']}",
                 "-f", str(self.host.real(f"{folder}/docker-compose.yml")), *args]
 
     def compose(self, app: dict, args: list[str], rlog: ReleaseLog | None = None, timeout: float = 900) -> str:
         lines: list[str] = []
 
         def out(line: str) -> None:
+            line = ANSI.sub("", line)  # colours (podman-compose has no --no-color; compose colours a terminal only)
             lines.append(line)
             if rlog:
                 rlog.line(line)
@@ -1105,8 +1170,16 @@ class StackManager:
             last = (res.stderr or res.stdout).strip()[-300:] if res is not None else "docker missing"
             if attempt < retries - 1:
                 time.sleep(3)
-        if label:  # what failed may echo the command: no secret of it in the error, the audit log or the history
-            last = GITLAB_TOKEN_RE.sub("glpat-…", last.replace(args[-1], "…"))
+        # What failed may echo the command (podman-compose prints it whole on any error): no secret of it in the
+        # error, the release log, the audit log or the history. The service's secrets, the value after --password
+        # or --token, the last argument of a labelled command, and anything shaped like a GitLab token.
+        hidden = set(self.secret_values(app))
+        hidden |= {args[i + 1] for i, a in enumerate(args[:-1]) if a in SECRET_FLAGS}
+        if label:
+            hidden.add(args[-1])
+        for value in sorted((v for v in hidden if v and len(v) >= 4), key=len, reverse=True):
+            last = last.replace(value, "…")
+        last = GITLAB_TOKEN_RE.sub("glpat-…", last)
         raise StackError(f"{label or ' '.join(args[:3])} failed: {last}")
 
     # -- creating ----------------------------------------------------------------------
@@ -1296,7 +1369,7 @@ class StackManager:
         if template.owner:
             self.host.run(["chown", "-R", template.owner, ctx.data])
         content = (f"# Generated by Mas ({template.id}). Changes are overwritten on the next deploy.\n"
-                   + yaml.safe_dump(literal_dollars(template.compose(ctx)), sort_keys=False))
+                   + yaml.safe_dump(literal_dollars(qualified_images(template.compose(ctx))), sort_keys=False))
         self.host.write_text(f"{folder}/docker-compose.yml", content, mode=0o600)
         if template.id == "mail":
             self._mail_ipv6(ctx, rlog)
@@ -1420,28 +1493,27 @@ class StackManager:
         self.db.update_app(app["id"], env=encrypt_env(fernet, env))
         return self.db.get_app(app["id"])
 
+    def states(self, app: dict) -> list[tuple[str, str, str]]:
+        """(service, state, health) of every container of the service, stopped ones included."""
+        res = self.host.run(self._cmd(app, ["ps", "--all", "--format", "json"]), timeout=30)
+        if res is not None and not res.ok:  # podman-compose has no --all: its ps lists stopped containers anyway
+            res = self.host.run(self._cmd(app, ["ps", "--format", "json"]), timeout=30)
+        return compose_states(res.stdout if res is not None and res.ok else "")
+
     def _wait(self, app: dict, rlog: ReleaseLog, timeout: float = 180, healthy: bool = False) -> None:
         """Every container running; with ``healthy``, its health check passed too (a check still
         starting is fine otherwise: some images need their setup first)."""
         rlog.step("Waiting for the containers")
         deadline = time.monotonic() + timeout
         while True:
-            res = self.host.run(self._cmd(app, ["ps", "--all", "--format", "json"]), timeout=30)
-            states = []
-            for line in (res.stdout.splitlines() if res is not None and res.ok else []):
-                try:
-                    items = json.loads(line)
-                except ValueError:
-                    continue
-                for c in items if isinstance(items, list) else [items]:
-                    states.append((c.get("Service") or c.get("Name"), c.get("State"), c.get("Health") or ""))
+            states = self.states(app)
             ok = ("", "healthy") if healthy else ("", "healthy", "starting")
             if states and all(s == "running" and h in ok for _, s, h in states):
                 rlog.line(", ".join(f"{n}: running" for n, _, _ in states))
                 return
             dead = [n for n, s, _ in states if s in ("exited", "dead")]
             if dead:
-                logs = redact(self.compose(app, ["logs", "--tail", "40", "--no-color"]), self.secret_values(app))
+                logs = redact(self.compose(app, ["logs", "--tail", "40"]), self.secret_values(app))
                 raise DeployError(f"{', '.join(dead)} stopped right after starting:\n{logs[-1500:]}")
             if time.monotonic() >= deadline:
                 raise DeployError("the containers did not start in time: "
@@ -1494,7 +1566,7 @@ class StackManager:
         app = self.db.get_app(app_id)
         # a plugin, an image or a misconfigured service may print its environment: the logs reach read-only
         # accounts and API tokens, which never see the variables themselves
-        return redact(self.compose(app, ["logs", "--tail", str(lines), "--no-color"], timeout=60),
+        return redact(self.compose(app, ["logs", "--tail", str(lines)], timeout=60),
                       self.secret_values(app))
 
     def action(self, app_id: str, action: str, values: dict) -> str:
