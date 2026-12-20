@@ -430,6 +430,7 @@ def _now() -> str:
 class Database:
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
+        self.audit_sink = None  # called with each audit line (mas.auditsyslog)
         self._local = threading.local()  # one connection per thread, see tx()
         parent = Path(self.path).parent
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -828,6 +829,11 @@ class Database:
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (_now(), actor, service_id, action, command, int(ok), (detail or "")[:4000]),
             )
+        if self.audit_sink is not None:  # a copy in the system log (mas.auditsyslog), never at the cost of the action
+            try:
+                self.audit_sink(actor, action, ok, service_id, command, detail)
+            except Exception:  # noqa: BLE001
+                pass
 
     def prune_audit(self, before: str, batch: int = 5000) -> int:
         """Lines of the audit log older than ``before`` (ISO date) removed, a batch at a time so that the database is

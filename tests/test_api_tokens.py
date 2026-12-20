@@ -609,3 +609,31 @@ def test_an_editor_password_reset_revokes_their_tokens(env):
     r = client.post(f"/api/users/{editor}/password", headers=h)
     assert r.status_code == 200 and r.json()["tokens_revoked"] == 1
     assert db.use_api_token(auth.hash_token("mas_pat_ed")) is None
+
+
+def test_the_audit_log_can_also_go_to_the_system_log(tmp_path, monkeypatch):
+    import json as json_
+    import syslog
+
+    from mas import auditsyslog
+    from mas.config import Config
+    from mas.db import Database
+    sent = []
+    monkeypatch.setattr(syslog, "openlog", lambda *a: None)
+    monkeypatch.setattr(syslog, "syslog", lambda level, text: sent.append((level, text)))
+    db = Database(tmp_path / "mas.db")
+    db.audit("admin", "login", True)
+    assert sent == []  # off by default
+    db.audit_sink = auditsyslog.send
+    db.audit("eve\nforged", "deploy", False, service_id="shop", detail="line\nbreak")
+    level, text = sent[-1]
+    assert level == syslog.LOG_WARNING and "\n" not in text  # one line, whatever the values hold
+    assert json_.loads(text) == {"actor": "eve\nforged", "action": "deploy", "ok": False, "service": "shop",
+                                 "detail": "line\nbreak"}
+
+    def broken(*a):
+        raise OSError("no /dev/log")
+    db.audit_sink = broken
+    db.audit("admin", "login", True)  # the action is still recorded
+    assert db.history(limit=1)[0]["action"] == "login"
+    assert Config().audit_syslog is False

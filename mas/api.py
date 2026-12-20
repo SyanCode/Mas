@@ -238,6 +238,9 @@ def create_app(
     host = host or Host()
     config = config or load_config(host)
     db = db or Database(config.db_path)
+    if config.audit_syslog:  # each audit line also in the system log, which can forward it off the server
+        from mas import auditsyslog
+        db.audit_sink = auditsyslog.send
     scanner = Scanner(host, config, db)
     # evict: a flood of fresh addresses makes room by forgetting the oldest ones, never shuts the door on everyone
     # (the administrator included); the network limit below still bounds a flood from one provider block.

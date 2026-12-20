@@ -51,6 +51,7 @@ class Config:
     session_hours: int = 12
     scan_interval: int = 60
     audit_days: int = 365  # how long the audit log keeps its lines (0: for ever)
+    audit_syslog: bool = False  # each audit line also sent to the system log (mas.auditsyslog)
     # [paths]
     db_path: str = "/var/lib/mas/mas.db"
     src_dir: str = "/opt/mas/src"
@@ -120,7 +121,7 @@ def load_config(host: Host, path: str = CONFIG_PATH) -> Config:
 
     server = data.get("server", {})
     for key, typ in (("port", int), ("cookie_secure", bool), ("session_hours", int), ("scan_interval", int),
-                     ("audit_days", int)):
+                     ("audit_days", int), ("audit_syslog", bool)):
         if isinstance(server.get(key), typ):
             setattr(cfg, key, server[key])
     paths = data.get("paths", {})

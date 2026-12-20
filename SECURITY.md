@@ -1193,3 +1193,6 @@ Found by an internal review and fixed:
   - **No build in /tmp**: the dashboard is built by `mas_build` in a folder next to the source, not in `/tmp`.
   - **Image of a custom service**: checked as `[registry[:port]/]name[:tag][@sha256:digest]`; a looser check written
     for the GitLab runner had replaced it by mistake.
+  - **Audit log off the database**: `audit_syslog = true` copies each audit line to the system log (one JSON line,
+    `mas-audit`, facility `auth`); forwarded off the server, it survives someone who takes over Mas or root and
+    rewrites the database. A system log that cannot be written never stops the action being recorded.

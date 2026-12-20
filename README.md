@@ -1131,6 +1131,7 @@ port = 7070           # always bound to 127.0.0.1
 session_hours = 12    # idle timeout (sessions also expire after 7 days)
 scan_interval = 60    # background scan, seconds
 audit_days = 365      # audit log kept this long (0: for ever)
+audit_syslog = false  # true: each audit line also goes to the system log (journalctl -t mas-audit), to forward off the server
 
 [scan]
 extra_exclude_units = ["my-backup-agent"]  # added to the built-in OS list
@@ -1349,6 +1350,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Chimera Linux**: `install.sh` installs Mas on Chimera (dinit, apk 3, musl and a BSD userland): it adds the few tools Mas needs from GNU and util-linux (`ss`, `pgrep`, `setpriv`, `runuser`, GNU sed, `libgcc_s` for the compiler of Next.js), and apps deploy as dinit services as on Artix. Checked on a real Chimera: install, a Node app with two instances, a crash, a scale down and its removal.
 - [x] **Logs rotated without logrotate**: where no logrotate rule covers them (Chimera ships no logrotate, minimal images leave it out), Mas rotates the logs of nginx itself once a day as the usual rule would (`.1`, then `.2.gz`…, 14 kept, then `nginx -s reopen`), and Mas's own and the apps' logs past 20 MB (4 kept). Health says so instead of warning. A removed app's dinit service is also unloaded, not left listed as stopped.
 - [x] **Dashboard built on servers with a `noexec` /tmp**: the dashboard is built next to the source (`/opt/mas`) rather than in `/tmp`, which hardened servers mount `noexec`.
+- [x] **Audit log in the system log**: with `audit_syslog = true` in `[server]` of `/etc/mas/config.toml` (then restart Mas), each line of the audit log also goes to the system log as one JSON line tagged `mas-audit` (facility `auth`): `journalctl -t mas-audit`, or forwarded to a SIEM by rsyslog, syslog-ng or systemd-journal-upload, where whoever takes over Mas can no longer change it.
 - [x] **Revocable Supabase keys**: a site's service key can be replaced from its Database card; the old one stops working at once, and a deleted site's key never comes back with a new app of the same id.
 - [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).

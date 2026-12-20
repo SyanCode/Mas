@@ -75,6 +75,9 @@ class Env:
                 if not is_root():
                     fail(f"Mas needs administrator rights for this. Run: [bold]{sudo_hint(sys.argv[1:])}[/]")
                 fail(f"cannot open {self.config.db_path} ({exc})")
+            if self.config.audit_syslog:
+                from mas import auditsyslog
+                self._db.audit_sink = auditsyslog.send
         return self._db
 
 
