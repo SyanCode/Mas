@@ -630,7 +630,7 @@ certificate of its address and shows how to use it.
 | **Minecraft server (Java)** | Paper, Purpur, Folia, Spigot, Vanilla, Fabric, Quilt, Forge, NeoForge or a Modrinth modpack; version, memory, game mode, allowed players, operators, seed. **Mods and plugins**: Modrinth names, SpigotMC resources or direct `.jar` links in the settings, any other `itzg/minecraft-server` variable under *Other settings*; a **server console** (RCON) and *add / list / remove a mod or plugin* actions on the service page. A **Mods and plugins** card searches Modrinth and SpigotMC (filtered by server type and version): pick what you want, then *Apply and reload* restarts the server once |
 | **Minecraft server (Bedrock)** | for phones, consoles and Windows (UDP 19132) |
 | **Mail server** | docker-mailserver: your `@yourdomain` mailboxes in any mail app (IMAP 993, SMTP 465/587), DKIM key created, the DNS records to add (A, MX, SPF, DKIM, DMARC) listed with their values, **Add a mailbox** in one click |
-| **Uptime Kuma**, **Vaultwarden**, **n8n**, **Gitea** | served on their own domain with HTTPS |
+| **Uptime Kuma**, **Vaultwarden**, **n8n**, **Gitea** | served on their own domain with HTTPS; Gitea's install page is locked and Mas creates its administrator (`gitea-admin`, password on the service page) |
 | **Any Docker image** | an image, its web port on a domain and/or ports published as they are, its environment and a kept folder |
 
 - A service can move to another address (`update_stack` with `domain`). When nginx already serves that
@@ -1314,6 +1314,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Passkeys**: sign in to the dashboard and the CMS with a fingerprint, a face or a security key (WebAuthn, phishing-proof), on top of the password and TOTP.
 - [x] **Gentoo**: the installer supports it (emerge, binary packages where they fit, OpenRC or systemd), checked on a real Gentoo stage3; Health says when `@world` was not updated for a month.
 - [x] **Unattended install**: `--admin-password-file` (cloud-init, Ansible) and `mas user create --password-stdin`; the installer checked in Fedora, Arch, openSUSE and Gentoo containers.
+- [x] **Safer ready-made services**: a service name can never point outside its folder, Gitea starts without an open install page, tokens cannot add Minecraft code, published ports or kept folders, and service logs hide the service's secrets.
 - [x] **Revocable Supabase keys**: a site's service key can be replaced from its Database card; the old one stops working at once, and a deleted site's key never comes back with a new app of the same id.
 - [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).

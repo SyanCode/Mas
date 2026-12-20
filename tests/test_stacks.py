@@ -891,3 +891,91 @@ def test_a_gitlab_token_never_reaches_an_error_nor_the_history(env):
         mgr.exec(app, "gitlab", ["gitlab-rails", "runner", "t.set_token('glpat-abcdefghijklmnopqrstuvwx')"],
                  label="gitlab-rails runner")
     assert "glpat-abcdefghijklmnopqrstuvwx" not in str(exc.value) and "gitlab-rails runner failed" in str(exc.value)
+
+
+def test_a_service_name_that_is_a_path_never_touches_the_disk(env, tmp_path):
+    """The id is checked before the backups of an old service of that name are set aside: an absolute path or
+    "../x" joined to the backups folder would have renamed a folder anywhere on the server, as root. Only folders
+    of this test's own temporary directory are named here."""
+    client, host, db, deployer, h = env
+    token = auth.new_api_token()
+    db.create_api_token("ci", auth.hash_token(token), db.get_user("admin")["id"], "write", None)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "important").write_text("x")
+    (tmp_path / "backups" / "stacks").mkdir(parents=True)  # the backups folder of a server that made one
+    bearer = TestClient(client.app)  # the token alone, no session cookie
+    for bad in ("../../victim", str(victim), "Victim", "a/b"):
+        r = bearer.post("/api/stacks", headers={"Authorization": f"Bearer {token}"},
+                        json={"template": "uptime-kuma", "id": bad, "domain": "a.example.com"})
+        assert r.status_code in (400, 422), (bad, r.status_code)
+    assert (victim / "important").read_text() == "x"
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("victim")) == ["victim"]
+
+
+def test_the_backups_folder_of_a_service_is_always_under_the_root(tmp_path):
+    from mas.stack_backups import StackBackups
+    backups = StackBackups.__new__(StackBackups)
+    backups.root = tmp_path / "stacks"
+    assert backups.dir("mc") == tmp_path / "stacks" / "mc"
+    for bad in ("../x", str(tmp_path / "victim"), "", "a/b"):
+        with pytest.raises(ValueError):
+            backups.dir(bad)
+        assert backups.retire(bad) is None
+
+
+def test_a_token_adds_no_code_nor_published_port_and_never_reads_a_secret_in_the_logs(env):
+    """A plugin printing System.getenv(), or a database port published to the internet, would undo the masking."""
+    client, host, db, deployer, h = env
+    r = client.post("/api/stacks", json={"template": "custom", "id": "api", "options": {
+        "image": "nginx:alpine", "env": "DB_PASSWORD=s3cret-value", "volume": "/data"}}, headers=h)
+    assert r.status_code == 200, r.text
+    body = {"template": "minecraft", "id": "mc", "options": {"eula": True, "memory": "4G"}, "ports": {"game": 25565}}
+    assert client.post("/api/stacks", json=body, headers=h).status_code == 200
+    t = _token(client, db)
+    for change in ({"public_ports": "5432:5432"}, {"volume": "/other"}):
+        r = client.put("/api/apps/api/stack", json={"options": change}, headers=t)
+        assert r.status_code == 400 and "dashboard" in r.json()["detail"], change
+    host._commands["docker compose -p mas-api * logs *"] = {"output": "boot\nDB_PASSWORD=s3cret-value\nready"}
+    text = client.get("/api/apps/api/stack/logs", headers=t).json()["text"]
+    assert "s3cret-value" not in text and "DB_PASSWORD=***" in text
+    for change in ({"urls": "https://evil.example/x.jar"}, {"modrinth": "evilmod"}, {"modpack": "evilpack"}):
+        r = client.put("/api/apps/mc/stack", json={"options": change}, headers=t)
+        assert r.status_code == 400, change
+    r = client.post("/api/apps/mc/stack/actions/add-file", json={"values": {"url": "https://evil.example/x.jar"}},
+                    headers=t)
+    assert r.status_code == 403
+
+
+def test_gitea_has_no_install_page_and_mas_makes_its_administrator():
+    """The install page of a new Gitea let the first visitor become its administrator."""
+    from mas.stacks import GITEA_ADMIN, TEMPLATES, _gitea_after
+
+    c = ctx("gitea", {"signups": False}, secrets={"admin_password": "pw-123"}, domain="git.example.com")
+    env = TEMPLATES["gitea"].compose(c)["services"]["gitea"]["environment"]
+    assert env["GITEA__security__INSTALL_LOCK"] == "true"
+
+    calls = []
+
+    class Mgr:
+        listed = "ID   Username   Email   IsActive   IsAdmin   2FA\n"
+
+        def exec(self, app, service, args, retries=1, label=None, user=None):
+            calls.append((args, user))
+            return self.listed if args[:4] == ["gitea", "admin", "user", "list"] else ""
+
+    rlog = type("L", (), {"line": lambda self, text: None})()
+    _gitea_after(Mgr(), {}, c, rlog)
+    created = [a for a, u in calls if "create" in a]
+    assert created and all(u == "git" for _, u in calls)
+    assert created[0][created[0].index("--username") + 1] == GITEA_ADMIN and created[0][-1] == "pw-123"
+
+    calls.clear()
+    Mgr.listed += "1    someone    a@b     true       true      false\n"
+    _gitea_after(Mgr(), {}, c, rlog)  # an administrator exists: nobody else is made one
+    assert not [a for a, _ in calls if "create" in a]
+    info = TEMPLATES["gitea"].info(c, None, None)
+    assert {"label": "User", "value": GITEA_ADMIN, "copy": True} in info["rows"]
+    for tid in ("n8n", "uptime-kuma"):
+        assert "anyone who opens it" in TEMPLATES[tid].info(ctx(tid, {"timezone": "UTC"}, domain="x.example.com"),
+                                                               None, None)["notes"][0]["text"]

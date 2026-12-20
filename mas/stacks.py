@@ -602,9 +602,30 @@ def _n8n(ctx: Ctx) -> dict:
 def _gitea(ctx: Ctx) -> dict:
     env = {"USER_UID": "1000", "USER_GID": "1000", "GITEA__server__DOMAIN": ctx.domain,
            "GITEA__server__ROOT_URL": f"https://{ctx.domain}/", "GITEA__server__DISABLE_SSH": "true",
-           "GITEA__service__DISABLE_REGISTRATION": "false" if ctx.options["signups"] else "true"}
+           "GITEA__service__DISABLE_REGISTRATION": "false" if ctx.options["signups"] else "true",
+           # No install page open to the first visitor: the settings are these, the administrator is made by Mas.
+           "GITEA__security__INSTALL_LOCK": "true"}
     return {"services": {"gitea": _service("gitea/gitea:latest", ctx, 3000, environment=env,
                                            volumes=[f"{ctx.data}:/data"])}}
+
+
+GITEA_ADMIN = "gitea-admin"  # "admin" is a name Gitea reserves
+
+
+def _gitea_after(mgr: "StackManager", app: dict, ctx: Ctx, rlog: ReleaseLog) -> None:
+    """Create the administrator once: with the install page locked, no visitor can make themselves one."""
+    listed = mgr.exec(app, "gitea", ["gitea", "admin", "user", "list", "--admin"], retries=20, user="git")
+    if len([line for line in listed.splitlines() if line.strip()]) > 1:
+        return  # an administrator exists (made here, or on the install page of an older service)
+    rlog.line(f"creating the administrator {GITEA_ADMIN}")
+    mgr.exec(app, "gitea", ["gitea", "admin", "user", "create", "--admin", "--username", GITEA_ADMIN,
+                            "--email", f"{GITEA_ADMIN}@{ctx.domain}", "--must-change-password=false",
+                            "--password", ctx.secrets["admin_password"]], retries=3, label="gitea admin user create",
+             user="git")
+
+
+SETUP_OPEN_NOTE = {"text": "Open the address now and create the first account: until then, anyone who opens it can "
+                           "make themselves the owner.", "vars": {}}
 
 
 def _gitlab(ctx: Ctx) -> dict:
@@ -704,14 +725,26 @@ def _runner_after(mgr: "StackManager", app: dict, ctx: Ctx, rlog: ReleaseLog) ->
         rlog.line(f"not registered yet: {exc}")
 
 
-def _web_info(rows: Callable[[Ctx], list[dict]] | None = None):
+def _web_info(rows: Callable[[Ctx], list[dict]] | None = None, notes: list[dict] | None = None):
     def info(ctx: Ctx, host: Host, ip: str | None) -> dict:
         return {"rows": [{"label": "Address", "value": f"https://{ctx.domain}", "link": True},
-                         *(rows(ctx) if rows else [])], "notes": []}
+                         *(rows(ctx) if rows else [])], "notes": list(notes or [])}
     return info
 
 
 ENV_MASK = "***"
+
+
+# Options that put code into a service (Minecraft mods and plugins) or open it to the internet (the published ports
+# and the kept folder of any image): an API token or a read-only account never changes them.
+CODE_OPTIONS = ("urls", "modrinth", "modpack", "spiget", "public_ports", "volume")
+
+
+def redact(text: str, values: set[str]) -> str:
+    """``text`` with each secret value replaced by ***, longest first (a value inside another goes too)."""
+    for value in sorted((v for v in values if len(v) >= 4), key=len, reverse=True):
+        text = text.replace(value, ENV_MASK)
+    return text
 
 
 def mask_env_text(text: str) -> str:
@@ -878,7 +911,7 @@ TEMPLATES: dict[str, Template] = {t.id: t for t in (
     Template("uptime-kuma", "Uptime Kuma", "web",
              "Watches your sites and services and alerts you (email, Discord, Telegram…) when one is down.",
              _uptime_kuma, image="louislam/uptime-kuma", web=3001, needs_domain=True, ram=lambda o: 200,
-             info=_web_info()),
+             info=_web_info(notes=[SETUP_OPEN_NOTE])),
     Template("vaultwarden", "Vaultwarden", "web",
              "A password manager for you and your team, compatible with the Bitwarden apps.",
              _vaultwarden, image="vaultwarden/server", web=80, needs_domain=True, fields=[SIGNUPS],
@@ -889,10 +922,13 @@ TEMPLATES: dict[str, Template] = {t.id: t for t in (
     Template("n8n", "n8n", "web", "Automate tasks between your apps (like Zapier), with a visual editor.",
              _n8n, image="n8nio/n8n", web=5678, needs_domain=True, owner="1000:1000", ram=lambda o: 400,
              fields=[{"key": "timezone", "label": "Time zone", "type": "text", "default": "Europe/Paris", "max": 60}],
-             info=_web_info()),
+             info=_web_info(notes=[SETUP_OPEN_NOTE])),
     Template("gitea", "Gitea", "web", "Your own GitHub: Git repositories, issues and pull requests.",
              _gitea, image="gitea/gitea", web=3000, needs_domain=True, fields=[SIGNUPS], ram=lambda o: 250,
-             info=_web_info()),
+             secrets=("admin_password",), after=_gitea_after,
+             info=_web_info(lambda c: [{"label": "User", "value": GITEA_ADMIN, "copy": True},
+                                       {"label": "Password", "value": c.secrets.get("admin_password", ""),
+                                        "secret": True}])),
     Template("gitlab", "GitLab", "web",
              "Your own GitLab: repositories, merge requests, CI. Mas deploys its projects, previews each merge "
              "request and can mirror your GitHub repositories into it. Needs about 3 GB of memory.",
@@ -1057,9 +1093,10 @@ class StackManager:
             raise StackError(f"docker compose {args[0]} failed" + (f": {' '.join(lines)[-500:]}" if lines else ""))
         return "\n".join(lines)
 
-    def exec(self, app: dict, service: str, args: list[str], retries: int = 1, label: str | None = None) -> str:
+    def exec(self, app: dict, service: str, args: list[str], retries: int = 1, label: str | None = None,
+             user: str | None = None) -> str:
         """``label`` names the command in errors instead of its arguments (one holding a secret)."""
-        argv = self._cmd(app, ["exec", "-T", service, *args])
+        argv = self._cmd(app, ["exec", "-T", *(["-u", user] if user else []), service, *args])
         last = ""
         for attempt in range(retries):
             res = self.host.run(argv, timeout=120)
@@ -1155,6 +1192,10 @@ class StackManager:
         if masked and "env" in checked and checked["env"] != stored.get("env", checked["env"]):
             # a variable added next to the masked ones (NODE_OPTIONS, BROWSER...) could print them all in the logs
             raise StackError("the variables of a service are changed from the dashboard")
+        for key in CODE_OPTIONS:
+            if masked and checked.get(key, "") != stored.get(key, checked.get(key, "")):
+                # a mod, a plugin or a modpack runs inside the service, with its secrets, and can print them
+                raise StackError("the mods, plugins and published ports of a service are changed from the dashboard")
         if masked and (replace_service or "").strip():
             raise StackError("taking over a site is done from the dashboard")
         own = {int(v) for v in spec.get("ports", {}).values()}
@@ -1398,7 +1439,7 @@ class StackManager:
                 return
             dead = [n for n, s, _ in states if s in ("exited", "dead")]
             if dead:
-                logs = self.compose(app, ["logs", "--tail", "40", "--no-color"])
+                logs = redact(self.compose(app, ["logs", "--tail", "40", "--no-color"]), self.secret_values(app))
                 raise DeployError(f"{', '.join(dead)} stopped right after starting:\n{logs[-1500:]}")
             if time.monotonic() >= deadline:
                 raise DeployError("the containers did not start in time: "
@@ -1438,8 +1479,21 @@ class StackManager:
             raise StackError("unknown action")
         return self.compose(self.db.get_app(app_id), [op], timeout=300)
 
+    def secret_values(self, app: dict) -> set[str]:
+        """The generated secrets and the free-form variables of a service: never shown in its logs."""
+        try:
+            ctx = self.ctx(app)
+            env = dict(parse_env_lines(str((ctx.options or {}).get("env") or "")))
+        except (StackError, KeyError, ValueError):
+            return set()
+        return {str(v) for v in [*ctx.secrets.values(), *env.values()] if v}
+
     def logs(self, app_id: str, lines: int = 200) -> str:
-        return self.compose(self.db.get_app(app_id), ["logs", "--tail", str(lines), "--no-color"], timeout=60)
+        app = self.db.get_app(app_id)
+        # a plugin, an image or a misconfigured service may print its environment: the logs reach read-only
+        # accounts and API tokens, which never see the variables themselves
+        return redact(self.compose(app, ["logs", "--tail", str(lines), "--no-color"], timeout=60),
+                      self.secret_values(app))
 
     def action(self, app_id: str, action: str, values: dict) -> str:
         app = self.db.get_app(app_id)

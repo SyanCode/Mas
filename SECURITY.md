@@ -1058,3 +1058,8 @@ Found by an internal review and fixed:
     `mas user create --password-stdin`), never from a command line or an environment variable that `ps` or
     `/proc/<pid>/environ` would show; the installer reminds to delete the file and to turn on 2FA, which Health
     also asks for.
+  - **Ready-made services**: a service name is checked before anything touches the disk (a name such as
+    `../../x` could rename a folder outside the backups); Gitea starts with its install page locked and Mas
+    creates its administrator, n8n and Uptime Kuma tell to create the first account right away; API tokens and
+    read-only accounts cannot change Minecraft mods, plugins or modpacks, a custom image's published ports or kept
+    folder, nor add a file; the logs shown and kept on a failed start hide the service's secrets and variables.

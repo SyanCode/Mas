@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from mas import addons
 from mas.db import Database
-from mas.stack_backups import BackupError, StackBackups
+from mas.stack_backups import STACK_ID_RE, BackupError, StackBackups
 from mas.stacks import TEMPLATES, StackError, StackManager, masked_options
 
 
@@ -39,6 +39,7 @@ class ActionBody(BaseModel):
 # importing mailboxes from another server, connecting a GitLab as the one Mas uses, creating a mailbox (its password
 # reads hostmaster@ or admin@: certificate validation, password resets). A person does them.
 PERSON_ACTIONS = {"add-alias", "import-poste", "connect", "add-mailbox",
+                  "add-file",  # a .jar runs in the Minecraft server, next to its RCON password
                   "register"}  # a GitLab Runner registered with a glrt- token of any GitLab project
 # A GitLab Runner holds the Docker socket of this server (root here) and runs the CI jobs of whoever owns the project it
 # is registered to: a person puts one on this server, never an API token.
@@ -70,6 +71,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, manager: 
         # must not be able to restore them and read the old data. They are kept aside, out of its reach.
         if body.template in PERSON_TEMPLATES and s.token_id is not None:
             raise HTTPException(403, f"{body.template} is created in the dashboard, not with an API token")
+        if not STACK_ID_RE.fullmatch(body.id.strip()):  # before anything touches the disk under that name
+            raise HTTPException(400, "name: 2-24 characters, lowercase letters, digits and -, starting with a letter")
         if db.get_app(body.id.strip()) is None:
             await asyncio.to_thread(backups.retire, body.id.strip())
         return await asyncio.to_thread(call, manager.create, body.template, body.id.strip(), body.options,

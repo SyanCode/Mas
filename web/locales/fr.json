@@ -2513,5 +2513,6 @@
   "Add a passkey": "Ajouter une passkey",
   "This browser cannot use passkeys.": "Ce navigateur ne peut pas utiliser de passkeys.",
   "Name (e.g. MacBook, iPhone, YubiKey)": "Nom (ex. MacBook, iPhone, YubiKey)",
-  "Remove {name}? Confirm with your password.": "Supprimer {name} ? Confirmez avec votre mot de passe."
+  "Remove {name}? Confirm with your password.": "Supprimer {name} ? Confirmez avec votre mot de passe.",
+  "Open the address now and create the first account: until then, anyone who opens it can make themselves the owner.": "Ouvrez l’adresse maintenant et créez le premier compte : d’ici là, n’importe qui l’ouvrant peut s’en faire le propriétaire."
 }

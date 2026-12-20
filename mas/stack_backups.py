@@ -34,6 +34,8 @@ DAY = 20 * 3600  # at most one nightly backup per window
 CHECKS = "stack_backup:checks"  # {app_id: last read-back check of one of its backups}
 
 
+STACK_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,23}$")  # as mas.stacks.ID_RE
+
 class BackupError(Exception):
     pass
 
@@ -53,12 +55,18 @@ class StackBackups:
         self.offsite = None  # mas.offsite.Offsite: the nightly backups are also sent to the remote storage
 
     def dir(self, app_id: str) -> Path:
+        # a service's id only: "/etc" or "../x" joined to the root would name a folder anywhere on the server
+        if not isinstance(app_id, str) or not STACK_ID_RE.fullmatch(app_id):
+            raise ValueError(f"invalid service id {app_id!r}")
         return self.root / app_id
 
     def retire(self, app_id: str) -> str | None:
         """Move the backups of a removed service aside (``<id>.removed-<date>``), so that a new service given the
         same name does not get them. Nothing is deleted. The folder moved, or None."""
-        folder = self.dir(app_id)
+        try:
+            folder = self.dir(app_id)
+        except ValueError:
+            return None
         if not folder.is_dir() or folder.is_symlink() or not any(folder.iterdir()):
             return None
         aside = self.root / f"{app_id}.removed-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
