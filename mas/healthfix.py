@@ -160,9 +160,12 @@ fi
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   docker image prune -f >/dev/null 2>&1 && docker builder prune -f >/dev/null 2>&1 \
     && echo "docker: untagged images and build cache removed"
+  # images no container uses (not even a stopped one) for a week: those of removed services, older versions
+  docker image prune -af --filter until=168h >/dev/null 2>&1 && echo "docker: images unused for a week removed"
 fi
 if command -v podman >/dev/null 2>&1; then
   podman image prune -f >/dev/null 2>&1 && echo "podman: untagged images removed"
+  podman image prune -af --filter until=168h >/dev/null 2>&1 && echo "podman: images unused for a week removed"
 fi
 after=$(avail)
 echo "freed on /: $(( (after - before) / 1024 )) MB"

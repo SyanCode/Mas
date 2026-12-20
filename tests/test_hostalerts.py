@@ -164,3 +164,29 @@ def test_an_automatic_rollback_reaches_the_administrators(tmp_path):
     client.app.state.deployer.on_watch(db.get_app("shop"), "it crashed and restarted 3 times after going live")
     assert any("shop rolled back on its own" in body["title"] and "restarted 3 times" in body["message"]
                for _, body in hooks)
+
+
+def test_a_small_disk_with_little_room_left_is_announced_whatever_the_percent(tmp_path):
+    client, db, alerts, state, hooks, h = setup(tmp_path)
+    alerts.disk_usage = lambda path: Usage(20 * GB, 18.5 * GB, 1.5 * GB)  # 93%… and 1.5 GB
+    assert any(k.startswith("disk:") for k in alerts.problems())
+    alerts.disk_usage = lambda path: Usage(400 * GB, 330 * GB, 70 * GB)  # 83%, 70 GB: fine
+    assert not any(k.startswith("disk:") for k in alerts.problems())
+    alerts.disk_usage = lambda path: Usage(10 * GB, 7 * GB, 1.9 * GB)  # 70% of a big enough disk, under 2 GB
+    assert any(k.startswith("disk:") for k in alerts.problems())
+
+
+def test_health_says_when_nobody_would_be_told(tmp_path):
+    import json
+
+    from mas.health import check_alerts_off, disk_paths
+    from mas.config import Config
+
+    client, db, alerts, state, hooks, h = setup(tmp_path)
+    assert check_alerts_off(db) == []
+    client.put("/api/host-alerts", headers=h, json={"enabled": False, "emails": ["me@example.com"]})
+    assert check_alerts_off(db)[0].title == "Nobody is told when the server needs attention"
+    db.set_setting("hostalerts", json.dumps({"enabled": True, "emails": []}))
+    assert check_alerts_off(db)  # on, but to nobody
+    paths = disk_paths(Config())
+    assert "/var/lib/docker" in paths and "/srv/mas/stacks" in paths and "/var/lib/mas" in paths

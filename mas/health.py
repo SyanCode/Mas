@@ -1680,6 +1680,28 @@ def disk_usage(host: Host, path: str) -> tuple[int, int, int, int] | None:
 DEPLOY_MIN_FREE = 1024 ** 3  # Deployer.MIN_FREE: under it a deploy is refused before it starts
 
 
+def disk_paths(config: Config) -> tuple[str, ...]:
+    """The folders whose disk matters: the system, the apps, Mas's data and backups, the containers' images and
+    volumes (often a disk of their own). One that does not exist is skipped; two on the same disk count once."""
+    stacks = str(PurePosixPath(config.apps_dir).parent / "stacks")
+    return ("/", "/var", config.apps_dir, stacks, os.path.dirname(config.db_path), "/var/lib/docker",
+            "/var/lib/containers")
+
+
+def check_alerts_off(db) -> list[Check]:
+    """Health is only seen when someone opens it: a disk that fills at night should reach a person first."""
+    try:
+        raw = json.loads(db.get_setting("hostalerts") or "null") or {}
+    except ValueError:
+        raw = {}
+    if raw.get("enabled") and (raw.get("emails") or raw.get("webhook_sealed")):
+        return []
+    return [Check("info", "platform", "Nobody is told when the server needs attention",
+                  "The server alerts are off: a disk that fills up, a service that stops, a certificate about to "
+                  "expire or a sign-in from a new device are only seen here, when someone opens this page.",
+                  "Settings → Server alerts: an address (or a webhook), then turn them on")]
+
+
 def check_disk(host: Host, paths: tuple[str, ...] = ("/", "/var")) -> list[Check]:
     """A full disk stops everything at once (databases, uploads, deploys, logins): reported before it happens,
     with a cleanup of what can be made again (old logs, package caches, unused images)."""
@@ -1735,11 +1757,12 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             fix=f"sudo mas front {front['server']}"))
     checks += check_platform(host) + check_firewall(host) + check_http3_firewall(host) + check_updates(host) + check_clock(host)
     checks += check_logrotate(host)
-    checks += check_ssh(host, sockets) + check_disk(host, ("/", "/var", ctx.config.apps_dir)) + check_restore_copies(host, ctx.config)
+    checks += check_ssh(host, sockets) + check_disk(host, disk_paths(ctx.config)) + check_restore_copies(host, ctx.config)
     checks += check_removed_folders(host, ctx.config)
     checks += check_exposed_data(sockets)
     if db is not None:
         from mas.depaudit import checks_from
+        checks += check_alerts_off(db)
         checks += check_renewal(host, db) + check_backups(db) + checks_from(db) + check_tokens(db) + check_accounts(db) + check_php_pools(host, db)
         checks += check_stack_certificates(host, ctx.config, db) + check_podman_restart(host, db) + check_deploy_watch(db) + check_jobs(db)
         checks += check_stack_firewall(host, db)

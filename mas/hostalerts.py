@@ -124,7 +124,8 @@ class HostAlerts:
         found: dict[str, tuple[str, str]] = {}
         self.hints = {}
         seen: set[int] = set()
-        for path in ("/", self.config.apps_dir, os.path.dirname(self.config.db_path)):
+        from mas.health import disk_paths
+        for path in disk_paths(self.config):
             try:
                 st = os.stat(path)
                 if st.st_dev in seen:
@@ -134,10 +135,19 @@ class HostAlerts:
             except OSError:
                 continue
             percent = round(usage.used * 100 / usage.total) if usage.total else 0
-            if percent >= cfg["disk_percent"]:
+            # a small disk at 80% may have less room than a build needs: under 2 GB is a problem whatever the percent
+            if percent >= cfg["disk_percent"] or (usage.total > 4 * 1024 ** 3 and usage.free < 2 * 1024 ** 3):
                 free = usage.free / 1024 ** 3
                 found[f"disk:{path}"] = (f"Disk {percent}% full ({path})", f"Only {free:.1f} GB left on the disk holding {path}.")
                 self.hints[f"disk:{path}"] = "Remove old releases, logs or backups, or grow the disk (Resources page shows what takes room)."
+            try:
+                vfs = os.statvfs(path)
+            except OSError:
+                continue
+            if vfs.f_files and vfs.f_favail * 10 < vfs.f_files:
+                found[f"inodes:{path}"] = (f"Almost no file can be created on the disk holding {path}",
+                                           f"{100 - round(vfs.f_favail * 100 / vfs.f_files)}% of its inodes are used.")
+                self.hints[f"inodes:{path}"] = "Find the folder with the most files: sudo du --inodes -x / | sort -n | tail"
         if cfg["services"]:
             found.update(self.down_services())
         try:
