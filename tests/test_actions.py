@@ -141,3 +141,17 @@ def test_permission_errors_ask_for_sudo(monkeypatch, capsys, error):
     monkeypatch.setattr(cli, "is_root", lambda: True)  # root: a real problem, not a missing sudo
     with pytest.raises(type(error)):
         cli.run(["apps"])
+
+
+def test_cli_user_create_reads_the_password_from_stdin(host, tmp_path):
+    """Automated installs (cloud-init, Ansible): the password comes through stdin, never an argument."""
+    from mas import auth
+    from mas.db import Database
+    runner = CliRunner()
+    base = ["--fixture", str(host.fixture_dir), "--db", str(tmp_path / "cli.db")]
+    r = runner.invoke(app, [*base, "user", "create", "ops", "--password-stdin"], input="short\n")
+    assert r.exit_code != 0 and "at least 10" in r.output
+    r = runner.invoke(app, [*base, "user", "create", "ops", "--password-stdin"], input="a long enough passphrase\nignored\n")
+    assert r.exit_code == 0, r.output
+    assert "mas user 2fa ops" in r.output.replace("\n", " ")
+    assert auth.authenticate(Database(tmp_path / "cli.db"), "ops", "a long enough passphrase", None)["username"] == "ops"

@@ -6,6 +6,7 @@
 #   sudo ./deploy/install.sh --domain mas.example.com --email you@example.com
 #   sudo ./deploy/install.sh --no-nginx            # API on 127.0.0.1:7070 only (SSH tunnel)
 #   sudo ./deploy/install.sh --admin syan          # name of the first account (asked otherwise)
+#   sudo ./deploy/install.sh --admin syan --admin-password-file /root/pw   # no terminal (cloud-init, Ansible)
 #
 # Layout: /opt/mas/{src,venv}  /etc/mas/config.toml  /var/lib/mas/mas.db
 set -euo pipefail
@@ -24,6 +25,7 @@ STAMP=$(date +%Y%m%d%H%M%S)
 DOMAIN=""
 EMAIL=""
 ADMIN=""
+ADMIN_PASSWORD_FILE=""
 WITH_NGINX=1
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -35,8 +37,9 @@ while [ $# -gt 0 ]; do
         --domain) DOMAIN=${2:-}; shift 2 ;;
         --email) EMAIL=${2:-}; shift 2 ;;
         --admin) ADMIN=${2:-}; shift 2 ;;
+        --admin-password-file) ADMIN_PASSWORD_FILE=${2:-}; shift 2 ;;
         --no-nginx) WITH_NGINX=0; shift ;;
-        -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
 done
@@ -44,6 +47,10 @@ done
 # -- checks -------------------------------------------------------------------
 if [ -n "$EMAIL" ] && ! [[ "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
     die "invalid email: $EMAIL"
+fi
+if [ -n "$ADMIN_PASSWORD_FILE" ]; then
+    [ -n "$ADMIN" ] || die "--admin-password-file needs --admin <name>"
+    [ -f "$ADMIN_PASSWORD_FILE" ] && [ -r "$ADMIN_PASSWORD_FILE" ] || die "cannot read $ADMIN_PASSWORD_FILE"
 fi
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo $0"
 [ -f "$REPO/pyproject.toml" ] && [ -d "$REPO/mas" ] || die "run this script from the Mas source tree"
@@ -361,7 +368,16 @@ fi
 # -- admin account (before the service, so the dashboard is never open) ------
 if [ -z "$(mas user list 2>/dev/null)" ]; then
     log "Creating the admin account"
-    [ -t 0 ] || die "no admin account yet: run 'sudo mas user create <name>' interactively"
+    if [ -n "$ADMIN_PASSWORD_FILE" ]; then
+        # first line of the file, through stdin: never on a command line or in the environment
+        head -n 1 "$ADMIN_PASSWORD_FILE" | mas user create "${ADMIN,,}" --password-stdin \
+            || die "the admin account could not be created (see above)"
+        warn "delete $ADMIN_PASSWORD_FILE now, and turn on two-factor authentication: sudo mas user 2fa ${ADMIN,,}"
+    fi
+fi
+if [ -z "$(mas user list 2>/dev/null)" ]; then
+    [ -t 0 ] || die "no admin account yet: run 'sudo mas user create <name>' interactively, or this installer \
+again with --admin <name> --admin-password-file <file>"
     while [ -z "$ADMIN" ]; do
         read -r -p "Admin username [admin]: " ADMIN
         ADMIN=${ADMIN:-admin}

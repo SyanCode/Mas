@@ -1054,3 +1054,7 @@ Found by an internal review and fixed:
     deployment).
   - **CMS preview links** carry the account that made them: removed from the site, or deleted, its links stop
     working (links made before this version still last until they expire or are revoked).
+  - **Unattended install**: the first admin's password comes from a file through stdin (`--admin-password-file`,
+    `mas user create --password-stdin`), never from a command line or an environment variable that `ps` or
+    `/proc/<pid>/environ` would show; the installer reminds to delete the file and to turn on 2FA, which Health
+    also asks for.

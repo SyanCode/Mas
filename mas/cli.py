@@ -373,6 +373,9 @@ def user_create(
     username: Annotated[str, typer.Argument(help="Login name.")] = "admin",
     no_2fa: Annotated[bool, typer.Option("--no-2fa", help="Skip two-factor setup (not recommended).")] = False,
     role: Annotated[str, typer.Option(help="admin (default) or viewer: the whole dashboard, read only.")] = "admin",
+    password_stdin: Annotated[bool, typer.Option(
+        "--password-stdin", help="Read the password from the first line of stdin (automated installs); "
+                                 "2FA is then set up later with `mas user 2fa`.")] = False,
 ) -> None:
     """Create the admin account (or a read-only one), then set up 2FA with a QR code."""
     env: Env = ctx.obj
@@ -383,10 +386,20 @@ def user_create(
         fail(f"user {username!r} already exists")
     if role not in ("admin", "viewer"):
         fail("role: admin or viewer")
-    user_id = env.db.create_user(username, auth.hash_password(_prompt_password()), role=role)
-    env.db.audit(actor(), "user-create", True, detail=f"{username} ({role})")
+    if password_stdin:
+        password = sys.stdin.readline().rstrip("\r\n")  # never an argument or a variable: ps and /proc show those
+        if problem := auth.check_password_strength(password):
+            fail(problem)
+    else:
+        password = _prompt_password()
+    user_id = env.db.create_user(username, auth.hash_password(password), role=role)
+    env.db.audit(actor(), "user-create", True, detail=f"{username} ({role})" + (", password from stdin" if password_stdin else ""))
     console.print(f"[green]✓[/] user {username} created")
-    if not no_2fa:
+    if password_stdin:
+        if not no_2fa:
+            console.print(f"[yellow]Two-factor authentication is not set up yet:[/] run `sudo mas user 2fa {username}` "
+                          "in a terminal, or use Settings → Two-factor authentication after signing in.")
+    elif not no_2fa:
         _enroll_totp(env.db, user_id, username)
 
 
