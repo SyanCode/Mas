@@ -8,6 +8,7 @@ from collections.abc import Callable
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from mas import redact
 from mas.db import Database
 from mas.jobs import JobError, Jobs
 
@@ -26,9 +27,15 @@ def register(app: FastAPI, *, db: Database, current_session: Callable, jobs: Job
         return found
 
     @app.get("/api/apps/{app_id}/jobs")
-    def list_jobs(app_id: str, _=Depends(current_session)) -> dict:
+    def list_jobs(app_id: str, s=Depends(current_session)) -> dict:
         managed(app_id)
-        return jobs.overview(app_id)
+        view = jobs.overview(app_id)
+        if s.role != "admin" or s.token_id is not None:
+            # Read-only accounts and API tokens: a command may carry a key written inline (curl -H "Authorization:
+            # Bearer ..."), and an output something shaped like one that is not among the app's variables.
+            view["jobs"] = [{**j, "command": redact.hide_log(j["command"])} for j in view["jobs"]]
+            view["runs"] = [{**r, "output": redact.hide_log(r.get("output") or "")} for r in view["runs"]]
+        return view
 
     # Commands run with the app's variables, like its build command: a person sets them (never an API token).
     @app.put("/api/apps/{app_id}/jobs")

@@ -193,3 +193,45 @@ def test_a_job_failing_again_and_again_is_on_the_health_page(tmp_path):
     assert len(found) == 1 and found[0].level == "error" and "boom" in found[0].detail and found[0].target == "web"
     jobs.set_jobs("web", [{**job, "enabled": False}], "admin")
     assert check_jobs(db) == []  # paused: nobody expects it to run
+
+
+def test_a_late_tick_starts_the_jobs_of_the_minutes_it_missed(tmp_path):
+    db = Database(tmp_path / "mas.db")
+    calls = []
+    jobs = Jobs(db, lambda app, job, on_line, timeout: calls.append(job["name"]) or 0)
+    app = {"id": "web", "mode": "managed"}
+    jobs.set_jobs("web", [{"name": "at-1001", "schedule": "1 10 * * *", "command": "true"},
+                          {"name": "every-2", "schedule": "*/2 * * * *", "command": "true"}], "admin")
+    t0 = time.mktime((2026, 12, 19, 10, 0, 5, 0, 0, -1))
+    assert jobs.tick([app], t0) == ["web/every-2"]
+    # the next call comes three minutes late: 10:01 and 10:02 are handled now, every job once
+    assert sorted(jobs.tick([app], t0 + 180)) == ["web/at-1001", "web/every-2"]
+    assert jobs.tick([app], t0 + 190) == []
+    for _ in range(50):
+        if not jobs.running:
+            break
+        time.sleep(0.05)
+    # a gap of hours (Mas was stopped) does not replay what it missed: only the current minute
+    assert jobs.tick([app], t0 + 3 * 3600 + 60) == []  # 13:01: neither job is due
+    # the clock set back a long way: the schedule starts over from the new time
+    assert jobs.tick([app], t0 - 86400 + 120) == []
+    assert jobs.tick([app], t0 - 86400 + 120 + 60) == []  # 10:03 yesterday: nothing due
+    assert sorted(jobs.tick([app], t0 - 86400 + 120 + 120)) == ["web/every-2"]
+
+
+def test_read_only_accounts_see_no_key_in_a_job(tmp_path):
+    from mas.api import VIEWER_ROLE
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    db = Database(tmp_path / "mas.db")
+    db.create_user("admin", auth.hash_password(PASSWORD))
+    db.create_user("watcher", auth.hash_password(PASSWORD), role=VIEWER_ROLE)
+    app = create_app(host, Config(cookie_secure=False, secret_key_path="/etc/mas/secret.key"), db, background=False)
+    db.create_app("web", name="web", repo="acme/web", branch="main", type="node", port=7100, mode="managed")
+    command = 'curl -H "Authorization: Bearer abcdef0123456789abcdef" https://api.example.com/ping'
+    app.state.jobs.set_jobs("web", [{"name": "ping", "schedule": "@hourly", "command": command}], "admin")
+    admin, viewer = TestClient(app), TestClient(app)
+    admin.post("/api/login", json={"username": "admin", "password": PASSWORD})
+    viewer.post("/api/login", json={"username": "watcher", "password": PASSWORD})
+    assert admin.get("/api/apps/web/jobs").json()["jobs"][0]["command"] == command  # the owner edits it
+    seen = viewer.get("/api/apps/web/jobs").json()["jobs"][0]["command"]
+    assert "abcdef0123456789abcdef" not in seen and "api.example.com" in seen

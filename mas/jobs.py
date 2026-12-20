@@ -31,6 +31,7 @@ MAX_RUNS = 30  # kept per app
 TAIL_LINES = 60
 TAIL_CHARS = 8000
 DEFAULT_TIMEOUT = 30  # minutes
+CATCH_UP = 10  # minutes a late clock tick still starts the missed jobs of
 MAX_TIMEOUT = 24 * 60
 SETTING = "jobs:{}"
 RUNS_SETTING = "jobs:runs:{}"
@@ -249,20 +250,29 @@ class Jobs:
                 log.exception("job failure not notified")
 
     def tick(self, apps: list[dict], now: float | None = None) -> list[str]:
-        """Start the jobs due this minute (called about every 20 s; each minute is handled once)."""
+        """Start the jobs due since the last call (called about every 15 s; each minute is handled once).
+
+        A late call (a busy server, a slow database) still starts the jobs of the minutes it missed, up to
+        ``CATCH_UP`` minutes back, each job once. Further back, or the clock set backwards, only the current minute
+        counts: a job is never run for minutes from long ago, nor twice for the same one.
+        """
         now = now or time.time()
         minute = int(now) // 60
-        if minute == self._last_minute:
+        if minute <= self._last_minute:
+            if self._last_minute - minute > CATCH_UP:  # the clock went back a long way: start over from now
+                self._last_minute = minute
             return []
+        first = minute if not self._last_minute or minute - self._last_minute > CATCH_UP else self._last_minute + 1
         self._last_minute = minute
-        lt = time.localtime(minute * 60)
+        moments = [time.localtime(m * 60) for m in range(first, minute + 1)]
         started = []
         for app in apps:
             if app.get("mode") != "managed" or app.get("replica_of"):
                 continue  # adopted folders have no release here; a copy's jobs run on its primary
             for job in self.jobs(app["id"]):
                 try:
-                    due = job.get("enabled") and parse_schedule(job["schedule"]).matches(lt)
+                    schedule = parse_schedule(job["schedule"])
+                    due = job.get("enabled") and any(schedule.matches(lt) for lt in moments)
                 except JobError:
                     continue
                 if not due:

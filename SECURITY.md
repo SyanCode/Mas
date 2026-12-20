@@ -1108,3 +1108,7 @@ Found by an internal review and fixed:
   - **Small bodies on public routes**: the routes anyone can reach without an account (goals `/t/e`, cookie choices
     `/t/k`, sign-in, sign-up, share passwords `/d/…`) take bodies of 64 KB at most, chunked or not, instead of the
     dashboard's 16 MB; a chunked body cut off by the limit now always gets a 413, never a server error.
+  - **Scheduled jobs**: read-only accounts and API tokens see a job's command and output with inline keys hidden
+    (`Authorization: Bearer …`, `NAME=value`); the owner still sees the command to edit it. `Bearer` tokens are now
+    hidden everywhere Mas hides secrets, and a value already hidden is never hidden twice (which cut the marker and
+    could leave the end of the line misleading).

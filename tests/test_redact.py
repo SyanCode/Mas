@@ -42,3 +42,13 @@ def test_short_password_names_and_connection_strings():
     assert "hunter22" not in hide("'pass' => 'hunter22',")
     assert "hunter22" not in hide("Server=db;User Id=sa;Password=hunter22;Database=app")
     assert hide("passport_number = 'not a secret here'").endswith("here'")  # "passport" is no password
+
+
+def test_bearer_tokens_hidden_and_a_marker_never_cut():
+    from mas.redact import MARKER, hide, hide_log
+    assert hide('curl -H "Authorization: Bearer abcdef0123456789abcdef"') == f'curl -H "Authorization: Bearer {MARKER}"'
+    for text in ("API_KEY=sk_live_zzzzzzzzzzzzzzzz1234 node cron.js", "Server=x;Password=sk_live_zzzzzzzzzzzzzzzz1234;"):
+        for fn in (hide, hide_log):
+            out = fn(text)
+            assert "zzzz" not in out and out.count(MARKER) == 1 and "] hidden" not in out, out
+    assert hide("Token expired for this user") == "Token expired for this user"

@@ -29,8 +29,11 @@ _ASSIGN = re.compile(
     r"""([^"'\n]{4,})(\2)""",
     re.I)
 # Password=value; in a connection string (unquoted, up to the next ; or space)
-_CONN = re.compile(r"((?:^|[;\s\"'])(?:password|pwd)\s*=\s*)([^;\"'\s]{3,})", re.I)
-_ENV = re.compile(r"(^\s*(?:export\s+)?" + _NAME + r"\s*=\s*)([^\s\"'#][^\s#]{3,})", re.I | re.M)
+_CONN = re.compile(r"((?:^|[;\s\"'])(?:password|pwd)\s*=\s*)([^;\"'\s\[][^;\"'\s]{2,})", re.I)
+# (a value already turned into the marker starts with "[": not hidden a second time, which would cut the marker)
+_ENV = re.compile(r"(^\s*(?:export\s+)?" + _NAME + r"\s*=\s*)([^\s\"'#\[][^\s#]{3,})", re.I | re.M)
+# Authorization: Bearer <token> (an HTTP header written in a command or printed in a log)
+_BEARER = re.compile(r"(\b(?:Bearer|Token)\s+)([A-Za-z0-9._~+/=-]{16,})")
 
 
 def hide(text: str) -> str:
@@ -38,6 +41,7 @@ def hide(text: str) -> str:
         return text
     text = _TOKENS.sub(MARKER, text)
     text = _URL.sub(lambda m: m.group(1) + MARKER + m.group(3), text)
+    text = _BEARER.sub(lambda m: m.group(1) + MARKER, text)
     text = _ASSIGN.sub(lambda m: m.group(1) + (m.group(3) if _harmless(m.group(3)) else MARKER) + m.group(4), text)
     text = _CONN.sub(lambda m: m.group(1) + (m.group(2) if _harmless(m.group(2)) or m.group(2) == MARKER
                                              else MARKER), text)
