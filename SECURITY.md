@@ -1063,3 +1063,12 @@ Found by an internal review and fixed:
     creates its administrator, n8n and Uptime Kuma tell to create the first account right away; API tokens and
     read-only accounts cannot change Minecraft mods, plugins or modpacks, a custom image's published ports or kept
     folder, nor add a file; the logs shown and kept on a failed start hide the service's secrets and variables.
+  - **Restores without data loss**: `mas backup restore` writes every file next to its place and copies the
+    current ones aside before swapping any, and puts back what was swapped if a swap fails; it refuses while any
+    other process has the database open (Mas started by hand, a timeout of the service manager). A service or an
+    app that cannot be stopped is not restored (its container would keep writing the folder put aside), and a
+    restored service is recreated so that it mounts the restored folder. SQLite databases of PHP and static sites
+    are copied through SQLite's backup API (opened through their folder's descriptor, then checked to be the
+    file that was looked at: one swapped for a link to Mas's own database is copied as it is, never read through
+    SQLite). A hard link in a backup made through one of its own links is refused. `mas` is a reserved name for
+    apps and services: their backups would be named as Mas's own in the off-site copy.

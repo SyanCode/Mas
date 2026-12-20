@@ -312,3 +312,82 @@ def test_files_planted_in_the_output_folder_never_push_the_backups_out(cfg):
     assert all(p.exists() for p in [*real, last])
     names = [b["name"] for b in selfbackup.list_backups(out)]
     assert "mas-20990201-000000.tar.gz" not in names  # a link is not listed
+
+
+def test_a_restore_that_fails_halfway_changes_nothing(cfg, monkeypatch):
+    """A full disk while the key is written must not leave the backup's database with the current key."""
+    import shutil
+
+    config, db, tmp = cfg
+    archive = selfbackup.create(config, tmp / "out")
+    db.set_setting("hello", "changed")
+    (tmp / "secret.key").write_text("key-2")
+    real = shutil.copyfile
+
+    def full(src, dst, *a, **k):
+        if str(dst).endswith("secret.key.restoring"):
+            raise OSError(28, "No space left on device")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr(selfbackup.shutil, "copyfile", full)
+    with pytest.raises(selfbackup.SelfBackupError, match="nothing was changed"):
+        selfbackup.restore(config, archive)
+    assert Database(config.db_path).get_setting("hello") == "changed"
+    assert (tmp / "secret.key").read_text() == "key-2"
+    assert not list(tmp.glob("*.restoring"))
+
+    monkeypatch.setattr(selfbackup.shutil, "copyfile", real)
+    real_replace = selfbackup.os.replace
+
+    def refused(src, dst):
+        if str(dst) == config.secret_key_path and str(src).endswith(".restoring") and not refused.undoing:
+            refused.undoing = True
+            raise OSError(30, "Read-only file system")
+        return real_replace(src, dst)
+    refused.undoing = False
+    monkeypatch.setattr(selfbackup.os, "replace", refused)
+    with pytest.raises(selfbackup.SelfBackupError, match="undone"):
+        selfbackup.restore(config, archive)
+    assert Database(config.db_path).get_setting("hello") == "changed"  # the database swapped in is put back
+    assert (tmp / "secret.key").read_text() == "key-2"
+    assert not list(tmp.glob("*.restoring"))
+
+
+def test_the_cli_never_restores_under_a_mas_that_has_the_database_open(tmp_path, monkeypatch):
+    import server
+    from typer.testing import CliRunner
+
+    from mas.cli import app
+
+    monkeypatch.setattr(selfbackup, "CONFIG_PATH", str(tmp_path / "no-config.toml"))
+    fixture = server.build(tmp_path / "srv")
+    db_path = tmp_path / "mas.db"
+    Database(db_path).set_setting("hello", "world")
+    base = ["--fixture", str(fixture), "--db", str(db_path)]
+    run = CliRunner()
+    assert run.invoke(app, [*base, "backup", "create", "-o", str(tmp_path / "out")]).exit_code == 0
+    (archive,) = (tmp_path / "out").glob("mas-*.tar.gz")
+    Database(db_path).set_setting("hello", "changed")
+    monkeypatch.setattr(selfbackup, "holders", lambda path: [4242])  # Mas started by hand, no service manager
+    out = run.invoke(app, [*base, "backup", "restore", str(archive), "--yes"])
+    assert out.exit_code != 0 and "4242" in out.output
+    assert Database(db_path).get_setting("hello") == "changed"
+
+
+def test_holders_finds_another_process_with_the_file_open(tmp_path):
+    import subprocess
+    import sys
+    import time
+
+    path = tmp_path / "x.db"
+    path.write_text("")
+    proc = subprocess.Popen([sys.executable, "-c", f"f = open({str(path)!r}); import time; time.sleep(30)"])
+    try:
+        for _ in range(50):
+            if proc.pid in selfbackup.holders(str(path)):
+                break
+            time.sleep(0.1)
+        assert proc.pid in selfbackup.holders(str(path))
+    finally:
+        proc.kill()
+        proc.wait()
+    assert selfbackup.holders(str(tmp_path / "nothing")) == []

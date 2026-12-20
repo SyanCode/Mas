@@ -68,7 +68,7 @@ def test_restore_keeps_the_current_data_aside(env):
     out = backups.restore("mc", name)
     assert host.read_text("/srv/mas/stacks/mc/data/world/level.dat") == "day 1"
     assert host.read_text("/srv/mas/stacks/mc/data.before-restore/world/level.dat") == "day 2, griefed"
-    assert calls == [["stop"], ["up", "-d"]] and "data.before-restore" in out
+    assert calls == [["stop"], ["up", "-d", "--force-recreate"]] and "data.before-restore" in out
 
     # a second restore never deletes the first copy: it is renamed with its date
     host.write_text("/srv/mas/stacks/mc/data/world/level.dat", "day 3")
@@ -281,3 +281,21 @@ def test_a_restore_reads_the_archive_whole_before_stopping_anything(env, tmp_pat
         backups.restore("mc", evil.name)
     assert calls == [] and not (target / "planted").exists()  # never stopped, nothing written
     assert host.read_text("/srv/mas/stacks/mc/data/world/level.dat") == "day 1"
+
+
+def test_a_service_that_does_not_stop_is_not_restored(env):
+    from mas.stacks import StackError
+
+    client, host, db, backups, calls, state, h = env
+    name = backups.backup("mc")
+    host.write_text("/srv/mas/stacks/mc/data/world/level.dat", "day 2")
+
+    def compose(a, args, rlog=None, timeout=900):
+        if args == ["stop"]:
+            raise StackError("docker is not answering")
+        return ""
+    backups.stacks.compose = compose
+    with pytest.raises(BackupError, match="could not be stopped: nothing was changed"):
+        backups.restore("mc", name)
+    assert host.read_text("/srv/mas/stacks/mc/data/world/level.dat") == "day 2"
+    assert not host.exists("/srv/mas/stacks/mc/data.before-restore")

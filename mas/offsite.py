@@ -379,7 +379,10 @@ class Offsite:
         self.db.set_setting(FAILED, "")
         from mas.selfbackup import NAME_RE
         from mas.stack_backups import NAME_RE as STACK_RE
-        if NAME_RE.match(archive.name):
+        # By its folder, not its name alone: a service or app called "mas" has backups named as Mas's own.
+        held = archive.resolve().parent
+        of_a_service = held.parent.name in ("stacks", "apps") and held.parent.parent.name == "backups"
+        if NAME_RE.match(archive.name) and not of_a_service:
             self.db.set_setting(LAST, key)
             self.db.set_setting(LAST + ":size", str(archive.stat().st_size))
         elif STACK_RE.match(archive.name):

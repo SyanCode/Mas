@@ -554,3 +554,29 @@ def test_every_address_of_the_endpoint_is_checked_and_again_when_connecting(tmp_
     with pytest.raises(OSError, match="this server or a link-local address"):
         conn.request("PUT", "/bucket/x", body=b"signed")
     server.close()
+
+
+def test_a_service_called_mas_is_never_taken_for_mas_itself(tmp_path):
+    import json
+
+    from mas.deploy import DeployError, validate_app
+    from mas.stacks import StackError
+
+    client, db, sent, h = setup(tmp_path)
+    client.put("/api/self-backup/remote", headers=h, json=BODY)
+    offsite = client.app.state.offsite
+    own = tmp_path / "mas-20261114-030000.tar.gz"
+    own.write_bytes(b"mas")
+    offsite.upload(own)
+    folder = tmp_path / "backups" / "stacks" / "mas"
+    folder.mkdir(parents=True)
+    theirs = folder / "mas-20261115-030000.tar.gz"
+    theirs.write_bytes(b"service")
+    offsite.upload(theirs)
+    assert db.get_setting("selfbackup:remote:last").endswith("mas-20261114-030000.tar.gz.enc")
+    assert json.loads(db.get_setting("selfbackup:remote:copies"))["mas"]["key"].endswith("mas-20261115-030000.tar.gz.enc")
+    # and no new one can be called so
+    with pytest.raises(DeployError, match="reserved"):
+        validate_app("mas", "acme/web", "main", None, "node")
+    with pytest.raises(StackError, match="reserved"):
+        client.app.state.stacks.create("custom", "mas", {"image": "nginx:alpine"}, {}, None, "admin")

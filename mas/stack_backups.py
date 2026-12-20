@@ -129,6 +129,9 @@ class StackBackups:
                         target = PurePosixPath(member.linkname).parts
                         if not target or target[0] != "data" or ".." in target or member.linkname.startswith("/"):
                             raise BackupError(f"hard link outside the backup {member.name[:200]!r}")
+                        if any(target[:i] in links for i in range(1, len(target))):
+                            # data/l -> /etc then data/x hard-linked to data/l/shadow: tar would link the host's file
+                            raise BackupError(f"hard link through a link {member.name[:200]!r}")
                     if (member.ischr() or member.isblk()) and not self.allow_devices:
                         raise BackupError(f"device file {member.name[:200]!r}")
                     if member.issym() or member.islnk():
@@ -228,10 +231,12 @@ class StackBackups:
         folder = self.stacks.dir(app_id)
         data, aside = f"{folder}/data", f"{folder}/data.before-restore"
         with self._locks.setdefault(app_id, threading.Lock()):
+            # A container left running keeps writing the folder put aside (its mount follows the folder, not
+            # the path), and what it writes after the "restore" would be lost at its next start: never go on.
             try:
                 self.stacks.compose(app, ["stop"], timeout=600)
             except StackError as exc:
-                log.info("stopping %s before the restore: %s", app_id, exc)
+                raise BackupError(f"the service could not be stopped: nothing was changed ({exc})"[:500]) from None
             if self.host.exists(aside) or self.host.is_symlink(aside):
                 # an earlier restore's copy is kept under its own date, never deleted here
                 stamp = datetime.fromtimestamp(self.host.real(aside).lstat().st_mtime).strftime("%Y%m%d-%H%M%S")
@@ -252,7 +257,7 @@ class StackBackups:
                 self.stacks.compose(app, ["up", "-d"], timeout=600)
                 raise
             self.host.real(data).chmod(0o755)
-            self.stacks.compose(app, ["up", "-d"], timeout=600)
+            self.stacks.compose(app, ["up", "-d", "--force-recreate"], timeout=600)  # mounts the restored folder
             return f"restored {name}; the previous data is in {aside}"
 
     # -- in the background (dashboard) ---------------------------------------------------

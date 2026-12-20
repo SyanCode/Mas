@@ -1149,9 +1149,11 @@ class StackManager:
             raise StackError(f"unknown service {template_id!r}")
         if not ID_RE.fullmatch(app_id):
             raise StackError("name: 2-24 characters, lowercase letters, digits and -, starting with a letter")
+        from mas.deploy import RESERVED_APP_IDS, set_aside
+        if app_id in RESERVED_APP_IDS:
+            raise StackError(f"the name {app_id} is reserved by Mas")
         if self.db.get_app(app_id):
             raise StackError(f"{app_id} already exists")
-        from mas.deploy import set_aside
         set_aside(self.host, self.dir(app_id))  # left by a service removed before Mas set them aside: never reused
         domain = (domain or "").strip().lower() or None
         if domain and not DOMAIN_RE.fullmatch(domain):

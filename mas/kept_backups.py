@@ -5,7 +5,9 @@ A deployed app's kept folders live in ``<apps_dir>/<id>/shared/`` (mas.deploy, "
 backups of the ready-made services, so the read-back check, the rotation and the remote copy are theirs.
 
 The app keeps running during the copy, unless a SQLite database is among its files: a database copied while it is
-written may not open again, so the app is stopped for the copy then started (a few seconds, at night).
+written may not open again, so the app is stopped for the copy then started (a few seconds, at night). PHP and
+static apps are not stopped (one PHP-FPM serves every site): each database is copied through SQLite's backup API,
+which reads it whole under its lock, its write-ahead log included.
 Restoring stops the app, puts the current folder aside in ``shared.before-restore`` (an older copy there is
 renamed with its date, never deleted), unpacks the backup, gives the files back to the app's user and starts it.
 """
@@ -14,7 +16,9 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import stat
+import tempfile
 import tarfile
 import threading
 from datetime import datetime
@@ -29,6 +33,11 @@ log = logging.getLogger(__name__)
 CHECKS = "kept_backup:checks"
 SQLITE_MAGIC = b"SQLite format 3\x00"
 SCAN_LIMIT = 20000  # files looked at for a database before the copy
+
+
+def _uri(name: str) -> str:
+    from urllib.parse import quote
+    return quote(name, safe="")
 
 
 class KeptBackups(StackBackups):
@@ -111,11 +120,59 @@ class KeptBackups(StackBackups):
             return []  # nginx serves it: nothing writes but PHP, whose pool needs no stop for files
         return [u for u, _ in app_instances(app) if self.host.exists(unit_file(u, self.host.init_system))]
 
-    def _control(self, units: list[str], op: str) -> None:
+    def _control(self, units: list[str], op: str) -> list[str]:
+        """The units that did not do it."""
+        failed = []
         for unit in units:
             res = self.host.run(["systemctl", op, unit], timeout=120)
             if res is None or not res.ok:
+                failed.append(unit)
                 log.warning("%s %s around a backup: %s", op, unit, (res.stderr if res else "missing").strip()[-300:])
+        return failed
+
+    @staticmethod
+    def _sqlite_snapshot(fh, dir_fd: int, name: str, folder: Path) -> Path | None:
+        """A consistent copy of the SQLite database open as ``fh`` (SQLite's backup API, write-ahead log included),
+        in a private file of ``folder``, or None (then the file is copied as it is). The database is opened through
+        its folder's descriptor, then the file SQLite opened is checked to be this very one: one swapped for a link
+        to another database (Mas's own) in between is refused."""
+        want = os.fstat(fh.fileno())
+        fds = "/proc/self/fd"
+        if not os.path.isdir(fds):
+            return None
+
+        def open_files() -> dict[str, tuple[int, int]]:
+            found = {}
+            for entry in os.listdir(fds):
+                try:
+                    st = os.stat(f"{fds}/{entry}")
+                except OSError:
+                    continue  # the listing's own descriptor, closed since
+                found[entry] = (st.st_dev, st.st_ino)
+            return found
+        before = open_files()
+        fd, tmp = tempfile.mkstemp(prefix=".sqlite-", dir=folder)
+        os.close(fd)
+        src = dst = None
+        try:
+            src = sqlite3.connect(f"file:{fds}/{dir_fd}/{_uri(name)}?mode=ro", uri=True, timeout=30)
+            src.execute("PRAGMA schema_version").fetchone()  # opens the file, kept open by the connection
+            opened = [ident for entry, ident in open_files().items() if before.get(entry) != ident]
+            if (want.st_dev, want.st_ino) not in opened:
+                raise sqlite3.DatabaseError("not the file that was checked")
+            dst = sqlite3.connect(tmp)
+            src.backup(dst)
+            dst.close()
+            dst = None
+            return Path(tmp)
+        except (sqlite3.Error, OSError) as exc:
+            log.info("SQLite copy of %s: %s, copied as it is", name, exc)
+            Path(tmp).unlink(missing_ok=True)
+            return None
+        finally:
+            for conn in (dst, src):
+                if conn is not None:
+                    conn.close()
 
     def _pack(self, source: Path, partial: Path, owner: int | None = None) -> None:
         """tar.gz of source as data/: folders, regular files and links (kept as links), owners by number. Read
@@ -126,11 +183,14 @@ class KeptBackups(StackBackups):
             t.type, t.mode, t.uid, t.gid = kind, stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid
             t.mtime, t.uname, t.gname = int(st.st_mtime), "", ""
             return t
+        snapped: set[str] = set()  # databases copied through SQLite: their -wal, -shm and -journal are in the copy
         try:
             with tarfile.open(partial, "w:gz", compresslevel=6, format=tarfile.PAX_FORMAT) as tar:
                 tar.addfile(info("data", os.lstat(source), tarfile.DIRTYPE))
                 for rel, st, dir_fd, name in self._walk(source):
                     arc = f"data/{rel}"
+                    if rel.endswith(("-wal", "-shm", "-journal")) and rel.rsplit("-", 1)[0] in snapped:
+                        continue
                     if stat.S_ISDIR(st.st_mode):
                         tar.addfile(info(arc, st, tarfile.DIRTYPE))
                     elif stat.S_ISLNK(st.st_mode):
@@ -149,6 +209,19 @@ class KeptBackups(StackBackups):
                         with fh:
                             st = os.fstat(fh.fileno())  # what is read: this very file
                             t = info(arc, st, tarfile.REGTYPE)
+                            snap = None
+                            if fh.read(16) == SQLITE_MAGIC:
+                                snap = self._sqlite_snapshot(fh, dir_fd, name, partial.parent)
+                            fh.seek(0)
+                            if snap is not None:
+                                try:
+                                    with open(snap, "rb") as copy:
+                                        t.size = os.fstat(copy.fileno()).st_size
+                                        tar.addfile(t, copy)
+                                finally:
+                                    snap.unlink(missing_ok=True)
+                                snapped.add(rel)
+                                continue
                             t.size = st.st_size
                             tar.addfile(t, fh)
         except (OSError, tarfile.TarError) as exc:
@@ -174,7 +247,8 @@ class KeptBackups(StackBackups):
             ids = self.host.user_ids(app_user(app_id))
             owner = ids[0] if ids else None
             try:
-                self._control(stopped, "stop")
+                if self._control(stopped, "stop"):
+                    raise BackupError("the app could not be stopped for the copy of its database: nothing was copied")
                 try:
                     self._pack(source, partial, owner)
                 except BackupError:
@@ -213,7 +287,10 @@ class KeptBackups(StackBackups):
             except BackupError:
                 self.host.remove(work)
                 raise
-            self._control(units, "stop")
+            if self._control(units, "stop"):
+                self._control(units, "start")
+                self.host.remove(work)
+                raise BackupError("the app could not be stopped: nothing was changed")
             try:
                 if self.host.exists(aside) or self.host.is_symlink(aside):
                     stamp = datetime.fromtimestamp(self.host.real(aside).lstat().st_mtime).strftime("%Y%m%d-%H%M%S")

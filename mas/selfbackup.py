@@ -268,31 +268,35 @@ def keep_paths(restored: str, current: str) -> str:
     return _dump_toml(new)
 
 
+def holders(path: str) -> list[int]:
+    """The other processes that have ``path`` open (Linux /proc; empty where it cannot be read)."""
+    target = os.path.realpath(path)
+    found = []
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit() and int(p) != os.getpid()]
+    except OSError:
+        return []
+    for pid in pids:
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                if os.readlink(f"/proc/{pid}/fd/{fd}") == target:
+                    found.append(int(pid))
+                    break
+        except OSError:
+            continue
+    return found
+
+
 def restore(config: Config, archive: str | Path) -> list[str]:
-    """Put the database and files of a backup back. Returns what was restored."""
-    done: list[str] = []
+    """Put the database and files of a backup back. Returns what was restored.
+
+    In two steps, so that a full disk or a read-only folder never leaves a restored database with the current key:
+    every file is first written next to its destination (``<file>.restoring``) and every current one copied aside
+    (``<file>.before-restore``); only then are they all swapped in. If a swap fails, the ones already swapped are
+    put back."""
     with tempfile.TemporaryDirectory(prefix="mas-restore-") as tmp:
         _read_archive(Path(archive), tmp)
-
-        def place(src: str, dest: str, mode: int) -> None:
-            dest_path = Path(dest)
-            dest_path.parent.mkdir(parents=True, exist_ok=True)
-            if dest_path.exists():
-                aside = Path(f"{dest}.before-restore")
-                if aside.exists() or aside.is_symlink():  # an earlier restore's copy: kept under its own date
-                    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(aside.lstat().st_mtime))
-                    older, n = Path(f"{aside}-{stamp}"), 1
-                    while older.exists() or older.is_symlink():
-                        older, n = Path(f"{aside}-{stamp}-{n}"), n + 1
-                    os.replace(aside, older)
-                shutil.copy2(dest_path, aside)
-            staged = f"{dest}.restoring"
-            shutil.copyfile(src, staged)
-            os.chmod(staged, mode)
-            os.replace(staged, dest)
-            done.append(dest)
-
-        place(os.path.join(tmp, "mas.db"), config.db_path, 0o600)
+        plan: list[tuple[str, str]] = [(os.path.join(tmp, "mas.db"), config.db_path)]
         for name, dest in _files(config).items():
             src = os.path.join(tmp, "files", name)
             if os.path.isfile(src):
@@ -300,7 +304,49 @@ def restore(config: Config, archive: str | Path) -> list[str]:
                     current = Path(dest).read_text(encoding="utf-8") if Path(dest).is_file() else ""
                     text = Path(src).read_text(encoding="utf-8", errors="replace")
                     Path(src).write_text(keep_paths(text, current), encoding="utf-8")
-                place(src, dest, 0o600)
+                plan.append((src, dest))
+        staged: list[str] = []
+        asides: dict[str, str] = {}
+        try:
+            for src, dest in plan:  # 1. everything written, nothing replaced
+                dest_path = Path(dest)
+                dest_path.parent.mkdir(parents=True, exist_ok=True)
+                if dest_path.exists():
+                    aside = Path(f"{dest}.before-restore")
+                    if aside.exists() or aside.is_symlink():  # an earlier restore's copy: kept under its own date
+                        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(aside.lstat().st_mtime))
+                        older, n = Path(f"{aside}-{stamp}"), 1
+                        while older.exists() or older.is_symlink():
+                            older, n = Path(f"{aside}-{stamp}-{n}"), n + 1
+                        os.replace(aside, older)
+                    shutil.copy2(dest_path, aside)
+                    asides[dest] = str(aside)
+                stage = f"{dest}.restoring"
+                staged.append(stage)
+                shutil.copyfile(src, stage)
+                os.chmod(stage, 0o600)
+                with open(stage, "rb") as fh:
+                    os.fsync(fh.fileno())
+        except OSError as exc:
+            for stage in staged:
+                Path(stage).unlink(missing_ok=True)
+            raise SelfBackupError(f"nothing was changed: {exc.strerror or exc} ({getattr(exc, 'filename', '') or ''})") from None
+        done: list[str] = []
+        try:
+            for _, dest in plan:  # 2. swapped in
+                os.replace(f"{dest}.restoring", dest)
+                done.append(dest)
+        except OSError as exc:
+            for dest in done:
+                if dest in asides:
+                    shutil.copyfile(asides[dest], f"{dest}.restoring")
+                    os.chmod(f"{dest}.restoring", 0o600)
+                    os.replace(f"{dest}.restoring", dest)
+                else:  # there was none before
+                    Path(dest).unlink(missing_ok=True)
+            for _, dest in plan:
+                Path(f"{dest}.restoring").unlink(missing_ok=True)
+            raise SelfBackupError(f"the restore failed and was undone: {exc.strerror or exc}") from None
         for suffix in ("-wal", "-shm"):  # leftovers of the replaced database
             Path(config.db_path + suffix).unlink(missing_ok=True)
     return done

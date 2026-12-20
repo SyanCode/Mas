@@ -1675,6 +1675,7 @@ def _restore(env: "Env", archive: Path, yes: bool, force: bool = False, named: s
         typer.confirm("Replace the current database, keys and configuration?", abort=True)
     # A running Mas keeps the old database open: its journal files (-wal) written after the swap would be applied
     # to the restored database at the next start. Stop it first, start it again after.
+    # (systemctl is rc-service on OpenRC: Host.run translates it.)
     state = env.host.run(["systemctl", "is-active", "mas"])
     running = state is not None and state.returncode == 0
     if running:
@@ -1682,6 +1683,14 @@ def _restore(env: "Env", archive: Path, yes: bool, force: bool = False, named: s
         stopped = env.host.run(["systemctl", "stop", "mas"], timeout=60)
         if stopped is None or stopped.returncode != 0:
             fail("Mas could not be stopped: nothing was changed. Stop it, then restore again.")
+    # Whatever the service manager says (none, a timeout, Mas started by hand): a process that still has the
+    # database open would keep writing to the replaced file, and lose it all at its next start.
+    busy = selfbackup.holders(env.config.db_path)
+    if busy:
+        if running:
+            env.host.run(["systemctl", "start", "mas"], timeout=60)
+        fail(f"the database is still open (process {', '.join(map(str, busy[:5]))}): nothing was changed. "
+             "Stop Mas, then restore again.")
     try:
         done = selfbackup.restore(env.config, archive)
     except selfbackup.SelfBackupError as exc:

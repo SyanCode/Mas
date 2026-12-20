@@ -72,6 +72,8 @@ CERT_HOLD_SECONDS = 3600
 CERT_FINAL_RE = re.compile(r"forbidden by policy|rateLimited|too many (?:failed authorizations|certificates|new orders|"
                            r"registrations)[^.]*|blocklist|rejectedIdentifier", re.I)
 RESERVED_APP_IDS = frozenset({"supabase",  # its nginx site is mas-app-supabase.conf, as an app's would be
+                              # its backups would be named mas-<date>.tar.gz, as Mas's own are (off-site copy)
+                              "mas",
                               # fixed routes under /api/apps/: a token limited to an app of that name would reach them
                               "freeze", "deploy-all", "adopt"})
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")

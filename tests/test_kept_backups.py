@@ -262,3 +262,95 @@ def test_a_failed_night_is_on_the_health_page_until_one_succeeds(tmp_path):
     db.set_setting("kept_backup:web", None)
     assert backups.auto_backup(NIGHT)
     assert not any("kept folders of web failed" in c.title for c in check_backups(db, directory=str(tmp_path / "none")))
+
+
+def test_a_php_sites_sqlite_database_is_copied_whole_while_it_runs(tmp_path):
+    """PHP is not stopped: the database comes through SQLite's backup API, its write-ahead log included."""
+    import sqlite3
+
+    host, db, backups, ran = make(tmp_path, app_type="php", database=False)
+    path = host.real("/srv/mas/apps/web/shared/data/site.db")
+    live = sqlite3.connect(path)
+    live.execute("PRAGMA journal_mode=WAL")
+    live.execute("PRAGMA wal_autocheckpoint=0")
+    live.execute("CREATE TABLE t (v TEXT)")
+    live.executemany("INSERT INTO t VALUES (?)", [(str(i),) for i in range(500)])
+    live.commit()  # in the -wal file only: a plain copy of site.db would have no table at all
+    assert host.real("/srv/mas/apps/web/shared/data/site.db-wal").stat().st_size > 0
+    name = backups.backup("web")
+    assert not any(a[:2] == ["systemctl", "stop"] for a in ran)
+    inside = names(backups.dir("web") / name)
+    assert "data/data/site.db" in inside and not [n for n in inside if n.endswith(("-wal", "-shm"))]
+    out = tmp_path / "out"
+    with tarfile.open(backups.dir("web") / name) as tar:
+        tar.extract("data/data/site.db", out, filter="data") if hasattr(tarfile, "data_filter") else \
+            tar.extract("data/data/site.db", out)
+    copy = sqlite3.connect(out / "data/data/site.db")
+    assert copy.execute("SELECT count(*) FROM t").fetchone()[0] == 500
+    assert copy.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    live.close()
+    assert not list(backups.dir("web").glob(".sqlite-*"))
+
+
+def test_a_database_swapped_for_a_link_to_another_is_not_read_through_sqlite(tmp_path):
+    import os
+    import sqlite3
+
+    secret = tmp_path / "secret.db"
+    sqlite3.connect(secret).execute("CREATE TABLE secret (v)").connection.commit()
+    folder = tmp_path / "kept"
+    folder.mkdir()
+    sqlite3.connect(folder / "app.db").execute("CREATE TABLE t (v)").connection.commit()
+    dir_fd = os.open(folder, os.O_RDONLY)
+    try:
+        with open(folder / "app.db", "rb") as fh:  # the file checked...
+            (folder / "app.db").unlink()
+            (folder / "app.db").symlink_to(secret)  # ...then swapped by the app
+            assert KeptBackups._sqlite_snapshot(fh, dir_fd, "app.db", tmp_path) is None
+        with open(secret, "rb") as fh:
+            snap = KeptBackups._sqlite_snapshot(fh, dir_fd, "app.db", tmp_path)  # same file: copied
+            assert snap is not None and snap.stat().st_size > 0
+    finally:
+        os.close(dir_fd)
+
+
+def test_an_app_that_does_not_stop_is_neither_copied_nor_restored(tmp_path):
+    import pytest
+
+    from mas.host import CommandResult
+    from mas.stack_backups import BackupError
+
+    host, db, backups, ran = make(tmp_path)
+    name = backups.backup("web")
+    real_run = host.run
+
+    def run(argv, timeout=None):
+        if argv[:2] == ["systemctl", "stop"]:
+            ran.append(list(argv))
+            return CommandResult(1, "", "stuck")
+        return real_run(argv, timeout)
+    host.run = run
+    with pytest.raises(BackupError, match="could not be stopped"):
+        backups.backup("web")
+    assert ["systemctl", "start", "mas-app-web.service"] == ran[-1]  # started again all the same
+    host.write_text("/srv/mas/apps/web/shared/public/uploads/logo.png", "current")
+    with pytest.raises(BackupError, match="nothing was changed"):
+        backups.restore("web", name)
+    assert host.read_text("/srv/mas/apps/web/shared/public/uploads/logo.png") == "current"
+    assert not host.exists("/srv/mas/apps/web/shared.before-restore")
+    assert not any(p.name.startswith(".restore-") for p in host.real("/srv/mas/apps/web").iterdir())
+
+
+def test_a_hard_link_made_through_a_link_of_the_archive_is_refused(tmp_path):
+    _host, _db, backups, _ran = make(tmp_path, database=False)
+    folder = backups.dir("web")
+    folder.mkdir(parents=True)
+    bad = folder / "web-20261203-030000.tar.gz"
+    with tarfile.open(bad, "w:gz") as tar:
+        for name, kind, target in (("data", tarfile.DIRTYPE, ""), ("data/l", tarfile.SYMTYPE, "/etc"),
+                                   ("data/x", tarfile.LNKTYPE, "data/l/shadow")):
+            info = tarfile.TarInfo(name)
+            info.type, info.linkname = kind, target
+            tar.addfile(info)
+    check = backups.verify("web", bad.name)
+    assert not check["ok"] and "through a link" in check["error"]
