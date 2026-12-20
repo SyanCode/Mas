@@ -76,6 +76,8 @@ def test_os_release_families():
     assert family_of(parse_os_release("ID=rocky\nID_LIKE=\"rhel centos fedora\"")) == "rhel"
     assert family_of(parse_os_release("ID=linuxmint\nID_LIKE=ubuntu")) == "debian"
     assert family_of(parse_os_release("ID=nixos")) == "other"
+    chimera = parse_os_release("NAME=\"Chimera\"\nID=\"chimera\"\nPRETTY_NAME=\"Chimera Linux\"")
+    assert family_of(chimera) == "chimera"  # dinit, apk 3
 
 
 def _alpine(tmp_path, podman=True):

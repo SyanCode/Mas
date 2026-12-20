@@ -1187,3 +1187,7 @@ Found by an internal review and fixed:
     not load its boot service with a link to a missing service.
   - **Leftovers of a killed app**: before an app starts again on runit or dinit, the processes left in its previous
     process group are killed, only those running as the app's own user (`pkill -g <group> -u <user>`).
+  - **Logs rotated by Mas**: where logrotate does not cover them, Mas rotates the logs of nginx and its own. On some
+    systems the nginx user owns `/var/log/nginx`: a link there is moved or removed as a link, never followed, and
+    only regular files are read (opened without following links) to be compressed or copied.
+  - **No build in /tmp**: the dashboard is built by `mas_build` in a folder next to the source, not in `/tmp`.

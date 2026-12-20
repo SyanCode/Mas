@@ -46,7 +46,7 @@ from mas import csp as csp_mod
 from mas.compliance import Compliance
 from mas import profile as profile_mod
 from mas.autopilot import Autopilot
-from mas import renewal, selfbackup
+from mas import logrotation, renewal, selfbackup
 from mas.envcrypt import EnvError
 from mas.offsite import Offsite, OffsiteError
 from mas import webauthn
@@ -363,6 +363,10 @@ def create_app(
                 await asyncio.to_thread(renewal.tick, db, host)
             except Exception:
                 log.exception("certificate renewal failed")
+            try:  # the logs of nginx rotated once a day where logrotate does not do it (mas.logrotation)
+                await asyncio.to_thread(logrotation.tick, db, host)
+            except Exception:
+                log.exception("log rotation failed")
             try:  # Mas's own backup, once a night
                 made = await asyncio.to_thread(selfbackup.nightly, db, config)
                 if made:

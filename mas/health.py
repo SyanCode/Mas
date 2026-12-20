@@ -1581,14 +1581,13 @@ def check_logrotate(host: Host) -> list[Check]:
     if not host.is_dir("/var/log/nginx") or in_container(host):
         return []
     title = "The logs of nginx are never rotated"
-    if not any(host.exists(b) for b in LOGROTATE_BINS):
-        return [Check("warning", "platform", title, "logrotate is not installed: the logs of nginx grow until the "
-                      "disk is full.", "install the logrotate package (apt, dnf, pacman, zypper or apk)")]
-    rules = [f for f in host.glob("/etc/logrotate.d/*") if "/var/log/nginx" in (host.read_text(f, 65536) or "")]
-    if not rules and "/var/log/nginx" not in (host.read_text("/etc/logrotate.conf") or ""):
-        return [Check("warning", "platform", title, "No logrotate rule names /var/log/nginx (the nginx package of "
-                      "this system ships none).", "add /etc/logrotate.d/nginx: /var/log/nginx/*.log { daily rotate 14 "
-                      "compress delaycompress missingok notifempty sharedscripts postrotate nginx -s reopen endscript }")]
+    from mas.logrotation import logrotate_covers_nginx
+    if not logrotate_covers_nginx(host):  # Mas rotates them itself, once a day (mas.logrotation)
+        return [Check("info", "platform", "Mas rotates the logs of nginx",
+                      "No logrotate rule covers /var/log/nginx" + ("" if any(host.exists(b) for b in LOGROTATE_BINS)
+                                                                    else " (logrotate is not installed)")
+                      + ": once a day Mas renames each log to .1, compresses the older ones and keeps 14 days.",
+                      "Nothing to do. To leave it to logrotate: add /etc/logrotate.d/nginx")]
     init = detect_init(host)
     if host.exists("/etc/cron.daily/logrotate"):
         return []  # cron runs it (where cron runs: every distribution starts it)

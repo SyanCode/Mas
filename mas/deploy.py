@@ -1345,6 +1345,8 @@ class Deployer:
             link = f"{DINIT_D}/boot.d/{PurePosixPath(path).name}"
             if self.host.is_symlink(link):
                 self.host.remove(link)
+            # a stopped service stays loaded in dinit (dinitctl list) after its file is gone: forgotten too
+            self.host.run(["dinitctl", "--quiet", "unload", PurePosixPath(path).name], timeout=60)
 
     def _can_supervise(self) -> bool:
         init = self.host.init_system

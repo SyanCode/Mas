@@ -620,9 +620,11 @@ def test_the_logs_of_nginx_rotate_every_day(env):
     client, host, db, h = env
     host.makedirs("/var/log/nginx")
     host.remove("/usr/sbin/logrotate")
-    assert [c.title for c in check_logrotate(host)] == ["The logs of nginx are never rotated"]  # not installed
+    # no logrotate, or none for nginx: Mas rotates the logs itself (mas.logrotation)
+    assert [(c.level, c.title) for c in check_logrotate(host)] == [("info", "Mas rotates the logs of nginx")]
+    assert "not installed" in check_logrotate(host)[0].detail
     host.write_text("/usr/sbin/logrotate", "")
-    assert "No logrotate rule" in check_logrotate(host)[0].detail
+    assert "No logrotate rule" in check_logrotate(host)[0].detail and check_logrotate(host)[0].level == "info"
     host.write_text("/etc/logrotate.d/nginx", "/var/log/nginx/*.log {\n daily\n}\n")
     # Arch: logrotate.timer off
     host.write_text("/usr/lib/systemd/system/logrotate.timer", "[Timer]\n")
@@ -960,3 +962,65 @@ def test_growing_logs_are_never_read_through_a_link_or_a_fifo(tmp_path):
         assert host.read_tail(f"/logs/{name}", 1000) == b"" and host.read_from(f"/logs/{name}", 0, 1000) == b""
     (tmp_path / "logs" / "access.log").write_bytes(b"a\nb\nc\n")
     assert host.read_from("/logs/access.log", 2, 100) == b"b\nc\n" and host.read_tail("/logs/access.log", 4) == b"c\n"
+
+
+def test_mas_rotates_the_logs_of_nginx_where_logrotate_does_not(env, tmp_path):
+    import gzip
+    import os
+    from mas import logrotation
+    client, host, db, h = env
+    host.makedirs("/var/log/nginx")
+    host.remove("/usr/sbin/logrotate")
+    folder = host.real("/var/log/nginx")
+    (folder / "mas-app-shop.access.log").write_text("today\n")
+    (folder / "mas-app-shop.access.log.1").write_text("yesterday\n")
+    for n in range(2, 15):
+        (folder / f"mas-app-shop.access.log.{n}.gz").write_bytes(gzip.compress(f"day {n}\n".encode()))
+    (folder / "error.log").write_text("")  # empty: stays (notifempty)
+    secret = tmp_path / "secret"
+    secret.write_text("root only\n")
+    (folder / "evil.log").symlink_to(secret)  # a link planted by nginx's user: never read nor moved
+    (folder / "trap.log.1").symlink_to(secret)
+    (folder / "trap.log").write_text("x\n")
+    host._commands["nginx -s reopen"] = {"returncode": 0}
+
+    assert logrotation.tick(db, host, now=1_000_000) == ["mas-app-shop.access.log", "trap.log"]
+    assert ["nginx", "-s", "reopen"] in host.executed
+    assert not (folder / "mas-app-shop.access.log").exists()
+    assert (folder / "mas-app-shop.access.log.1").read_text() == "today\n"
+    assert gzip.decompress((folder / "mas-app-shop.access.log.2.gz").read_bytes()) == b"yesterday\n"
+    assert gzip.decompress((folder / "mas-app-shop.access.log.14.gz").read_bytes()) == b"day 13\n"  # day 14 dropped
+    assert not (folder / "mas-app-shop.access.log.15.gz").exists()
+    assert (folder / "error.log").exists() and os.path.islink(folder / "evil.log")
+    # the link was moved as a link, its target never copied nor removed
+    assert os.path.islink(folder / "trap.log.2") and secret.read_text() == "root only\n"
+    assert not (folder / "trap.log.2.gz").exists()
+    # sitestats reads the new layout, oldest first
+    from mas.config import Config
+    from mas.sitestats import access_logs
+    logs = access_logs(host, Config(), {"id": "shop", "mode": "managed"})
+    assert logs[0].endswith(".14.gz") and logs[-1].endswith(".access.log.1")
+
+    host.executed.clear()  # once a day
+    assert logrotation.tick(db, host, now=1_000_000 + 3600) is None and not host.executed
+
+    # without systemd: Mas's log and the apps' logs, held open by their processes, copied then emptied past 20 MB
+    host.makedirs("/var/log/mas")
+    big = host.real("/var/log/mas/mas-app-shop.log")
+    big.write_bytes(b"x" * 64)
+    host.real("/var/log/mas/mas-app-small.log").write_bytes(b"y")
+    with open(big, "ab") as held:  # the app's open file
+        assert logrotation.rotate_mas_logs(host, max_bytes=10) == ["/var/log/mas/mas-app-shop.log"]
+        held.write(b"after\n")
+    assert host.real("/var/log/mas/mas-app-shop.log.1").read_bytes() == b"x" * 64
+    assert big.read_bytes().lstrip(b"\0") == b"after\n"
+    assert not host.real("/var/log/mas/mas-app-small.log.1").exists()
+    assert logrotation.rotate_mas_logs(host, max_bytes=1) == ["/var/log/mas/mas-app-shop.log",
+                                                               "/var/log/mas/mas-app-small.log"]
+    assert host.real("/var/log/mas/mas-app-shop.log.2.gz").exists()
+    # logrotate with a rule for nginx: left to it
+    host.write_text("/usr/sbin/logrotate", "")
+    host.write_text("/etc/logrotate.d/nginx", "/var/log/nginx/*.log {\n daily\n}\n")
+    host.write_text("/etc/logrotate.d/mas", "/var/log/mas.log /var/log/mas/*.log {\n weekly\n}\n")
+    host.executed.clear()
+    assert logrotation.tick(db, host, now=1_000_000 + 2 * logrotation.EVERY) is None and not host.executed

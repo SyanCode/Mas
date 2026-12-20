@@ -1888,9 +1888,11 @@ def test_dinit_runs_apps_as_dinit_services(env):
     assert host.glob("/etc/mas/backups/dinit.d/mas-app-web.2.mas-bak-*")
     assert not [p for p in host.glob("/etc/dinit.d/*") + host.glob("/etc/mas/dinit/*") if "mas-bak" in p]
     assert host.glob("/etc/mas/backups/dinit/mas-app-web.2.run.mas-bak-*")
+    assert ["dinitctl", "--quiet", "unload", "mas-app-web.2"] in host.executed  # not left loaded, stopped
 
     deployer.remove_app("web")
     assert not host.exists("/etc/dinit.d/mas-app-web") and not host.exists("/etc/mas/dinit/mas-app-web.run")
+    assert ["dinitctl", "--quiet", "unload", "mas-app-web"] in host.executed
 
 
 def test_runit_without_chpst_refuses_an_app_process(env):

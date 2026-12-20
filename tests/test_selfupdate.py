@@ -213,6 +213,8 @@ def test_the_dashboard_is_built_by_nobody_in_a_copy(tmp_path, monkeypatch):
     selfupdate.build_web(tmp_path / "src", log=lambda *_: None)
     assert [r[0][:2] for r in runs] == [["setpriv", "--reuid=65534"]] * 2  # npm ci and the build, never as root
     assert all(r[1] != web and r[2]["HOME"] != os.environ.get("HOME") for r in runs)
+    assert all(Path(r[1]).parent.parent == tmp_path for r in runs)  # next to the source: /tmp may be noexec
+    assert not list(tmp_path.glob(".mas-web-*"))  # and gone after
     assert (web / "out" / "index.html").read_text() == "new" and not (web / "out" / "old.html").exists()
     assert (web / "out" / "index.html").stat().st_mode & 0o777 == 0o644  # never writable by others
     assert (web / "node_modules").exists()  # web/ itself untouched but for out/

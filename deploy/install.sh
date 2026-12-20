@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install or upgrade Mas (idempotent) on Debian/Ubuntu, Fedora, RHEL/Rocky/AlmaLinux 9+, Amazon Linux 2023, Arch, openSUSE
 # (systemd), Alpine (OpenRC; run `apk add bash` first), Gentoo (OpenRC or systemd), Devuan (sysvinit) or Void Linux
-# (runit; run `xbps-install -S bash` first on a minimal image) or Artix (runit, OpenRC or dinit), with nginx.
+# (runit; run `xbps-install -S bash` first on a minimal image), Artix (runit, OpenRC or dinit) or Chimera (dinit;
+# run `apk add bash` first), with nginx.
 #
 #   sudo ./deploy/install.sh                       # asks for the dashboard domain
 #   sudo ./deploy/install.sh --domain mas.example.com --email you@example.com
@@ -40,7 +41,7 @@ while [ $# -gt 0 ]; do
         --admin) ADMIN=${2:-}; shift 2 ;;
         --admin-password-file) ADMIN_PASSWORD_FILE=${2:-}; shift 2 ;;
         --no-nginx) WITH_NGINX=0; shift ;;
-        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
 done
@@ -132,9 +133,10 @@ for id in $ID ${ID_LIKE:-}; do
         alpine) FAMILY=alpine; break ;;
         gentoo) FAMILY=gentoo; break ;;
         void) FAMILY=void; break ;;
+        chimera) FAMILY=chimera; break ;;
     esac
 done
-[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Amazon Linux, Arch, openSUSE, Alpine, Gentoo or Void)"
+[ -n "$FAMILY" ] || die "unsupported distribution: ${PRETTY_NAME:-$ID} (Debian/Ubuntu, Fedora, RHEL/Rocky/Alma, Amazon Linux, Arch, openSUSE, Alpine, Gentoo, Void or Chimera)"
 log "Distribution: ${PRETTY_NAME:-$ID} ($FAMILY, $INIT)"
 [ "$INIT" = systemd ] || warn "$INIT: every feature works, but apps (and Mas) run without systemd's sandbox \
 (see 'mas platform')"
@@ -218,7 +220,22 @@ case "$FAMILY" in
         # iproute2 gives `ss` (Mas reads /proc/net without it), procps `pgrep`, tar a GNU tar for the copy below.
         # shellcheck disable=SC2086
         apk add --quiet --no-progress python3 git certbot certbot-nginx iproute2 procps tar shadow runuser setpriv logrotate $NEED >/dev/null ;;
+    chimera)
+        # apk 3 and a BSD userland: iproute2 gives `ss`, procps `pgrep`, util-linux-runuser `runuser` and `setpriv`,
+        # shadow `useradd`, libarchive-progs `tar`, gsed the GNU sed this script uses, libgcc-chimera the libgcc_s that
+        # the compiler of Next.js (SWC) needs. The service of nginx comes in a package of its own (nginx-dinit).
+        # No logrotate here, so no cron for it either: Mas rotates the logs itself (mas.logrotation).
+        CHIMERA_PKGS="python git certbot certbot-nginx iproute2 procps util-linux-runuser shadow libarchive-progs gsed libgcc-chimera curl"
+        command -v npm >/dev/null || CHIMERA_PKGS="$CHIMERA_PKGS nodejs"
+        command -v nginx >/dev/null || CHIMERA_PKGS="$CHIMERA_PKGS nginx nginx-dinit"
+        # shellcheck disable=SC2086
+        apk add --quiet --no-progress $CHIMERA_PKGS >/dev/null \
+            || die "apk add failed: run it by hand to see why (apk add $CHIMERA_PKGS)" ;;
 esac
+# BSD sed (Chimera) takes `sed -i` differently: the GNU one where it is there under another name.
+if ! sed --version >/dev/null 2>&1 && command -v gsed >/dev/null; then
+    sed() { gsed "$@"; }
+fi
 # -- Node.js 20+ (the dashboard's Next.js and most apps need it) ----------------------------------------
 # Node 20 at least: the dashboard's CSS (Tailwind's native module) needs it, and Node 18 is out of support.
 # RHEL 9 and its rebuilds ship Node 16 by default, Amazon Linux 2023, Ubuntu 24.04 and Debian 12 Node 18, Ubuntu
@@ -343,8 +360,8 @@ elif [ "$INIT" = sysvinit ] && ! svc active cron; then
     command -v cron >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cron >/dev/null \
         || warn "cron could not be installed"
     svc enable cron || warn "cron could not be started: the logs will not be rotated"
-elif { [ "$INIT" = runit ] || [ "$INIT" = dinit ] || { [ "$INIT" = openrc ] && [ "$FAMILY" = arch ]; }; } \
-        && ! svc active cronie; then
+elif { [ "$INIT" = runit ] || { [ "$INIT" = dinit ] && [ "$FAMILY" = arch ]; } \
+        || { [ "$INIT" = openrc ] && [ "$FAMILY" = arch ]; }; } && ! svc active cronie; then
     log "Starting cronie (it runs logrotate every day)"
     svc enable cronie || warn "cronie could not be started: the logs will not be rotated"
 elif [ -x /etc/periodic/daily/logrotate ] && ! svc active crond; then
@@ -398,7 +415,8 @@ if [ "$REPO" != "$SRC" ]; then
     if [ -d "$SRC" ]; then
         mv "$SRC" "$SRC.mas-bak-$STAMP"
         # keep the 2 most recent backups
-        ls -1d "$SRC".mas-bak-* 2>/dev/null | sort | head -n -2 | xargs -r rm -rf
+        ls -1d "$SRC".mas-bak-* 2>/dev/null | sort | awk '{ k[NR] = $0 } END { for (i = 1; i <= NR - 2; i++) print k[i] }' \
+            | xargs -r rm -rf
     fi
     install -d -m 755 "$SRC"
     tar -C "$REPO" --exclude=./.venv --exclude=./web/node_modules --exclude=./web/.next \

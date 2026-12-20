@@ -99,7 +99,8 @@ def build_web(src: Path, log=print) -> None:
     # The install scripts of hundreds of npm packages run during `npm ci`: never as root. The dashboard is built
     # by mas_build in a copy of web/, and only its static output comes back (owned by root).
     uid, gid, prefix = drop
-    with tempfile.TemporaryDirectory(prefix="mas-web-") as tmp:
+    # next the source (/opt/mas), not in /tmp: hardened servers mount /tmp noexec, and npm runs node_modules/.bin there
+    with tempfile.TemporaryDirectory(prefix=".mas-web-", dir=src.parent) as tmp:
         build = Path(tmp) / "web"
         shutil.copytree(web, build, symlinks=True, ignore=shutil.ignore_patterns("node_modules", ".next", "out"))
         for path in [Path(tmp), *Path(tmp).rglob("*")]:

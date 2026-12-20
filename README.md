@@ -6,7 +6,7 @@
 
 **Your server, mapped and deployed.**
 Self-hosted dashboard that adopts what already runs on your Linux server (Debian, Ubuntu, Fedora, RHEL, Arch, openSUSE,
-Alpine, Gentoo, Devuan, Void; nginx, Apache, Caddy, HAProxy, Traefik; Docker or Podman), deploys from GitHub on every push,
+Alpine, Gentoo, Devuan, Void, Artix, Chimera; nginx, Apache, Caddy, HAProxy, Traefik; Docker or Podman), deploys from GitHub on every push,
 runs ready-made services and spreads your apps over several servers.
 
 ![status: beta](https://img.shields.io/badge/status-beta-8b5cf6)
@@ -35,7 +35,7 @@ enough, other servers join as agents and run copies of your apps behind the same
 | | |
 |---|---|
 | 🔎 **Discovery** | nginx, Apache, Caddy, HAProxy and Traefik routes, ports, `/proc`, systemd or OpenRC, PM2 and Docker or Podman read into one list of services: domain, user, folder, git repository. Read-only, no AI. |
-| 🐧 **Any Linux** | Debian, Ubuntu, Fedora, RHEL and rebuilds, Arch, openSUSE, Alpine, Gentoo, Devuan (sysvinit), Void (runit), Artix (runit, OpenRC or dinit); `mas platform` (and the Health page) says what works on this machine and how to get what is missing. |
+| 🐧 **Any Linux** | Debian, Ubuntu, Fedora, RHEL and rebuilds, Arch, openSUSE, Alpine, Gentoo, Devuan (sysvinit), Void (runit), Artix (runit, OpenRC or dinit), Chimera Linux (dinit); `mas platform` (and the Health page) says what works on this machine and how to get what is missing. |
 | 🚀 **Deploy from GitHub** | Atomic releases on every push, generated systemd unit and nginx vhost, Let's Encrypt, health check, automatic rollback, live build logs. |
 | 🌐 **Domains** | DNS records created at OVH, Cloudflare, Gandi, Hetzner, DigitalOcean or Porkbun, then HTTPS. |
 | 🗄️ **Supabase** | The official stack self-hosted in one click, apps connected from their repository, migrations at deploy. |
@@ -85,7 +85,7 @@ and the Docker socket. No AI model is involved in discovery, which needs no exte
 ## Installation
 
 On the server, as root: Debian 12+ / Ubuntu 22.04+, Fedora, RHEL / Rocky / AlmaLinux 9+, Arch or openSUSE with
-systemd, Alpine 3.19+ with OpenRC (`apk add bash` first), Gentoo (OpenRC or systemd), Devuan (sysvinit), Void Linux (runit; `xbps-install -S bash` first on a minimal image) or Artix (runit, OpenRC or dinit). The installer finds the distribution and the init system
+systemd, Alpine 3.19+ with OpenRC (`apk add bash` first), Gentoo (OpenRC or systemd), Devuan (sysvinit), Void Linux (runit; `xbps-install -S bash` first on a minimal image) Artix (runit, OpenRC or dinit) or Chimera Linux (dinit; `apk add bash` first). The installer finds the distribution and the init system
 and uses its package manager (apt, dnf with EPEL on RHEL (Amazon Linux 2023 needs none), pacman, zypper, apk, emerge with Gentoo's binary packages where they fit, nginx built with the `realip` module), a Python 3.11+ (installed when the system one is older, as on Ubuntu 22.04), a Node.js 20+ (the nodejs:22 or :20 stream on RHEL 9 and its rebuilds, nodejs22 on Amazon Linux 2023, else the official build from nodejs.org checked against its SHA-256 list, as on Ubuntu 22.04), and its nginx layout: `sites-available` /
 `sites-enabled` on Debian and Ubuntu, `conf.d` elsewhere (added to `nginx.conf` when it is not included, as on Arch; on Alpine, whose `conf.d` is included
 outside `http`, that top-level include moves to `/etc/nginx/main.d`).
@@ -900,7 +900,8 @@ feature of Mas with ✓ or ✗ and the command that brings what is missing.
   folder `/etc/sv/mas-app-<id>` whose `run` script runs them as their own user through `chpst` (no new privileges),
   restarted by runsv when they stop, output in `/var/log/mas/mas-app-<id>.log`; no memory limit (no cgroup).
 - **Logs on OpenRC**: `/var/log/mas.log` and the apps' `/var/log/mas/*.log` rotate weekly (`/etc/logrotate.d/mas`,
-  4 weeks kept). On every system, Mas's own shared logs keep one older copy past 10 MB, and the build logs of the
+  4 weeks kept). Where logrotate is missing or has no rule for them (Chimera Linux), Mas rotates them itself (past
+  20 MB, 4 kept) and the logs of nginx once a day (14 kept, `nginx -s reopen`). On every system, Mas's own shared logs keep one older copy past 10 MB, and the build logs of the
   newest 100 deploys of each app stay in History.
 - **Podman**: its Docker-compatible socket (`systemctl enable --now podman.socket`) is used like Docker's, and the
   `docker` commands of Mas run as `podman` when Docker is not installed (`podman compose` for ready-made services).
@@ -1345,6 +1346,9 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Artix (runit or OpenRC)**: `install.sh` recognises Artix as an Arch system without systemd and adds the service packages its init needs (`nginx-runit`, `cronie-runit`… or their `-openrc` versions), starts cronie for the daily log rotation, and links Mas's services where Artix's runsvdir looks (`/run/runit/service`). Checked on Artix with runit: install, a Node app with two instances, a crash, a scale down and its removal.
 - [x] **dinit (Artix, Chimera Linux)**: Mas drives the server's services with `dinitctl` (a changed service file is read again before a restart; nginx reloads with a HUP signal), lists every dinit service that runs a process in the dashboard (logs, restart, enable, disable), and deploys apps as dinit services: `/etc/dinit.d/mas-app-*` runs a script kept in `/etc/mas/dinit` (root's only) that runs the app as its own user through `setpriv`, with no new privileges, started again after a crash. `install.sh` installs Mas on Artix with dinit (`nginx-dinit`, `cronie-dinit`, an `/etc/dinit.d/mas` service). Checked on Artix with dinit as PID 1: install, a Node app with two instances, a crash, two redeploys, a scale down and its removal.
 - [x] **Apps that leave processes behind**: on runit and dinit, an app whose own process was killed (out of memory, `kill -9`) could leave the processes it started (`npm start` → `node`) holding its port, and never start again; its next start now ends what is left of its previous process group first.
+- [x] **Chimera Linux**: `install.sh` installs Mas on Chimera (dinit, apk 3, musl and a BSD userland): it adds the few tools Mas needs from GNU and util-linux (`ss`, `pgrep`, `setpriv`, `runuser`, GNU sed, `libgcc_s` for the compiler of Next.js), and apps deploy as dinit services as on Artix. Checked on a real Chimera: install, a Node app with two instances, a crash, a scale down and its removal.
+- [x] **Logs rotated without logrotate**: where no logrotate rule covers them (Chimera ships no logrotate, minimal images leave it out), Mas rotates the logs of nginx itself once a day as the usual rule would (`.1`, then `.2.gz`…, 14 kept, then `nginx -s reopen`), and Mas's own and the apps' logs past 20 MB (4 kept). Health says so instead of warning. A removed app's dinit service is also unloaded, not left listed as stopped.
+- [x] **Dashboard built on servers with a `noexec` /tmp**: the dashboard is built next to the source (`/opt/mas`) rather than in `/tmp`, which hardened servers mount `noexec`.
 - [x] **Revocable Supabase keys**: a site's service key can be replaced from its Database card; the old one stops working at once, and a deleted site's key never comes back with a new app of the same id.
 - [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).

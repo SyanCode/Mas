@@ -32,9 +32,10 @@ FAMILIES = {
     "alpine": ("alpine", "postmarketos"),
     "gentoo": ("gentoo",),
     "void": ("void",),
+    "chimera": ("chimera",),  # dinit, apk 3, a BSD userland
 }
 PACKAGE_MANAGERS = {"debian": "apt", "rhel": "dnf", "arch": "pacman", "suse": "zypper", "alpine": "apk",
-                    "gentoo": "emerge", "void": "xbps"}
+                    "gentoo": "emerge", "void": "xbps", "chimera": "apk"}
 
 _UNIT_SUFFIX = re.compile(r"\.service$")
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9@._:-]+$")
