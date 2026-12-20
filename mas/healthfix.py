@@ -176,6 +176,11 @@ AUTO_UPDATES_SCRIPTS = {
 export DEBIAN_FRONTEND=noninteractive
 apt-get install -y -qq unattended-upgrades >/dev/null
 printf 'APT::Periodic::Update-Package-Lists "1";\\nAPT::Periodic::Unattended-Upgrade "1";\\n' > /etc/apt/apt.conf.d/20auto-upgrades
+if [ ! -d /run/systemd/system ]; then  # sysvinit (Devuan): cron runs the daily apt job, not a systemd timer
+    apt-get install -y -qq cron >/dev/null
+    update-rc.d cron defaults >/dev/null 2>&1 || true
+    service cron start >/dev/null 2>&1 || true
+fi
 apt-config dump APT::Periodic::Unattended-Upgrade
 """,
     "rhel": """set -e

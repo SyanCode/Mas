@@ -1297,7 +1297,13 @@ def auto_updates(host: Host, family: str) -> bool | None:
         res = host.run(["apt-config", "dump", "APT::Periodic::Unattended-Upgrade"], timeout=10)
         if res is None or not res.ok:
             return None
-        return '"1"' in res.stdout and host.exists("/usr/bin/unattended-upgrade")
+        on = '"1"' in res.stdout and host.exists("/usr/bin/unattended-upgrade")
+        from mas.platform import detect_init
+        if on and detect_init(host) != "systemd":
+            # sysvinit (Devuan): no apt-daily timer, cron runs the daily apt job (apt-compat) if cron is there
+            return host.exists("/etc/cron.daily/apt-compat") and (host.exists("/usr/sbin/cron")
+                                                                   or host.exists("/usr/sbin/crond"))
+        return on
     if family == "rhel":
         def enabled(timer: str) -> bool:
             r = host.run(["systemctl", "is-enabled", timer], timeout=10)
@@ -1409,12 +1415,15 @@ def check_updates(host: Host) -> list[Check]:
         return out + check_arch_upgrade(host)
     if family == "gentoo":
         return out + check_gentoo_upgrade(host)
-    if detect_init(host) != ("openrc" if family == "alpine" else "systemd"):
+    init = detect_init(host)
+    expected = {"alpine": ("openrc",), "debian": ("systemd", "sysvinit")}.get(family, ("systemd",))
+    if init not in expected:
         return out
     if auto_updates(host, family) is False:
         tool, fix = {
             "debian": ("unattended-upgrades",
-                       "sudo apt-get install unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades"),
+                       "sudo apt-get install unattended-upgrades && sudo dpkg-reconfigure -plow unattended-upgrades"
+                       + (" && sudo apt-get install cron && sudo service cron start" if init == "sysvinit" else "")),
             "rhel": ("dnf-automatic",
                      "sudo dnf install dnf-automatic && sudo systemctl enable --now dnf-automatic-install.timer"),
             "suse": ("os-update", "sudo zypper install os-update, set UPDATE_CMD=security and REBOOT_CMD=none in "

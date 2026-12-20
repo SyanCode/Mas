@@ -860,3 +860,26 @@ def test_a_gentoo_server_whose_world_was_not_updated_for_a_month(tmp_path):
     host.write_text("/var/log/emerge.log", log + f"{t1}:  *** emerge -avuDN @world\n{t1 + 900}:  *** exiting successfully.\n")
     assert last_world_update(host).day == 10 and check_gentoo_upgrade(host, now) == []
     assert not [c for c in check_updates(host) if "unattended" in c.detail]
+
+
+def test_automatic_updates_on_devuan_need_cron(env):
+    """sysvinit: no apt-daily timer; cron runs /etc/cron.daily/apt-compat, so unattended-upgrades alone is not enough."""
+    from mas.health import auto_updates, check_updates
+    client, host, db, h = env
+    host.real("/run/systemd/system").rmdir()
+    host._init = None
+    host.write_text("/etc/os-release", 'ID=devuan\nID_LIKE=debian\nVERSION_ID="5"\n')
+    host.write_text("/proc/1/comm", "init\n")
+    host.makedirs("/etc/init.d")
+    host.write_text("/usr/sbin/service", "")
+    host.write_text("/usr/bin/unattended-upgrade", "")
+    host._commands = {"apt-config dump *": {"output": 'APT::Periodic::Unattended-Upgrade "1";\n'}, **host._commands}
+    assert auto_updates(host, "debian") is False  # configured, but nothing runs it
+    [c] = [c for c in check_updates(host) if c.action == "updates-auto"]
+    assert "cron" in c.fix and c.target == "debian"
+    host.write_text("/etc/cron.daily/apt-compat", "#!/bin/sh\n")
+    host.write_text("/usr/sbin/cron", "")
+    assert auto_updates(host, "debian") is True
+    assert not [c for c in check_updates(host) if c.action == "updates-auto"]
+    from mas.healthfix import AUTO_UPDATES_SCRIPTS
+    assert "apt-get install -y -qq cron" in AUTO_UPDATES_SCRIPTS["debian"]  # the fix makes cron run it
