@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 
 from mas.ai import AiError, AiPool
@@ -36,6 +37,9 @@ PAUSE_AFTER = 3  # failures in a row
 SEVERITY = {"critical": 0, "warning": 1, "info": 2}
 DEFAULTS = {"enabled": False, "max_per_day": 0}  # 0: no cap, the AI's own limit is the limit
 
+
+LEGAL_TEXT_RE = re.compile(r"mentions?[ -]l[ée]gales?|legal notice|impressum|imprint|privacy policy|"
+                           r"politique de confidentialit|datenschutz|cgu|cgv|terms of (use|service)", re.I)
 
 class Autopilot:
     def __init__(self, db: Database, robot: Robot, pool: AiPool) -> None:
@@ -247,6 +251,11 @@ class Autopilot:
         now = time.time()
         waiting = [s for s in self.db.list_suggestions("new")
                    if s["attempts"] < MAX_ATTEMPTS and now - (s.get("finished_at") or 0) >= RETRY_AFTER * (1 if s["attempts"] else 0)]
+        if not waiting:
+            return events
+        # a legal notice or a privacy policy names the real publisher, host and data practices: only a person writes
+        # them (and knows whether the repository is a public website at all)
+        waiting = [s for s in waiting if not LEGAL_TEXT_RE.search(f"{s['title']} {s['detail']}")]
         if not waiting:
             return events
         s = min(waiting, key=lambda x: (SEVERITY.get(x["severity"], 3), x["id"]))

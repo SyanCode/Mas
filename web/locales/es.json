@@ -2527,5 +2527,6 @@
   "Audit log in the system log": "Registro de auditoría en el registro del sistema",
   "Each line of the audit log is also written to the system log (journalctl -t mas-audit). Forwarded off the server by rsyslog or journald, it can no longer be changed by someone who takes over this server.": "Cada línea del registro de auditoría también se escribe en el registro del sistema (journalctl -t mas-audit). Enviada fuera del servidor por rsyslog o journald, ya no puede modificarla quien tome el control de este servidor.",
   "Copy the audit log to the system log": "Copiar el registro de auditoría al registro del sistema",
-  "Turned on in /etc/mas/config.toml: it can only be turned off there.": "Activado en /etc/mas/config.toml: solo puede desactivarse allí."
+  "Turned on in /etc/mas/config.toml: it can only be turned off there.": "Activado en /etc/mas/config.toml: solo puede desactivarse allí.",
+  "No public web page here": "No hay ninguna página web pública aquí"
 }

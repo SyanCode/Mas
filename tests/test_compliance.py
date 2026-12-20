@@ -287,3 +287,11 @@ def test_a_slow_body_is_cut_at_the_deadline(monkeypatch):
         compliance._read_by(Slow(), 1000, 25)
     clock[0] = 0.0
     assert compliance._read_by(type("R", (), {"read1": lambda self, n: b""})(), 10, 25) == b""
+
+
+def test_an_api_is_not_asked_for_legal_pages():
+    api_head = [("content-type", "application/json"), ("strict-transport-security", "max-age=31536000")]
+    result = Auditor(site({"https://api.example.com/": ('{"ok": true}', api_head)})).audit("api.example.com")
+    ids = {f["id"] for f in result["findings"]}
+    assert "not-a-website" in ids and not ids & {"legal-missing", "privacy-missing"}
+    assert result["counts"]["critical"] == 0

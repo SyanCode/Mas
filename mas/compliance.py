@@ -311,6 +311,16 @@ class Auditor:
             out.append(finding("site-unreachable" if home.error != "tls" else "https-invalid", "critical", "security",
                                level_title[0], fix=level_title[1], where=f"https://{host}/"))
             return self._result(host, out, [])
+        ctype = home.header("content-type").lower()
+        if home.status in (401, 403) or (ctype and "html" not in ctype) or (not ctype and "<" not in home.text[:2000]):
+            # an API, a webhook, a private tool: no page for the public, so no legal notice or cookie banner to ask for
+            out.append(finding("not-a-website", "info", "legal", "No public web page here",
+                               f"https://{host}/ answers {home.status} "
+                               f"({home.header('content-type') or 'no content type'}): an API or a private tool, "
+                               "not a website. The checks for websites (legal notice, privacy policy, cookies) are "
+                               "skipped.", where=f"https://{host}/"))
+            out += self._https(host, home)
+            return self._result(host, out, [home.url])
         pages = self._pages(host, home)
         out += self._https(host, home)
         out += self._cookies(pages, home)

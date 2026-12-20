@@ -32,6 +32,7 @@ from mas.host import Host
 RENEWAL_DIR = "/etc/letsencrypt/renewal"
 LIVE_DIR = "/etc/letsencrypt/live"
 SOON_DAYS = 14
+URGENT_DAYS = 7  # a certificate in use this close to its end: an error, sent by the server alerts
 
 
 @dataclass
@@ -132,6 +133,14 @@ def check_certificates(host: Host, sites: list[NginxSite], lineages: list[Lineag
             if days < 0:
                 checks.append(Check("error" if used else "warning", "certificates", f"{lin.name}: expired",
                                     f"Expired on {lin.expires:%Y-%m-%d}." + ("" if used else " Not used by nginx.")))
+            elif days < URGENT_DAYS and used:
+                # an error, so the server alerts send it (once: the title does not change from day to day)
+                checks.append(Check("error", "certificates", f"{lin.name}: expires within {URGENT_DAYS} days",
+                                    f"Expires on {lin.expires:%Y-%m-%d} ({days} day{'s' if days != 1 else ''} left) "
+                                    "and the renewal is failing: the site will show a security error to every "
+                                    "visitor.",
+                                    f"sudo certbot renew --cert-name {lin.name} --dry-run",
+                                    "cert-renew-test", lin.name))
             elif days < SOON_DAYS:
                 checks.append(Check("warning", "certificates", f"{lin.name}: expires in {days} days",
                                     "certbot renews 30 days before expiry: the renewal is failing.",

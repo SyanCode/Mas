@@ -102,6 +102,7 @@ export const FINDING_TEXTS: string[] = [
   msg("The HTTPS certificate is not valid"),
   msg("Fix the certificate (Mas renews Let's Encrypt automatically)."),
   msg("The site could not be reached"),
+  msg("No public web page here"),
   msg("Check the domain and that the app is running."),
 ];
 

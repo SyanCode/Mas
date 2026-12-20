@@ -366,3 +366,14 @@ def test_every_account_switched_off_is_explained(ap):
     assert blocked["reason"] == "ai_disabled" and "key was revoked" in blocked["detail"]
     pool.ok = False
     assert a.settings()["blocked"]["reason"] == "no_account"
+
+
+def test_legal_pages_are_left_to_a_person(ap):
+    a, db, robot, pool = ap
+    a.configure(enabled=True)
+    propose(db, "Add a legal notice (mentions légales) linked from the footer", "Shop", "critical")
+    propose(db, "Publish a privacy policy", "Shop", "critical")
+    assert a.tick(1) == [] and robot.started == []  # names the real publisher: never written by the robot
+    assert [s["status"] for s in db.list_suggestions()] == ["new", "new"]  # still offered to a person
+    propose(db, "Compress the images", "Shop")
+    assert a.tick(1) == ["started:3"]
