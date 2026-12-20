@@ -1023,6 +1023,88 @@ def test_log_formats_come_before_the_sites_and_the_old_file_moves(env):
     assert not deployer.ensure_nginx_maps()  # up to date
 
 
+ALPINE_NGINX = """user nginx;
+include /etc/nginx/modules/*.conf;
+include /etc/nginx/conf.d/*.conf;
+
+events {
+\tworker_connections 1024;
+}
+
+http {
+\tinclude /etc/nginx/mime.types;
+\tinclude /etc/nginx/http.d/*.conf;
+}
+"""
+
+
+def test_confd_moves_inside_http_on_alpine_layouts():
+    from mas.deploy import confd_in_http
+    fixed = confd_in_http(ALPINE_NGINX)
+    assert "\ninclude /etc/nginx/main.d/*.conf;\n" in fixed
+    assert "http {\n    include /etc/nginx/conf.d/*.conf;\n" in fixed
+    assert fixed.count("conf.d/*.conf") == 1
+    assert confd_in_http(fixed) is None  # done once
+    debian = "events {}\nhttp {\n    include /etc/nginx/conf.d/*.conf;\n}\n"
+    assert confd_in_http(debian) is None
+    assert confd_in_http("include /etc/nginx/conf.d/*.conf;\n") is None  # no http block: left alone
+    arch = "events {}\nhttp {\n    include mime.types;\n}\n"  # Arch, stock Alpine without conf.d: added
+    assert confd_in_http(arch) == "events {}\nhttp {\n    include /etc/nginx/conf.d/*.conf;\n    include mime.types;\n}\n"
+    both = ALPINE_NGINX.replace("\tinclude /etc/nginx/mime.types;", "\tinclude conf.d/*.conf;")
+    assert confd_in_http(both).count("conf.d/*.conf") == 1  # the inner include is kept, not doubled
+
+
+def test_deploy_moves_the_top_level_confd_snippets_to_main_d(env, monkeypatch):
+    from mas.deploy import LAYOUT, NGINX_CONF, UPGRADE_MAP_PATH
+    host, deployer = env["host"], env["deployer"]
+    monkeypatch.setitem(LAYOUT, "debian", False)
+    host.write_text(NGINX_CONF, ALPINE_NGINX)
+    host.write_text("/etc/nginx/conf.d/stream.conf", "# top-level snippet\n")
+    host.write_text("/etc/nginx/conf.d/mas-realip.conf", "# ours\n")
+    assert deployer.ensure_nginx_maps()
+    assert "include /etc/nginx/main.d/*.conf;" in host.read_text(NGINX_CONF)
+    assert host.read_text("/etc/nginx/main.d/stream.conf") == "# top-level snippet\n"
+    assert not host.exists("/etc/nginx/conf.d/stream.conf")
+    assert host.exists("/etc/nginx/conf.d/mas-realip.conf") and host.exists(UPGRADE_MAP_PATH)
+    assert host.glob("/etc/nginx/nginx.conf.mas-bak-*")
+    assert not deployer.ensure_nginx_maps()
+
+
+def test_a_refused_confd_move_restores_nginx_conf(env, tmp_path, monkeypatch):
+    import pytest
+    from mas.deploy import LAYOUT, NGINX_CONF, DeployError, ReleaseLog
+    host, deployer = env["host"], env["deployer"]
+    monkeypatch.setitem(LAYOUT, "debian", False)
+    host.write_text(NGINX_CONF, ALPINE_NGINX)
+    host.write_text("/etc/nginx/conf.d/stream.conf", "# top-level snippet\n")
+    host._commands = {"nginx -t": {"returncode": 1, "stderr": "emerg: stream here"}, **host._commands}
+    rlog = ReleaseLog(tmp_path / "x.log")
+    with pytest.raises(DeployError, match="nginx.conf restored"):
+        deployer.place_confd_in_http(rlog)
+    assert host.read_text(NGINX_CONF) == ALPINE_NGINX
+    assert host.read_text("/etc/nginx/conf.d/stream.conf") == "# top-level snippet\n"
+    assert not host.exists("/etc/nginx/main.d/stream.conf")
+    # only a missing include (conf.d may come from another file): nginx.conf left as it was, the deploy goes on
+    arch = "events {}\nhttp {\n    include mime.types;\n}\n"
+    host.write_text(NGINX_CONF, arch)
+    assert not deployer.place_confd_in_http(rlog)
+    assert host.read_text(NGINX_CONF) == arch
+    # Debian layout: never touched
+    monkeypatch.setitem(LAYOUT, "debian", True)
+    host.write_text(NGINX_CONF, ALPINE_NGINX)
+    assert not deployer.place_confd_in_http(rlog)
+
+
+def test_stock_alpine_uses_conf_d(tmp_path):
+    from mas.deploy import LAYOUT, detect_layout
+    saved = LAYOUT["debian"]
+    try:
+        (tmp_path / "root/etc/nginx/http.d").mkdir(parents=True)
+        assert detect_layout(FixtureHost(tmp_path)) == "conf.d"
+    finally:
+        LAYOUT["debian"] = saved
+
+
 def test_backup_check_asks_to_note_the_recovery_key(tmp_path):
     import json
     from mas.health import check_backups

@@ -85,6 +85,31 @@ BASE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # layout of Fedora, Arch, openSUSE and Alpine, the sites of Mas are in the same folder: mas-app-* < mas-maps).
 UPGRADE_MAP_PATH = "/etc/nginx/conf.d/00-mas-maps.conf"
 OLD_UPGRADE_MAP_PATH = "/etc/nginx/conf.d/mas-maps.conf"
+NGINX_CONF = "/etc/nginx/nginx.conf"
+MAIN_D = "/etc/nginx/main.d"
+# Alpine includes conf.d at the top level of nginx.conf (for load_module-like snippets) and its sites from http.d:
+# Mas's maps and sites in conf.d would then sit outside http {} and nginx refuses them. deploy/install.sh moves that
+# include to main.d; a server set up without the installer gets the same change on its first deploy.
+_TOP_CONFD = re.compile(r"^include[ \t]+/etc/nginx/conf\.d/\*\.conf;[ \t]*$", re.M)
+_HTTP_OPEN = re.compile(r"^[ \t]*http[ \t]*\{[^\n]*$", re.M)
+_INNER_CONFD = re.compile(r"^[ \t]+include[ \t]+(/etc/nginx/)?conf\.d/\*\.conf", re.M)
+
+
+def confd_in_http(conf: str) -> str | None:
+    """nginx.conf with conf.d read inside http {} (a top-level conf.d include moved to main.d), or None when it
+    already is, or there is no http block to put it in."""
+    opening = _HTTP_OPEN.search(conf)
+    if opening is None:
+        return None
+    fixed = _TOP_CONFD.sub(f"include {MAIN_D}/*.conf;", conf, count=1)
+    if not _INNER_CONFD.search(fixed):
+        opening = _HTTP_OPEN.search(fixed)
+        fixed = fixed[:opening.end()] + "\n    include /etc/nginx/conf.d/*.conf;" + fixed[opening.end():]
+    return None if fixed == conf else fixed
+
+
+def _ours(name: str) -> bool:
+    return name.startswith(("mas", "00-mas"))
 ENV_DIR = "/etc/mas/apps"
 
 
@@ -216,7 +241,9 @@ LAYOUT = {"debian": True}
 
 
 def detect_layout(host: Host) -> str:
-    debian = host.is_dir("/etc/nginx/sites-enabled") or not host.is_dir("/etc/nginx/conf.d")
+    # Alpine ships http.d and no conf.d: Mas then uses conf.d too, and reads it inside http {} (place_confd_in_http).
+    debian = host.is_dir("/etc/nginx/sites-enabled") or not (
+        host.is_dir("/etc/nginx/conf.d") or host.is_dir("/etc/nginx/http.d"))
     LAYOUT["debian"] = debian
     # IPv6 turned off (ipv6.disable=1, some containers): no [::] listen, or nginx refuses the whole configuration.
     templates.IPV6["on"] = host.exists("/proc/net/if_inet6") or not host.is_dir("/proc/net")
@@ -1343,8 +1370,52 @@ class Deployer:
         rlog.line(f"wrote {path} (nginx -t ok)")
         self._system(rlog, ["systemctl", "reload", "nginx"])
 
+    def place_confd_in_http(self, rlog: ReleaseLog) -> bool:
+        """conf.d layouts: nginx.conf must read conf.d inside http {}. Alpine reads it at the top level (its snippets
+        move to main.d, like deploy/install.sh does) or has none; Arch does not include it. nginx.conf and the
+        snippets are restored if nginx -t refuses the change."""
+        if LAYOUT["debian"]:
+            return False
+        conf = self.host.read_text(NGINX_CONF)
+        fixed = confd_in_http(conf) if conf else None
+        if fixed is None:
+            return False
+        top_level = _TOP_CONFD.search(conf) is not None
+        backup = self.host.backup(NGINX_CONF)
+        self.host.makedirs("/etc/nginx/conf.d")
+        moved = []
+        if top_level:
+            self.host.makedirs(MAIN_D)
+            for path in sorted(self.host.glob("/etc/nginx/conf.d/*.conf")):
+                name = PurePosixPath(path).name
+                if _ours(name) or not self.host.is_file(path):
+                    continue
+                target = f"{MAIN_D}/{name}"
+                if self.host.exists(target):
+                    continue  # never overwrite: left in conf.d, nginx -t says whether it belongs in http {}
+                self.host.rename(path, target)
+                moved.append((path, target))
+        self.host.write_text(NGINX_CONF, fixed)
+        test = self.host.run(["nginx", "-t"], timeout=60)
+        if test is None or not test.ok:
+            self.host.write_text(NGINX_CONF, conf)
+            for path, target in moved:
+                self.host.rename(target, path)
+            detail = (test.stderr if test else "nginx not found").strip()
+            if top_level:  # Mas's maps and sites cannot work while conf.d is read outside http {}
+                raise DeployError(f"nginx.conf reads conf.d outside http {{}}; moving it inside failed, "
+                                  f"nginx.conf restored:\n{detail}")
+            # conf.d may be included from another file of the configuration: leave nginx.conf as it was
+            rlog.line(f"nginx.conf: including conf.d in http {{}} was refused by nginx -t, left as it was: {detail}")
+            return False
+        what = f"its top-level snippets moved to {MAIN_D} ({len(moved)} file(s))" if top_level else "it was not read"
+        rlog.line(f"nginx.conf: conf.d is now read inside http {{}}, {what}; previous nginx.conf kept as {backup}")
+        self._system(rlog, ["systemctl", "reload", "nginx"])
+        return True
+
     def apply_maps(self, rlog: ReleaseLog) -> None:
         """conf.d/00-mas-maps.conf up to date; the former mas-maps.conf (read after the sites) goes away."""
+        self.place_confd_in_http(rlog)
         old = self.host.exists(OLD_UPGRADE_MAP_PATH)
         if not old and self.host.read_text(UPGRADE_MAP_PATH) == templates.UPGRADE_MAP:
             return
@@ -1365,9 +1436,10 @@ class Deployer:
     def ensure_nginx_maps(self) -> bool:
         """conf.d/00-mas-maps.conf up to date (websocket map, log formats, the per-site log of the sites
         without one). Restored if nginx -t refuses it."""
-        if not self.host.is_dir("/etc/nginx/conf.d") or (
+        if (LAYOUT["debian"] and not self.host.is_dir("/etc/nginx/conf.d")) or (
                 self.host.read_text(UPGRADE_MAP_PATH) == templates.UPGRADE_MAP
-                and not self.host.exists(OLD_UPGRADE_MAP_PATH)):
+                and not self.host.exists(OLD_UPGRADE_MAP_PATH)
+                and confd_in_http(self.host.read_text(NGINX_CONF) or "") is None):
             return False
         rlog = ReleaseLog(Path(self.db.path).parent / "logs" / "nginx.log")
         try:
