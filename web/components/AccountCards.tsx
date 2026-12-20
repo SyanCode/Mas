@@ -2,6 +2,7 @@
 
 // The account of whoever is signed in: profile, appearance, two-factor and password.
 // Shown in the server settings for administrators and in the CMS for everyone else.
+import { cleanCode } from "@/lib/codes";
 import { useEffect, useState, type FormEvent } from "react";
 import { Avatar, myAvatarUrl, shrinkPicture } from "@/components/Avatar";
 import { useSession } from "@/components/Shell";
@@ -123,10 +124,10 @@ export function TwoFactor({ enabled }: { enabled: boolean }) {
   const codeInput = (
     <Input
       value={code}
-      onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-      inputMode="numeric"
+      onChange={(e) => setCode(cleanCode(e.target.value))}
+      inputMode="text"
       autoComplete="one-time-code"
-      placeholder={t("6-digit code")}
+      placeholder={t("6-digit code or recovery code")}
       className="mono tracking-[0.3em]"
       required
     />
@@ -304,8 +305,8 @@ export function PasskeysCard({ totp }: { totp: boolean }) {
             <Input placeholder={t("Name (e.g. MacBook, iPhone, YubiKey)")} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoFocus />
             <Input type="password" placeholder={t("Password")} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
             {totp && (
-              <Input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric"
-                autoComplete="one-time-code" placeholder={t("6-digit code")} className="mono tracking-[0.3em]" required />
+              <Input value={code} onChange={(e) => setCode(cleanCode(e.target.value))} inputMode="text"
+                autoComplete="one-time-code" placeholder={t("6-digit code or recovery code")} className="mono tracking-[0.3em]" required />
             )}
             <ErrorText>{error}</ErrorText>
             <div className="flex gap-2">

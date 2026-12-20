@@ -1090,3 +1090,10 @@ Found by an internal review and fixed:
     middle of a line included; the list of CMS editor accounts of a site is the administrators' only; looking at
     the Servers page never writes a peer's new address (an administrator's look does); the token and read-only
     checks use the path the router uses, never one cut at an encoded `?` or `#`.
+  - **Sign-in, again**: where to go after signing in (`?next=`) is read by the browser's own URL parser and kept
+    only on this site (`/\evil.example` or a tab after the slash led elsewhere); the code fields take recovery
+    codes as well as the 6 digits; every request for a passkey sign-in challenge is counted (30 per 5 minutes per
+    address, 120 per network) and the challenges of a passkey being added are kept apart, so a flood cannot
+    make passkey sign-in fail; a known device's count of wrong passwords is keyed by the account's id, out of
+    reach of any name typed in the form; sign-up is also limited per network, and a sign-up code has 10
+    characters at least.

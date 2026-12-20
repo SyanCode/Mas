@@ -1,5 +1,6 @@
 "use client";
 
+import { cleanCode, safeNext } from "@/lib/codes";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { Backdrop, Logo, cmsPathFor } from "@/components/Shell";
@@ -13,9 +14,8 @@ const MESSAGES: Record<string, string> = {
   otp_invalid: msg("Wrong or already used code. Wait for the next one."),
 };
 
-function safeNext(): string {
-  const next = new URLSearchParams(window.location.search).get("next") || "/";
-  return next.startsWith("/") && !next.startsWith("//") ? next : "/";
+function nextPath(): string {
+  return safeNext(new URLSearchParams(window.location.search).get("next"), window.location.origin);
 }
 
 export default function LoginPage() {
@@ -32,7 +32,7 @@ export default function LoginPage() {
   useEffect(() => setCanPasskey(passkeysSupported()), []);
 
   function enter(role: string) {
-    const next = safeNext();
+    const next = nextPath();
     window.location.href = role !== "admin" && role !== "viewer" ? cmsPathFor(next) : next;  // CMS accounts go straight to the CMS
   }
 
@@ -106,12 +106,12 @@ export default function LoginPage() {
           <Input
             autoFocus
             value={otp}
-            onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-            inputMode="numeric"
+            onChange={(e) => setOtp(cleanCode(e.target.value))}
+            inputMode="text"
             autoComplete="one-time-code"
-            pattern="\d{6}"
+            aria-label={t("6-digit code or recovery code")}
             placeholder="••••••"
-            className="mono h-14 text-center text-2xl tracking-[0.6em]"
+            className={`mono h-14 text-center text-2xl ${otp.length > 6 ? "tracking-[0.15em]" : "tracking-[0.6em]"}`}
             required
           />
         )}

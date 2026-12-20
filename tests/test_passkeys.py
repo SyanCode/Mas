@@ -203,3 +203,13 @@ def test_cbor_refuses_what_it_cannot_read():
     for bad in (b"", b"\x5f", b"\x9f", b"\xbf", b"\x58\x10", b"\x81" * 20 + b"\x00"):
         with pytest.raises(webauthn.WebAuthnError):
             webauthn.cbor_decode(bad)
+
+
+def test_asking_for_sign_in_challenges_is_counted(env):
+    """A flood of them pushed out the challenge of whoever was signing in, and those of a passkey being added."""
+    client, db = env
+    visitor = TestClient(client.app, base_url="http://dash.example.com")
+    codes = [visitor.post("/api/login/passkey/options").status_code for _ in range(31)]
+    assert codes[:30] == [200] * 30 and codes[30] == 429
+    phone = Authenticator("es256")
+    assert add(client, phone).status_code == 200  # adding one is counted apart

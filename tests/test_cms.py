@@ -825,3 +825,22 @@ def test_an_invite_survives_a_username_taken_at_the_same_moment(env, monkeypatch
     monkeypatch.setattr(db, "create_user", real)
     assert client.get("/api/signup", params={"invite": token}).json()["invite"] is True  # still usable
     assert client.post("/api/signup", json={**body, "username": "acme2"}).status_code == 200
+
+
+def test_a_sign_up_code_is_long_enough_to_resist_guessing(tmp_path):
+    from fastapi.testclient import TestClient as _TC
+
+    import server
+    from mas.api import create_app as _create
+    from mas.config import Config as _Config
+    from mas.db import Database as _DB
+    from mas.host import FixtureHost as _FH
+
+    db = _DB(tmp_path / "m.db")
+    db.create_user("admin", auth.hash_password("correct horse battery"))
+    client = _TC(_create(_FH(server.build(tmp_path / "srv")), _Config(cookie_secure=False), db, background=False))
+    csrf = client.post("/api/login", json={"username": "admin", "password": "correct horse battery"}).json()["csrf"]
+    h = {"x-csrf-token": csrf}
+    assert client.put("/api/signup/settings", json={"open": True, "code": "short"}, headers=h).status_code == 400
+    assert client.put("/api/signup/settings", json={"open": True, "code": "welcome-2026"}, headers=h).status_code == 200
+    assert client.put("/api/signup/settings", json={"open": True, "code": ""}, headers=h).status_code == 200

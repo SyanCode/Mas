@@ -353,3 +353,16 @@ def test_a_password_change_revokes_the_api_tokens(env):
     r = client.post("/api/account/password", json={"current": PASSWORD, "new": "another long passphrase"}, headers=h)
     assert r.status_code == 200 and r.json()["tokens_revoked"] == 1
     assert TestClient(client.app).get("/api/services", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_a_made_up_name_never_reaches_the_count_of_a_known_device(env):
+    """'admin|<network>|<browser>' typed as a name was the very key of the administrator's known device."""
+    client, *_ = env
+    mine = {"User-Agent": "curl/8", "X-Real-IP": "203.0.113.7"}  # a browser Mas cannot name: "other on other"
+    assert client.post("/api/login", json={"username": "admin", "password": PASSWORD}, headers=mine).status_code == 200
+    client.cookies.clear()
+    forged = "admin|203.0.113.0/24|other on other"
+    for n in range(6):
+        client.post("/api/login", json={"username": forged, "password": "x"},
+                    headers={"User-Agent": "curl/8", "X-Real-IP": f"198.51.100.{n}"})
+    assert client.post("/api/login", json={"username": "admin", "password": PASSWORD}, headers=mine).status_code == 200

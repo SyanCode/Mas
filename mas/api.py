@@ -249,7 +249,8 @@ def create_app(
     # The password or code asked again on a signed-in route: its own counts, which no name typed in the sign-in
     # form can reach (a name "session-password:1" would lock the owner out of changing their password).
     recheck_limiter = auth.RateLimiter(max_hits=5, window_seconds=15 * 60)
-    signup_limiter = auth.RateLimiter(max_hits=5, window_seconds=3600)
+    signup_limiter = auth.RateLimiter(max_hits=5, window_seconds=3600, evict=True)
+    signup_net_limiter = auth.RateLimiter(max_hits=20, window_seconds=3600, evict=True)  # one /24 or /48 at most
     token_limiter = auth.RateLimiter(max_hits=20, window_seconds=15 * 60, evict=True)  # wrong API tokens, per IP
     session_ttl = config.session_hours * 3600
     # "__Host-" cookies are only accepted over HTTPS, for this exact host, path "/":
@@ -795,7 +796,9 @@ def create_app(
         # browser) has its own count, and the per-address limit still applies to everyone.
         account = db.get_user(username)
         known = bool(account) and known_device(db, account["id"], ip, agent)
-        user_key = f"login:{username}|{device_key(ip, agent)}" if known else f"login:{username}"
+        # a known device's count is keyed by the account's id, in a space no typed name reaches ("admin|<net>|…"
+        # typed as a name would otherwise be that very key)
+        user_key = f"known:{account['id']}|{device_key(ip, agent)}" if known else f"login:{username}"
         # an existing account from a device it never signed in from: also counted where eviction cannot reach
         account_key = f"{account['id']}" if account and not known else None
         net = auth.network_key(ip)
@@ -840,7 +843,13 @@ def create_app(
 
     # -- passkeys (mas.webauthn) --------------------------------------------
 
-    passkey_challenges = webauthn.Challenges()
+    passkey_challenges = webauthn.Challenges()  # sign-in: anyone may ask for one
+    # Adding a passkey: an account's own, apart, so a flood of sign-in requests never pushes them out
+    passkey_register_challenges = webauthn.Challenges()
+    # every request for a sign-in challenge is counted (they cost nothing to ask for, and a flood would push
+    # out the challenge of the administrator signing in at that moment)
+    passkey_ip_limiter = auth.RateLimiter(max_hits=30, window_seconds=5 * 60, evict=True)
+    passkey_net_limiter = auth.RateLimiter(max_hits=120, window_seconds=5 * 60, evict=True)
     HOST_RE = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?::\d{1,5})?")
 
     def passkey_site(request: Request) -> tuple[str, str]:
@@ -856,8 +865,12 @@ def create_app(
 
     def passkey_login_options(request: Request) -> dict:
         ip = client_ip(request)
-        if ip_limiter.blocked(ip) or login_net_limiter.blocked(auth.network_key(ip)):
+        net = auth.network_key(ip)
+        if ip_limiter.blocked(ip) or login_net_limiter.blocked(net) or passkey_ip_limiter.blocked(ip) \
+                or passkey_net_limiter.blocked(net):
             raise HTTPException(429, "too many attempts, retry in 15 minutes")
+        passkey_ip_limiter.hit(ip)
+        passkey_net_limiter.hit(net)
         rp_id, origin = passkey_site(request)
         challenge = passkey_challenges.new("login", None, rp_id, origin)
         return {"challenge": challenge, "rpId": rp_id, "timeout": webauthn.CHALLENGE_TTL * 1000,
@@ -926,9 +939,11 @@ def create_app(
         invite_hash = auth.hash_token(body.invite) if body.invite else None
         if invite_hash is None and not is_open:
             raise HTTPException(403, "sign-up is closed")
-        if signup_limiter.blocked(ip):
+        net = auth.network_key(ip)
+        if signup_limiter.blocked(ip) or signup_net_limiter.blocked(net):
             raise HTTPException(429, "too many sign-ups from this address, retry later")
         signup_limiter.hit(ip)
+        signup_net_limiter.hit(net)
         if invite_hash is not None:
             if db.valid_invite(invite_hash) is None:
                 raise HTTPException(403, "this invitation link was already used or has expired")
@@ -973,6 +988,8 @@ def create_app(
 
     @app.put("/api/signup/settings")
     def set_signup_settings(body: SignupSettings, s: SessionInfo = Depends(current_session)) -> dict:
+        if body.code.strip() and len(body.code.strip()) < 10:  # guessed from many addresses, a short one falls
+            raise HTTPException(400, "the sign-up code: 10 characters at least")
         db.set_setting("signup_open", "1" if body.open else None)
         db.set_setting("signup_code", body.code.strip() or None)
         db.audit(s.username, "signup-settings", True,
@@ -1497,7 +1514,7 @@ def create_app(
         if len(db.list_passkeys(s.user_id)) >= 20:
             raise HTTPException(400, "20 passkeys at most: remove one you no longer use")
         rp_id, origin = passkey_site(request)
-        challenge = passkey_challenges.new("register", s.user_id, rp_id, origin)
+        challenge = passkey_register_challenges.new("register", s.user_id, rp_id, origin)
         return {"challenge": challenge, "rp": {"id": rp_id, "name": "Mas"},
                 "user": {"id": webauthn.user_handle(s.user_id), "name": s.username, "displayName": s.username},
                 "pubKeyCredParams": [{"type": "public-key", "alg": a} for a in webauthn.ALGORITHMS],
@@ -1510,7 +1527,7 @@ def create_app(
     @app.post("/api/account/passkeys")
     def passkey_register(body: PasskeyFinish, s: SessionInfo = Depends(any_session)) -> dict:
         try:
-            pending = passkey_challenges.take(body.challenge, "register")
+            pending = passkey_register_challenges.take(body.challenge, "register")
             if pending.user_id != s.user_id:
                 raise webauthn.WebAuthnError("this request was made for another account")
             cred = webauthn.verify_registration(body.response, pending, body.challenge)
