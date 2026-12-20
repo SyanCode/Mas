@@ -2511,5 +2511,6 @@
   "Name (e.g. MacBook, iPhone, YubiKey)": "Nombre (p. ej. MacBook, iPhone, YubiKey)",
   "Remove {name}? Confirm with your password.": "¿Eliminar {name}? Confirma con tu contraseña.",
   "Open the address now and create the first account: until then, anyone who opens it can make themselves the owner.": "Abra la dirección ahora y cree la primera cuenta: hasta entonces, cualquiera que la abra puede hacerse propietario.",
-  "6-digit code or recovery code": "Código de 6 dígitos o código de recuperación"
+  "6-digit code or recovery code": "Código de 6 dígitos o código de recuperación",
+  "No problem found": "Ningún problema encontrado"
 }

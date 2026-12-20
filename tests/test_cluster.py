@@ -601,3 +601,38 @@ def test_a_sealed_call_with_an_unknown_key_is_refused_before_its_body_is_read():
         asyncio.run(mw(scope, receive, send))
         mw.lookup = lambda kid: "0" * 64
     assert reads == [] and [m["status"] for m in sent if m["type"] == "http.response.start"] == [401, 401]
+
+
+def test_each_server_reports_a_health_summary_without_waiting_for_the_checks(tmp_path):
+    """The primary's probe gets the last summary at once; a stale one is refreshed in the background."""
+    import threading
+    from mas.health import Check
+    client, app, db, host, h = mas(tmp_path, "a")
+    cluster = app.state.cluster
+    gate, calls = threading.Event(), []
+
+    def checks():
+        calls.append(1)
+        gate.wait(5)
+        return [Check("error", "platform", "Disk almost full", "x"), Check("warning", "platform", "No swap", "y"),
+                Check("info", "platform", "fine", "z")]
+
+    cluster.run_checks = checks
+    assert cluster.info()["health"] is None  # first look: the checks start, the probe does not wait
+    assert cluster.info()["health"] is None and len(calls) == 1  # one run at a time
+    gate.set()
+    for _ in range(100):
+        if cluster._health is not None:
+            break
+        time.sleep(0.02)
+    summary = cluster.info()["health"]
+    assert summary["errors"] == 1 and summary["warnings"] == 1 and summary["titles"] == ["Disk almost full"]
+    assert len(calls) == 1  # fresh: not checked again
+    cluster._health["checked_at"] -= cluster.HEALTH_TTL + 1
+    assert cluster.info()["health"]["errors"] == 1  # the stale summary is still shown while it is refreshed
+    for _ in range(100):
+        if len(calls) == 2 and not cluster._health_lock.locked():
+            break
+        time.sleep(0.02)
+    assert len(calls) == 2
+    assert client.get("/api/cluster").json()["self"]["health"]["errors"] == 1

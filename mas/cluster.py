@@ -250,6 +250,9 @@ class Cluster:
         self._pushed: dict[int, str] = {}  # server id → digest of the last state it received
         self.state_sent: dict[int, float] = {}  # server id → when it last received the state
         self._traffic_cache: tuple[float, dict] | None = None
+        self._health: dict | None = None  # the last health summary of this server (see health_summary)
+        self._health_lock = threading.Lock()
+        self.run_checks: Callable[[], list] | None = None  # replaced in tests
 
     # -- this server -------------------------------------------------------------
 
@@ -288,7 +291,35 @@ class Cluster:
         return {"name": self.name(), "version": __version__, "address": self.address(), "role": self.config.cluster_role,
                 "cpus": os.cpu_count(), "load": [float(x) for x in load],
                 "memory": {"total_mb": mem.get("MemTotal"), "available_mb": mem.get("MemAvailable")},
-                "disk": disk_info, "uptime_s": int(float(uptime)), "apps": apps, "gitlab": self._gitlab()}
+                "disk": disk_info, "uptime_s": int(float(uptime)), "apps": apps, "gitlab": self._gitlab(),
+                "health": self.health_summary()}
+
+    HEALTH_TTL = 600  # the checks read the whole server: once every ten minutes at most, in the background
+
+    def health_summary(self) -> dict | None:
+        """The health checks of this server, counted (errors, warnings) with the titles of the errors, for the Servers
+        page of the primary. The last summary is returned at once (None before the first one); a stale one is
+        refreshed in the background, so a probe never waits for the checks."""
+        current = self._health
+        if (current is None or time.time() - current["checked_at"] > self.HEALTH_TTL) and self._health_lock.acquire(
+                blocking=False):
+            threading.Thread(target=self._refresh_health, daemon=True, name="cluster-health").start()
+        return current
+
+    def _refresh_health(self) -> None:
+        try:
+            if self.run_checks is not None:
+                checks = self.run_checks()
+            else:
+                from mas.health import run_checks
+                checks = run_checks(self.host, self.config, dns=False, db=self.db)
+            errors = [c.title for c in checks if c.level == "error"]
+            self._health = {"checked_at": time.time(), "errors": len(errors),
+                            "warnings": sum(1 for c in checks if c.level == "warning"), "titles": errors[:5]}
+        except Exception:  # noqa: BLE001 - the probe goes on without a summary
+            log.exception("health summary failed")
+        finally:
+            self._health_lock.release()
 
     def _gitlab(self) -> list[dict]:
         """A GitLab running on this server, for the primary's GitLab settings (see mas.gitlab.detect)."""

@@ -18,6 +18,7 @@ interface ServerInfo {
   disk: { total_gb: number; free_gb: number } | null;
   uptime_s: number;
   apps: { id: string; name: string; type: string; domain: string | null; replica_of: string | null; status: string | null }[];
+  health?: { checked_at: number; errors: number; warnings: number; titles: string[] } | null;
 }
 interface Peer { id: number; name: string; url: string; address: string | null; info: ServerInfo | null; error: string | null; latency_ms: number | null; down_for_s?: number | null; state_sent_at?: number | null; standby?: boolean }
 interface Overview { self: ServerInfo; servers: Peer[]; tokens: { id: number; name: string; created_at: string; last_used: string | null }[] }
@@ -137,6 +138,24 @@ function Metrics({ info }: { info: ServerInfo }) {
       </div>
       {mem.total_mb && mem.available_mb !== null && <Meter label={t("Memory")} used={mem.total_mb - (mem.available_mb ?? 0)} total={mem.total_mb} unit="MB" />}
       {info.disk && <Meter label={t("Disk")} used={Math.round((info.disk.total_gb - info.disk.free_gb) * 10) / 10} total={info.disk.total_gb} unit="GB" />}
+      {info.health !== undefined && (
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-zinc-500">{t("Health")}</span>
+            {!info.health ? <span className="text-xs text-zinc-500">{t("Checking…")}</span>
+              : info.health.errors === 0 && info.health.warnings === 0 ? <Badge tone="emerald">{t("No problem found")}</Badge>
+              : <>
+                {info.health.errors > 0 && <Badge tone="red">{t("{n} error(s)", { n: info.health.errors })}</Badge>}
+                {info.health.warnings > 0 && <Badge tone="amber">{t("{n} warning(s)", { n: info.health.warnings })}</Badge>}
+              </>}
+          </div>
+          {info.health && info.health.titles.length > 0 && (
+            <ul className="list-disc pl-5 text-xs text-red-600 dark:text-red-400">
+              {info.health.titles.map((title) => <li key={title}>{title}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap gap-1.5">
         {info.apps.map((a) => <Badge key={a.id} tone={a.replica_of ? "violet" : a.status === "failed" ? "red" : "zinc"}>{a.name}{a.replica_of ? ` · ${t("copy of {name}", { name: a.replica_of })}` : ""}</Badge>)}
         {info.apps.length === 0 && <span className="text-xs text-zinc-500">{t("No app yet.")}</span>}
