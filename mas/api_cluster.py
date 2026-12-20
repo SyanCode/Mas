@@ -9,7 +9,7 @@ from collections.abc import Callable
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from mas.cluster import Cluster, ClusterError
+from mas.cluster import PRIMARY_SETTING, Cluster, ClusterError
 from mas.clusterseal import SealMiddleware
 from mas.db import Database
 from mas.deploy import DeployError, Deployer, validate_app, validate_commands
@@ -167,9 +167,10 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
         return cluster.info()
 
     @app.post("/api/cluster/fix")
-    async def fix_here(body: FixBody, who=Depends(peer)) -> dict:
-        return await asyncio.to_thread(call, cluster.fix_here, body.action, body.target,
-                                       f"primary {who.get('name') or ''}".strip() if isinstance(who, dict) else "primary")
+    async def fix_here(body: FixBody, _=Depends(peer)) -> dict:
+        # the name the primary signs its calls with (accept_primary keeps it), as in "primary server web-1"
+        actor = f"primary server {db.get_setting(PRIMARY_SETTING) or ''}".strip()
+        return await asyncio.to_thread(call, cluster.fix_here, body.action, body.target, actor)
 
     @app.put("/api/cluster/state")
     async def receive_state(request: Request, _=Depends(peer)) -> dict:

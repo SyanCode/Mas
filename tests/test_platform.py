@@ -321,6 +321,8 @@ def test_systemd_run_runs_the_command_itself_on_openrc():
     detached = ["systemd-run", "--unit=u", "--no-block", "mas", "self-update"]
     assert translate_argv(detached, "openrc", w) == detached  # started in the background by its caller
     assert translate_argv(["systemd-run", "--wait", "x"], "systemd", w) == ["systemd-run", "--wait", "x"]
+    # sysvinit (Devuan), runit, a container: no systemd to ask, the command runs itself
+    assert translate_argv(["systemd-run", "--quiet", "--wait", "--pipe", "sh", "-c", "x"], "unknown", w) == ["sh", "-c", "x"]
 
 
 def test_dashboard_update_runs_detached_on_openrc(tmp_path, monkeypatch):
@@ -412,3 +414,15 @@ def test_platform_card_says_when_https_refuses_unknown_names_and_serves_http3(tm
                     "    ssl_reject_handshake on;\n}\n")
     feat = next(f for f in detect(host).as_dict()["features"] if f["key"] == "https")
     assert feat["ok"] and feat["detail"].startswith("HTTP/3")
+
+
+def test_a_timer_file_without_systemd_running_renews_nothing(tmp_path):
+    """Devuan (sysvinit) or a container: certbot.timer is installed but never fires, so Mas renews itself."""
+    from mas.host import FixtureHost
+    from mas.renewal import timer
+    root = tmp_path / "root"
+    (root / "lib/systemd/system").mkdir(parents=True)
+    (root / "lib/systemd/system/certbot.timer").write_text("[Timer]\n")
+    assert timer(FixtureHost(tmp_path)) is None  # no /run/systemd/system: systemd is not PID 1
+    (root / "run/systemd/system").mkdir(parents=True)
+    assert timer(FixtureHost(tmp_path)) == "certbot.timer"

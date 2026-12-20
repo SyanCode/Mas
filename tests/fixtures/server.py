@@ -106,6 +106,9 @@ def build(dest: Path, *, docker: bool = True) -> Path:
     root = dest / "root"
     now = datetime.now(timezone.utc)
 
+    # -- init: systemd is PID 1 (its runtime folder), as on a Debian server -----------------
+    (root / "run/systemd/system").mkdir(parents=True, exist_ok=True)
+
     # -- users -------------------------------------------------------------
     _write(root, "/etc/passwd", """
         root:x:0:0:root:/root:/bin/bash

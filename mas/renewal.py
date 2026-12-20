@@ -38,8 +38,9 @@ FAILED = "certrenew:failed"  # why that run failed ("" once one works)
 
 
 def timer(host: Host) -> str | None:
-    """The renewal timer the distribution ships (systemd); None where there is none (OpenRC, openSUSE)."""
-    if host.init_system == "openrc":
+    """The renewal timer the distribution ships (systemd); None where there is none (OpenRC, openSUSE) or where
+    systemd does not run (sysvinit on Devuan, a container: the timer file is there and never fires)."""
+    if host.init_system != "systemd":
         return None
     return next((t for t in TIMERS if any(host.exists(f"{d}/{t}") for d in UNIT_DIRS)), None)
 

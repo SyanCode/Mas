@@ -664,7 +664,7 @@ def test_the_primary_applies_only_safe_fixes_on_another_server(tmp_path, monkeyp
     assert applied == [("swap-create", "swap")]
     with db.tx() as c:
         rows = c.execute("SELECT actor, action, ok FROM audit_log WHERE action = 'fix-swap-create'").fetchall()
-    assert [(r[1], r[2]) for r in rows] == [("fix-swap-create", 1)] and rows[0][0].startswith("primary")
+    assert [(r[1], r[2]) for r in rows] == [("fix-swap-create", 1)] and rows[0][0] == "primary server a"
 
     # the summary offers only the safe fixes, and the primary keeps only those from what a server sends
     cluster = app.state.cluster

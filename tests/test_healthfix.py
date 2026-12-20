@@ -191,6 +191,8 @@ def test_localtime_folder_and_old_openrc_variables_have_their_fix(env):
     assert run[-1].startswith("rmdir /etc/localtime && ")
 
     # OpenRC: apps whose variables file predates the _masenv_ prefix are deployed again
+    host.real("/run/systemd/system").rmdir()  # the fixture's systemd is not PID 1 anymore
+    host._init = None
     for path in ("/run/openrc/softlevel", "/sbin/openrc-run"):
         host.write_text(path, "default")
     db.create_app("shop", name="shop", repo="acme/shop", branch="main", type="node", port=7300, installation_id=1)
@@ -404,6 +406,7 @@ def test_a_clock_nothing_keeps_on_time(env):
 def test_a_clock_nothing_keeps_on_time_on_openrc(env):
     from mas.health import check_clock
     client, host, db, h = env
+    host.real("/run/systemd/system").rmdir()  # an OpenRC server, not the fixture's systemd
     host.write_text("/sbin/openrc-run", "")
     host.write_text("/etc/init.d/ntpd", "")  # busybox's, on Alpine
     host._commands = {"rc-update show default": {"output": "   networking | default\n        crond | default\n"},

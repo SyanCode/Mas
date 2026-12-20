@@ -81,7 +81,7 @@ class Updater:
         return self._unit_state() in ("active", "activating") or update_running(self.config)
 
     def _unit_state(self) -> str:
-        if self.host.init_system == "openrc":  # no transient unit there: the pid of the detached update
+        if self.host.init_system != "systemd":  # no transient unit there: the pid of the detached update
             info = json.loads(self.db.get_setting(STARTED) or "null") or {}
             pid = info.get("pid")
             cmdline = self.host.read_text(f"/proc/{pid}/cmdline") if isinstance(pid, int) else None
@@ -136,7 +136,7 @@ class Updater:
         with log.open("a", encoding="utf-8") as f:
             f.write(f"\n=== update started by {actor} at {time.strftime('%Y-%m-%d %H:%M:%S')} (from {__version__}) ===\n")
         pid = None
-        if self.host.init_system == "openrc":
+        if self.host.init_system != "systemd":  # OpenRC, sysvinit, a container: no systemd-run
             try:
                 pid = self._start_detached([str(mas), "self-update"], log)
             except OSError as exc:

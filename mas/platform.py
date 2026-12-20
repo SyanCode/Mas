@@ -121,7 +121,8 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
 
     - ``docker …`` becomes ``podman …`` when only Podman is installed (Podman takes the same arguments, including
       ``compose``).
-    - On OpenRC, ``systemd-run … cmd`` runs ``cmd`` itself (no sandbox to leave there).
+    - Without systemd as PID 1 (OpenRC, sysvinit as on Devuan, runit, a container), ``systemd-run … cmd`` runs ``cmd``
+      itself: systemd-run cannot work there, and there is no sandbox of mas.service to leave.
     - On OpenRC, ``systemctl start|stop|restart|reload|status|is-active|enable|disable <unit>`` becomes the matching
       ``rc-service`` / ``rc-update`` command, and ``systemctl daemon-reload`` a no-op (``true``). Anything else is
       left as is: it fails as it would without systemd, which the caller already handles.
@@ -131,7 +132,7 @@ def translate_argv(argv: list[str], init: str, which=shutil.which) -> list[str]:
     head = argv[0]
     if head == "docker" and which("docker") is None and which("podman") is not None:
         return ["podman", *argv[1:]]
-    if head == "systemd-run" and init == "openrc":
+    if head == "systemd-run" and init != "systemd":
         return _without_systemd_run(argv)
     if head != "systemctl" or init != "openrc":
         return argv
