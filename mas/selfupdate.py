@@ -276,7 +276,7 @@ def refresh_dashboard_vhost(src: Path, log=print) -> None:
         return
     backup = DASHBOARD_VHOST.with_name(f"{DASHBOARD_VHOST.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}")
     shutil.copy2(DASHBOARD_VHOST, backup)
-    DASHBOARD_VHOST.write_text(rendered, encoding="utf-8")
+    _write_atomic(DASHBOARD_VHOST, rendered)
     test = subprocess.run(["nginx", "-t"], capture_output=True, text=True, check=False)
     if test.returncode != 0:
         shutil.copy2(backup, DASHBOARD_VHOST)
@@ -289,6 +289,21 @@ def refresh_dashboard_vhost(src: Path, log=print) -> None:
 UNIT_PATH = Path("/etc/systemd/system/mas.service")
 
 
+def _write_atomic(path: Path, text: str, mode: int = 0o644) -> None:
+    """Written whole or not at all (a full disk cuts a plain write in the middle: nginx or Mas would not start)."""
+    tmp = path.with_name(f".{path.name}.mas-tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def refresh_unit(src: Path, log=print) -> None:
     """Install the mas.service of the new version (resource settings…) when it changed."""
     template = src / "deploy" / "mas.service"
@@ -299,7 +314,7 @@ def refresh_unit(src: Path, log=print) -> None:
         return
     backup = UNIT_PATH.with_name(f"{UNIT_PATH.name}.mas-bak-{time.strftime('%Y%m%d%H%M%S')}")
     shutil.copy2(UNIT_PATH, backup)
-    UNIT_PATH.write_text(rendered, encoding="utf-8")
+    _write_atomic(UNIT_PATH, rendered)
     _run(["systemctl", "daemon-reload"], log=log)
     log(f"mas.service updated (previous: {backup})")
 
@@ -321,8 +336,7 @@ def refresh_openrc(src: Path, log=print) -> None:
     backup.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(OPENRC_PATH, backup)
     backup.chmod(0o644)
-    OPENRC_PATH.write_text(rendered, encoding="utf-8")
-    OPENRC_PATH.chmod(0o755)
+    _write_atomic(OPENRC_PATH, rendered, 0o755)
     log(f"/etc/init.d/mas updated (previous: {backup})")
 
 
@@ -344,8 +358,7 @@ def refresh_logrotate(src: Path, log=print) -> None:
         return
     if current == rendered or (current is not None and not current.startswith("# Written by Mas")):
         return
-    LOGROTATE_PATH.write_text(rendered, encoding="utf-8")
-    LOGROTATE_PATH.chmod(0o644)
+    _write_atomic(LOGROTATE_PATH, rendered)
     log("/etc/logrotate.d/mas updated")
 
 

@@ -457,13 +457,18 @@ class Host:
             return None
         deadline = time.monotonic() + timeout
         assert proc.stdout is not None
-        for line in proc.stdout:
-            on_line(line.rstrip("\n"))
-            if time.monotonic() > deadline:
+        try:
+            for line in proc.stdout:
+                on_line(line.rstrip("\n"))
+                if time.monotonic() > deadline:
+                    proc.kill()
+                    on_line(f"[mas] timeout after {int(timeout)}s, command killed")
+                    return 124
+            return proc.wait()
+        finally:  # on_line raised (or a timeout): the command never runs on, nor stays a zombie
+            if proc.poll() is None:
                 proc.kill()
-                on_line(f"[mas] timeout after {int(timeout)}s, command killed")
-                return 124
-        return proc.wait()
+            proc.wait()
 
     @property
     def init_system(self) -> str:

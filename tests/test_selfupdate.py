@@ -351,3 +351,26 @@ def test_the_new_version_is_asked_on_its_own_port(tmp_path):
         server.shutdown()
         server.server_close()
     assert not selfupdate._serving(Config(port=server.server_port), wait=0)
+
+
+def test_service_files_are_written_whole_or_not_at_all(tmp_path, monkeypatch):
+    from mas import selfupdate
+
+    unit = tmp_path / "mas.service"
+    unit.write_text("[Service]\nold\n")
+    real_open = open
+
+    def full(path, *a, **k):
+        fh = real_open(path, *a, **k)
+        if str(path).endswith(".mas-tmp"):
+            def write(text):
+                raise OSError(28, "No space left on device")
+            fh.write = write
+        return fh
+    monkeypatch.setattr("builtins.open", full)
+    with pytest.raises(OSError):
+        selfupdate._write_atomic(unit, "[Service]\nnew\n")
+    monkeypatch.undo()
+    assert unit.read_text() == "[Service]\nold\n" and not list(tmp_path.glob(".*mas-tmp"))
+    selfupdate._write_atomic(unit, "[Service]\nnew\n")
+    assert unit.read_text() == "[Service]\nnew\n" and (unit.stat().st_mode & 0o777) == 0o644

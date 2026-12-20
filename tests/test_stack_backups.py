@@ -299,3 +299,20 @@ def test_a_service_that_does_not_stop_is_not_restored(env):
         backups.restore("mc", name)
     assert host.read_text("/srv/mas/stacks/mc/data/world/level.dat") == "day 2"
     assert not host.exists("/srv/mas/stacks/mc/data.before-restore")
+
+
+def test_a_copy_that_would_fill_the_disk_is_refused_before_the_service_stops(env, monkeypatch):
+    import shutil as _shutil
+
+    from mas import stack_backups
+
+    client, host, db, backups, calls, state, h = env
+    name = backups.backup("mc")
+    calls.clear()
+    size = (backups.dir("mc") / name).stat().st_size
+    monkeypatch.setattr(stack_backups.shutil, "disk_usage",
+                        lambda p: _shutil._ntuple_diskusage(10 ** 12, 10 ** 12, size + 1024 ** 3 - 1))
+    time.sleep(1.1)
+    with pytest.raises(BackupError, match="not enough room"):
+        backups.backup("mc")
+    assert calls == []  # never stopped for nothing

@@ -572,7 +572,8 @@ def old_restore_copies(host: Host, config: Config, now: float | None = None) -> 
     """Copies an earlier restore kept under their date (never the latest ``.before-restore``), older than a month."""
     now = now or time.time()
     stacks = str(PurePosixPath(config.apps_dir).parent / "stacks")
-    patterns = [f"{stacks}/*/data.before-restore-*", "/etc/mas/*.before-restore-*",
+    patterns = [f"{stacks}/*/data.before-restore-*", f"{config.apps_dir.rstrip('/')}/*/shared.before-restore-*",
+                "/etc/mas/*.before-restore-*",
                 f"{os.path.dirname(config.db_path)}/*.before-restore-*"]
     out = []
     for path in sorted({p for pattern in patterns for p in host.glob(pattern)}):

@@ -242,6 +242,7 @@ class KeptBackups(StackBackups):
             name = f"{app_id}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.tar.gz"
             for left in target.glob(f".{app_id}-*.partial"):
                 left.unlink(missing_ok=True)
+            self.check_room(app_id, target)
             partial = target / f".{name}.partial"
             stopped = self._units(app) if self.has_database(app_id) else []
             ids = self.host.user_ids(app_user(app_id))

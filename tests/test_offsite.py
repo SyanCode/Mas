@@ -580,3 +580,18 @@ def test_a_service_called_mas_is_never_taken_for_mas_itself(tmp_path):
         validate_app("mas", "acme/web", "main", None, "node")
     with pytest.raises(StackError, match="reserved"):
         client.app.state.stacks.create("custom", "mas", {"image": "nginx:alpine"}, {}, None, "admin")
+
+
+def test_no_encrypted_copy_on_an_almost_full_disk(tmp_path, monkeypatch):
+    import shutil as _shutil
+
+    from mas import offsite as offsite_mod
+
+    client, db, sent, h = setup(tmp_path)
+    client.put("/api/self-backup/remote", headers=h, json=BODY)
+    archive = tmp_path / "mas-20261114-030000.tar.gz"
+    archive.write_bytes(b"archive")
+    monkeypatch.setattr(offsite_mod.shutil, "disk_usage", lambda p: _shutil._ntuple_diskusage(1, 1, 1024 ** 2))
+    assert client.app.state.offsite.upload(archive) is None
+    assert "not enough room" in db.get_setting("selfbackup:remote:failed")
+    assert not list(tmp_path.glob(".mas-offsite-*"))

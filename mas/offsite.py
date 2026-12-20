@@ -16,6 +16,7 @@ import ipaddress
 import json
 import logging
 import os
+import shutil
 import re
 import socket
 import tempfile
@@ -363,6 +364,8 @@ class Offsite:
         if not cfg["enabled"]:
             return None
         try:
+            if shutil.disk_usage(archive.parent).free < archive.stat().st_size + 1024 ** 3:
+                raise OffsiteError("not enough room on the disk for the encrypted copy")
             fd, sealed = tempfile.mkstemp(prefix=".mas-offsite-", suffix=sealedfile.SUFFIX, dir=archive.parent)
             os.close(fd)
             try:

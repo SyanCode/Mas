@@ -501,6 +501,10 @@ class ReleaseLog:
         self._fh = open(path, "a", encoding="utf-8", buffering=1)
         self._echo = echo
         self._secrets: list[str] = []
+        self.broken = False  # stopped writing: the disk is full, or the build printed too much
+        self._written = 0
+
+    MAX_WRITE = 50 * 1024 * 1024  # one build's log at most: a build printing in a loop never fills the disk
 
     def hide(self, values) -> None:
         """Values never written to the log (the app's variables, which the build gets): a build that prints its
@@ -514,7 +518,17 @@ class ReleaseLog:
         for secret in self._secrets:
             if secret in text:
                 text = text.replace(secret, "***")
-        self._fh.write(f"{time.strftime('%H:%M:%S')} {text}\n")
+        if not self.broken:
+            entry = f"{time.strftime('%H:%M:%S')} {text}\n"
+            try:
+                if self._written + len(entry) > self.MAX_WRITE:
+                    self._fh.write(f"{time.strftime('%H:%M:%S')} [mas] log cut at {self.MAX_WRITE // 1024 ** 2} MB\n")
+                    self.broken = True
+                else:
+                    self._fh.write(entry)
+                    self._written += len(entry)
+            except OSError:  # a full disk: the deploy goes on to its own error, never stopped by its log
+                self.broken = True
         if self._echo:
             self._echo(text)
 
@@ -522,7 +536,10 @@ class ReleaseLog:
         self.line(f"==> {text}")
 
     def close(self) -> None:
-        self._fh.close()
+        try:
+            self._fh.close()
+        except OSError:
+            pass
 
 
 @contextlib.contextmanager
@@ -656,14 +673,12 @@ class Deployer:
                 return True
             except (DeployError, GitHubError, EnvError, ActionError) as exc:
                 rlog.line(f"error: {exc}")
-                self.db.update_release(release_id, status="failed", error=str(exc)[:500], finished_at=_now())
-                self._drop_failed(app, release_id, rlog)
+                self._failed(app, release_id, str(exc), rlog)
                 return False
             except Exception as exc:
                 log.exception("deployment %s failed", release_id)
                 rlog.line(f"unexpected error: {exc!r}")
-                self.db.update_release(release_id, status="failed", error=repr(exc)[:500], finished_at=_now())
-                self._drop_failed(app, release_id, rlog)
+                self._failed(app, release_id, repr(exc), rlog)
                 return False
             finally:
                 rlog.close()
@@ -697,6 +712,18 @@ class Deployer:
             raise DeployError(f"only {free // 1024 ** 2} MB free on the disk: free some space (Health → Clean up, "
                               "or Resources → What takes room on the disk) "
                               "before deploying, a build needs at least 1 GB")
+
+    def _failed(self, app: dict, release_id: int, error: str, rlog: ReleaseLog) -> None:
+        """Marked failed and its folder removed, each whatever the other does (a full disk makes either raise):
+        a release left "building" would block the app's next deploys until Mas restarts."""
+        try:
+            self.db.update_release(release_id, status="failed", error=error[:500], finished_at=_now())
+        except Exception:  # noqa: BLE001
+            log.exception("marking release %s failed", release_id)
+        try:
+            self._drop_failed(app, release_id, rlog)
+        except Exception:  # noqa: BLE001
+            log.exception("removing the folder of release %s", release_id)
 
     def _drop_failed(self, app: dict, release_id: int, rlog: ReleaseLog) -> None:
         """The folder of a failed build goes at once: it is never a rollback target, and a few failed builds of a
@@ -1713,6 +1740,44 @@ class Deployer:
             if name.startswith(".tmp-"):
                 self.host.remove(f"{paths.releases}/{name}")
         self._prune_logs(app["id"])
+        self._prune_caches(app, paths, rlog)
+
+    # Download caches of the package managers in the app's HOME (builds run with HOME=<app>/.home): every
+    # dependency bump adds to them and nothing else removes them. Never the PHP sessions or temporary files there.
+    BUILD_CACHES = (".npm/_cacache", ".cache/pip", ".cache/composer", ".cache/yarn", ".cache/pnpm",
+                    ".local/share/pnpm/store", ".bun/install/cache")
+    CACHE_MAX = 1024 ** 3
+
+    @staticmethod
+    def _tree_size(path: str, stop: int) -> int:
+        total = 0
+        try:
+            for _top, _dirs, files, dir_fd in os.fwalk(path, follow_symlinks=False):
+                for name in files:
+                    try:
+                        total += os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+                if total > stop:
+                    return total
+        except OSError:
+            pass
+        return total
+
+    def _prune_caches(self, app: dict, paths: AppPaths, rlog: ReleaseLog) -> None:
+        """A build cache over CACHE_MAX is emptied, by the app's own user (the folder is the app's: a link put there
+        leads nowhere root could be made to delete)."""
+        user = app_user(app["id"])
+        for rel in self.BUILD_CACHES:
+            path = f"{paths.home}/{rel}"
+            real = self._r(path)
+            if os.path.islink(real) or not os.path.isdir(real):
+                continue
+            if self._tree_size(real, self.CACHE_MAX) <= self.CACHE_MAX:
+                continue
+            res = self.host.run(["runuser", "-u", user, "--", "rm", "-rf", "--", real], timeout=900)
+            if res is not None and res.ok:
+                rlog.line(f"emptied the build cache {rel} (over {self.CACHE_MAX // 1024 ** 3} GB)")
 
     KEEP_LOGS = 100
 
@@ -1851,7 +1916,7 @@ class Deployer:
                 rlog.step("nginx")
                 self._install_vhost(app, app_type, paths, rlog)
             self._health(app, app_type, f"{rel}/out" if export else rel, rlog)
-        except (DeployError, EnvError) as exc:
+        except Exception as exc:  # a full disk (OSError) too: current never stays on a release that was not checked
             rlog.line(f"error: {exc}")
             if handed is not None:
                 self._give_back(app, handed, rlog)

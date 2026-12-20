@@ -11,6 +11,7 @@ removing it keeps them.
 from __future__ import annotations
 
 import gzip
+import shutil
 import json
 import os
 import logging
@@ -177,6 +178,23 @@ class StackBackups:
                 return True
         return False
 
+    MIN_FREE = 1024 ** 3  # left free after the copy: the database, the logs and the sites keep writing
+
+    def check_room(self, app_id: str, target: Path) -> None:
+        """Refuse a copy that would fill the disk (estimated from the last one, half again for growth): one that
+        fails at 100% stops the service and breaks every other write on the disk meanwhile, every night."""
+        last = sorted(target.glob(f"{app_id}-*.tar.gz"))
+        if not last:
+            return
+        try:
+            need = int(last[-1].stat().st_size * 1.5) + self.MIN_FREE
+            free = shutil.disk_usage(target).free
+        except OSError:
+            return
+        if free < need:
+            raise BackupError(f"not enough room for the copy: {free // 1024 ** 2} MB free, about "
+                              f"{need // 1024 ** 2} MB needed (free some space, or keep fewer copies)")
+
     def _tar(self, argv: list[str]) -> None:
         res = self.host.run(argv, timeout=6 * 3600)
         if res is None or not res.ok:
@@ -197,6 +215,7 @@ class StackBackups:
             running = self._running(app)
             for left in target.glob(f".{app_id}-*.partial"):  # a copy cut short by a restart of Mas
                 left.unlink(missing_ok=True)
+            self.check_room(app_id, target)
             # Written under a name the list and the rotation never see, renamed once tar has finished: a copy cut
             # short (a full disk, Mas restarted) is never shown as a backup, nor pushes a good one out.
             partial = target / f".{name}.partial"

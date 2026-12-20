@@ -515,8 +515,10 @@ def test_old_copies_kept_by_restores_are_reported_and_removed_on_request(env):
     host.write_text("/srv/mas/stacks/mc/data.before-restore/world/level.dat", "latest")  # never listed
     host.write_text("/srv/mas/stacks/mc/data.before-restore-20261215-030000/world/level.dat", "recent")
     host.write_text("/etc/mas/secret.key.before-restore-20261001-120000", "k")
+    host.write_text("/srv/mas/apps/web/shared.before-restore-20261002-030000/uploads/a.png", "kept folder")
     for p in ("/srv/mas/stacks/mc/data.before-restore-20261101-030000", "/srv/mas/stacks/mc/data.before-restore",
-              "/etc/mas/secret.key.before-restore-20261001-120000"):
+              "/etc/mas/secret.key.before-restore-20261001-120000",
+              "/srv/mas/apps/web/shared.before-restore-20261002-030000"):
         os.utime(host.real(p), (old_t, old_t))
     checks = client.get("/api/health/checks", params={"refresh": 1}).json()["checks"]
     found = next(c for c in checks if c["action"] and c["action"]["id"] == "restore-copies-clean")
@@ -525,6 +527,7 @@ def test_old_copies_kept_by_restores_are_reported_and_removed_on_request(env):
     assert r.status_code == 200, r.text
     assert not host.exists("/srv/mas/stacks/mc/data.before-restore-20261101-030000")
     assert not host.exists("/etc/mas/secret.key.before-restore-20261001-120000")
+    assert not host.exists("/srv/mas/apps/web/shared.before-restore-20261002-030000")
     assert host.exists("/srv/mas/stacks/mc/data.before-restore") and host.exists(
         "/srv/mas/stacks/mc/data.before-restore-20261215-030000")
 

@@ -1554,3 +1554,73 @@ def test_health_says_when_the_watch_is_off(env):
     db.set_setting("deploy:watch:off", "1")
     [c] = health.check_deploy_watch(db)
     assert c.level == "info" and "deploy-watch on" in c.fix
+
+
+def test_a_full_disk_after_the_switch_rolls_back_like_any_error(env, monkeypatch):
+    host, db, config, deployer = env["host"], env["db"], env["config"], env["deployer"]
+    first, _ = deploy_once(env, SHA1)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(deployer, "_install_unit", full)
+    second, ok = deploy_once(env, SHA2)
+    assert not ok and db.get_release(second)["status"] == "failed"
+    assert host.readlink(app_paths(config, "web").current).endswith(SHA1)  # never left on the unchecked release
+    assert db.get_release(first)["status"] == "live"
+
+
+def test_a_build_log_on_a_full_disk_never_stops_the_failure_from_being_recorded(env, monkeypatch, tmp_path):
+    from mas.deploy import ReleaseLog
+    db, deployer = env["db"], env["deployer"]
+    deploy_once(env, SHA1)
+    real_init = ReleaseLog.__init__
+
+    def on_full_disk(self, path, echo=None):
+        real_init(self, Path("/dev/full"), echo)  # every write: ENOSPC
+    monkeypatch.setattr(ReleaseLog, "__init__", on_full_disk)
+    env["health"]["ok"] = False
+    second, ok = deploy_once(env, SHA2)
+    assert not ok and db.get_release(second)["status"] == "failed"  # not left "building"
+    assert db.get_release(second)["path"] is None  # its folder is gone
+
+    monkeypatch.undo()
+    seen = []
+    log = ReleaseLog(tmp_path / "x.log", seen.append)
+    log.MAX_WRITE = 100
+    for i in range(10):
+        log.line(f"line {i} " + "x" * 20)
+    log.close()
+    assert len(seen) == 10 and "log cut at" in (tmp_path / "x.log").read_text()
+    assert (tmp_path / "x.log").stat().st_size < 200
+
+
+def test_a_build_whose_output_cannot_be_written_is_stopped(tmp_path):
+    import sys
+    import time
+
+    from mas.host import Host
+
+    host = Host(tmp_path)
+    started = time.monotonic()
+
+    def full(line):
+        raise OSError(28, "No space left on device")
+    with pytest.raises(OSError):
+        host.stream([sys.executable, "-c", "import time\nprint('x', flush=True)\ntime.sleep(30)"], full)
+    assert time.monotonic() - started < 10  # killed and waited for, not left running
+
+
+def test_big_build_caches_are_emptied_by_the_apps_user(env):
+    host, config, deployer = env["host"], env["config"], env["deployer"]
+    deploy_once(env, SHA1)
+    home = host.real(app_paths(config, "web").home)
+    cache = home / ".npm" / "_cacache"
+    cache.mkdir(parents=True)
+    with open(cache / "big", "wb") as fh:
+        fh.truncate(deployer.CACHE_MAX + 1)  # sparse
+    (home / ".cache" / "pip").mkdir(parents=True)
+    (home / ".cache" / "pip" / "small").write_text("x")
+    host.executed.clear()
+    deploy_once(env, SHA2)
+    removals = [a for a in host.executed if a[:1] == ["runuser"] and "rm" in a]
+    assert removals == [["runuser", "-u", "mas-web", "--", "rm", "-rf", "--", str(cache)]]

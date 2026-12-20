@@ -126,6 +126,11 @@ class Updater:
             raise UpdateError("an update is already running")
         mas = Path(self.config.venv_dir) / "bin" / "mas"
         log = self.log_path
+        try:
+            if log.stat().st_size > 5 * 1024 * 1024:  # one older copy: the log of every update never piles up
+                log.replace(log.with_name(log.name + ".1"))
+        except OSError:
+            pass
         size = log.stat().st_size if log.exists() else 0
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a", encoding="utf-8") as f:

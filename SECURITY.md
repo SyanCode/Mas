@@ -1077,3 +1077,11 @@ Found by an internal review and fixed:
     built before the virtual environment is replaced, the database is copied to `mas.db.before-update` before the
     restart, and if a step fails or the new version does not answer on its port within 90 seconds, the previous
     source, dashboard and service files are put back and Mas is restarted on them.
+  - **Full disk**: a build log that cannot be written (or passes 50 MB) stops being written instead of breaking
+    the deploy's own error handling, so a failed release is always marked failed and its folder removed; a
+    command whose output cannot be handled is killed and waited for; any error after the switch of `current`
+    (a full disk included) rolls back to the previous release; service and app backups refuse to start (before
+    stopping anything) when the disk lacks the size of the last copy and a half plus 1 GB, the off-site copy
+    when it lacks the archive's size plus 1 GB; build caches in an app's home over 1 GB are emptied by the app's
+    own user; the dashboard vhost, `mas.service`, the OpenRC script and the logrotate file are written to a
+    temporary file then renamed.
