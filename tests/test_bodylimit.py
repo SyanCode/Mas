@@ -113,3 +113,19 @@ def test_nginx_lets_the_dashboard_uploads_through():
     assert limit_for("/api/maintenance/pages/import") == "16m"  # pages up to 15 MB
     assert limit_for("/api/cms/sites/shop/media/delete") == "2m"
     assert limit_for("/api/login") == "2m"
+
+
+def test_public_routes_take_small_bodies_only(tmp_path):
+    from mas.api import create_app
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    app = create_app(host, Config(cookie_secure=False), Database(tmp_path / "mas.db"), background=False)
+    client = TestClient(app)
+    big = b"x" * (65 * 1024)
+    for path in ("/t/e", "/t/k", "/api/login", "/api/signup", "/api/login/passkey", "/d/abcdef"):
+        assert client.post(path, content=big, headers={"content-type": "application/json"}).status_code == 413, path
+    # a chunked body (no Content-Length) is cut too
+    assert client.post("/t/e", content=iter([b"x" * 40_000, b"x" * 40_000])).status_code == 413
+    assert client.post("/t/e", content=b'{"g": "signup"}').status_code == 204
+    # the logged-in routes keep the larger limit
+    r = client.post("/api/apps", content=b"x" * (65 * 1024), headers={"content-type": "application/json"})
+    assert r.status_code != 413

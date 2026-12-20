@@ -1105,3 +1105,6 @@ Found by an internal review and fixed:
     reading its body, refuse for ten minutes an address that sent 20 invalid signatures, and read at most six bodies
     at once (others get a 503 with `Retry-After`, which GitHub and GitLab retry), so a stranger cannot make Mas hold
     gigabytes of unsigned payloads.
+  - **Small bodies on public routes**: the routes anyone can reach without an account (goals `/t/e`, cookie choices
+    `/t/k`, sign-in, sign-up, share passwords `/d/…`) take bodies of 64 KB at most, chunked or not, instead of the
+    dashboard's 16 MB; a chunked body cut off by the limit now always gets a 413, never a server error.

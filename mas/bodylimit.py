@@ -20,22 +20,32 @@ STREAMED = re.compile(r"^/api/(shares/[^/]+/content|cms/sites/[^/]+/(media|uploa
                       r"|gitlab/webhook)$")
 
 
+# Routes open to anyone, whose bodies are a few hundred bytes (a goal, a cookie choice, a sign-in, a password form):
+# capped much lower, so a stranger cannot make Mas hold 16 MB per request before anything is checked.
+PUBLIC_LIMIT = 64 * 1024
+PUBLIC_SMALL = re.compile(r"^/(t/[ek]|d/[^/]+|api/(login(/passkey(/options)?)?|signup))$")
+
+
 class TooLarge(Exception):
     pass
 
 
 class BodyLimit:
-    def __init__(self, app, limit: int = DEFAULT_LIMIT, exempt: re.Pattern | None = None):
-        self.app, self.limit, self.exempt = app, limit, exempt
+    def __init__(self, app, limit: int = DEFAULT_LIMIT, exempt: re.Pattern | None = None,
+                 small: re.Pattern | None = PUBLIC_SMALL):
+        self.app, self.default, self.exempt, self.small = app, limit, exempt, small
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or (self.exempt is not None and self.exempt.match(scope.get("path", ""))):
             await self.app(scope, receive, send)
             return
+        limit = self.default
+        if self.small is not None and self.small.match(scope.get("path", "")):
+            limit = min(limit, PUBLIC_LIMIT)
         for name, value in scope.get("headers", []):
             if name == b"content-length":
                 try:
-                    if int(value) > self.limit:
+                    if int(value) > limit:
                         await self._refuse(send)
                         return
                 except ValueError:
@@ -49,7 +59,7 @@ class BodyLimit:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.limit:
+                if received > limit:
                     over = True
                     raise TooLarge
             return message
@@ -67,7 +77,9 @@ class BodyLimit:
 
         try:
             await self.app(scope, limited_receive, tracking_send)
-        except TooLarge:
+        except Exception:  # TooLarge, alone or inside the ExceptionGroup of a middleware's task group
+            if not over:
+                raise
             if not started:
                 await self._refuse(send)
 
