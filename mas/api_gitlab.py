@@ -17,6 +17,7 @@ from mas.config import Config
 from mas.db import Database
 from mas.envcrypt import load_fernet
 from mas.host import Host
+from mas.webhook_guard import WebhookGuard
 
 MAX_WEBHOOK_BYTES = 5 * 1024 * 1024
 
@@ -40,9 +41,12 @@ class MirrorBody(BaseModel):
 
 def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_session: Callable,
              require_password: Callable, deployer, scanner, cluster, mirror: gl_mod.Mirror,
-             backup: gl_mod.OmnibusBackup | None = None) -> Callable:
+             backup: gl_mod.OmnibusBackup | None = None, client_ip: Callable | None = None,
+             hook_guard: WebhookGuard | None = None) -> Callable:
     """Returns the ``gitlab()`` factory (None while no GitLab is connected)."""
     cache: dict = {}
+    hook_guard = hook_guard or WebhookGuard()
+    client_ip = client_ip or (lambda r: r.client.host if r.client else "")
 
     def gitlab() -> gl_mod.GitLab | None:
         try:
@@ -177,15 +181,13 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
 
     @app.post("/api/gitlab/webhook")
     async def webhook(request: Request) -> dict:
-        body = bytearray()
-        async for chunk in request.stream():
-            body.extend(chunk)
-            if len(body) > MAX_WEBHOOK_BYTES:
-                raise HTTPException(413, "webhook payload too large")
-        key, header = secret(), request.headers.get("x-gitlab-token")
+        ip, header = client_ip(request), request.headers.get("x-gitlab-token")
+        body = await hook_guard.read(request, ip, header, MAX_WEBHOOK_BYTES)
+        key = secret()
         try:
-            payload = json.loads(bytes(body))
+            payload = json.loads(body)
         except ValueError:
+            hook_guard.failed(ip)
             raise HTTPException(400, "invalid JSON") from None
         repo = str(((payload.get("project") if isinstance(payload, dict) else None) or {}).get("path_with_namespace") or "")
         if not key or not repo or not gl_mod.verify_token(gl_mod.hook_token(key, repo), header):
@@ -195,6 +197,7 @@ def register(app: FastAPI, *, host: Host, config: Config, db: Database, current_
                 # delivery is refused (anyone holding the shared one could have written it); the next ones pass.
                 asyncio.get_running_loop().run_in_executor(None, renew_hooks, repo)
                 raise HTTPException(401, "this webhook's secret was renewed: the next delivery is accepted")
+            hook_guard.failed(ip)
             raise HTTPException(401, "invalid token")
         # A captured delivery must not be replayable, with its id or without it (the id is a header like any other).
         delivery = request.headers.get("x-gitlab-event-uuid", "")

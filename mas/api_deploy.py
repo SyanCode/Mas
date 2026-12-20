@@ -42,6 +42,7 @@ from mas.health import run_checks
 from mas.healthfix import ACTIONS, FixError, HealthFixer
 from mas.host import Host
 from mas.stacks import masked_options
+from mas.webhook_guard import WebhookGuard
 from mas.models import ServiceType
 from mas.state import Scanner
 
@@ -49,7 +50,6 @@ log = logging.getLogger(__name__)
 
 FINAL_STATUSES = {"live", "failed", "superseded"}
 HEALTH_TTL = 300
-MAX_WEBHOOK_BYTES = 25 * 1024 * 1024  # GitHub's maximum webhook payload size
 
 
 class ManifestBody(BaseModel):
@@ -212,6 +212,7 @@ def register(
     appdb=None,
     projects=None,
     client_ip: Callable | None = None,
+    hook_guard: WebhookGuard | None = None,
     kept_backups=None,
 ) -> None:
     manifest_states: dict[str, tuple[int, float]] = {}
@@ -399,16 +400,15 @@ def register(
         return found
 
 
+    default_guard = WebhookGuard()
+
     @app.post("/api/github/webhook")
     async def github_webhook(request: Request) -> dict:
-        # Do not trust Content-Length: chunked requests can omit it or lie.
-        body = bytearray()
-        async for chunk in request.stream():
-            body.extend(chunk)
-            if len(body) > MAX_WEBHOOK_BYTES:
-                raise HTTPException(413, "webhook payload too large")
-        body = bytes(body)
-        if not verify_signature(config.github_webhook_secret, body, request.headers.get("x-hub-signature-256")):
+        ip = client_ip(request) if client_ip else (request.client.host if request.client else "")
+        signature = request.headers.get("x-hub-signature-256")
+        body = await (hook_guard or default_guard).read(request, ip, signature)
+        if not verify_signature(config.github_webhook_secret, body, signature):
+            (hook_guard or default_guard).failed(ip)
             raise HTTPException(401, "invalid signature")
         # A captured (validly signed) delivery must not be replayable. The delivery id is not signed (GitHub signs
         # the body only), so a replay could drop or change it: the body itself is remembered too.

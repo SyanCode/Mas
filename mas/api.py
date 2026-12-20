@@ -29,6 +29,7 @@ from mas import preview as preview_mod
 from mas import __version__, advisor as advisor_mod, ai as ai_mod, claudelogin as claudelogin_mod, api_advisor, robot as robot_mod, agent_apps, api_cluster, cms_backup, mcp_endpoint, api_cms, api_maintenance, api_projects, api_resources, api_shares, shares as shares_mod, api_deploy, api_dns, api_stacks, api_supabase, auth, masclient, runtime
 from mas import api_gitlab, gitlab as gitlab_mod
 from mas import api_jobs
+from mas.webhook_guard import WebhookGuard
 from mas.jobs import Jobs
 from mas.actions import CONFIRM_ACTIONS, ActionError, available_actions, nginx_reload, run_action
 from mas.appdb import AppDatabases
@@ -1641,9 +1642,11 @@ def create_app(
         return mcp_payload()
 
     app.state.deployer = deployer
+    hook_guard = WebhookGuard()  # one for GitHub and GitLab: a single cap on the bodies read at once
     api_deploy.register(app, host=host, config=config, db=db, scanner=scanner, current_session=current_session,
                         deployer=deployer, github_client=github_client, reset_github=github_cache.clear,
-                        appdb=appdb, projects=projects, client_ip=client_ip, kept_backups=kept_backups)
+                        appdb=appdb, projects=projects, client_ip=client_ip, kept_backups=kept_backups,
+                        hook_guard=hook_guard)
     api_projects.register(app, host=host, config=config, db=db, scanner=scanner, current_session=current_session,
                           deployer=deployer, projects=projects)
     app.state.projects = projects
@@ -1670,7 +1673,8 @@ def create_app(
     gitlab_backup = gitlab_mod.OmnibusBackup(host, db, Path(db.path).parent, offsite)
     gitlab_ref[0] = api_gitlab.register(app, host=host, config=config, db=db, current_session=current_session,
                                         require_password=require_password, deployer=deployer, scanner=scanner,
-                                        cluster=cluster, mirror=mirror, backup=gitlab_backup)
+                                        cluster=cluster, mirror=mirror, backup=gitlab_backup,
+                                        client_ip=client_ip, hook_guard=hook_guard)
     app.state.gitlab_backup = gitlab_backup
     deployer.gitlab = robot.gitlab = gitlab_ref[0]
     app.state.mirror = mirror

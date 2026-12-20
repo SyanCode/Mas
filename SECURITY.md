@@ -1101,3 +1101,7 @@ Found by an internal review and fixed:
     its id; when they differ (a person editing the title of Renovate's merge request) the author is unknown and
     taken as a bot, so its preview never gets the app's variables (nor exists when bot previews are off). nginx
     lets GitLab payloads through up to 25 MB, as GitHub's.
+  - **Webhook flooding**: the public GitHub and GitLab webhook routes refuse a request without a signature before
+    reading its body, refuse for ten minutes an address that sent 20 invalid signatures, and read at most six bodies
+    at once (others get a 503 with `Retry-After`, which GitHub and GitLab retry), so a stranger cannot make Mas hold
+    gigabytes of unsigned payloads.

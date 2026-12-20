@@ -1624,3 +1624,35 @@ def test_big_build_caches_are_emptied_by_the_apps_user(env):
     deploy_once(env, SHA2)
     removals = [a for a in host.executed if a[:1] == ["runuser"] and "rm" in a]
     assert removals == [["runuser", "-u", "mas-web", "--", "rm", "-rf", "--", str(cache)]]
+
+
+def test_webhook_refuses_an_address_after_many_bad_signatures(api):
+    client, *_ = api
+    raw, sig = signed({"zen": "hi"})
+    forged = "sha256=" + "0" * 64
+    from mas import webhook_guard
+    for _ in range(webhook_guard.FAILS):
+        r = client.post("/api/github/webhook", content=raw, headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": forged})
+        assert r.status_code == 401
+    # Even a valid delivery from that address waits now: its body is not read.
+    r = client.post("/api/github/webhook", content=raw, headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": sig})
+    assert r.status_code == 429 and r.headers["retry-after"]
+
+
+def test_webhook_reads_few_bodies_at_once():
+    import asyncio
+    from mas.webhook_guard import MAX_READING, WebhookGuard
+    from fastapi import HTTPException
+
+    class Req:
+        async def stream(self):
+            yield b"x"
+
+    guard = WebhookGuard()
+    assert asyncio.run(guard.read(Req(), "1.2.3.4", "sig")) == b"x"
+    assert guard.reading == 0  # released after the read
+    guard.reading = MAX_READING
+    for signature in ("sig", None):
+        with pytest.raises(HTTPException) as e:
+            asyncio.run(guard.read(Req(), "1.2.3.4", signature))
+        assert e.value.status_code == (503 if signature else 401)
