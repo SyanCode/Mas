@@ -1160,3 +1160,7 @@ Found by an internal review and fixed:
     `mas-app-<id>.<n>` counts as an instance.
   - **`systemctl enable/disable --now` outside systemd**: on OpenRC and sysvinit the service is now also started or
     stopped; before, an instance removed by a scale down kept running on its port.
+  - **No log read through a hard link**: Mas (root) shows a log file only when it has a single link, as it already
+    refused a symbolic link. Where `fs.protected_hardlinks` is off (Alpine, Devuan without systemd), a service's user
+    could otherwise link `/etc/shadow` into its log folder and have it shown in the dashboard. Health reports that
+    setting off and turns it on with `fs.protected_symlinks` (`/etc/sysctl.d/60-mas-protect-links.conf`).

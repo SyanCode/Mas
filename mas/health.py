@@ -661,6 +661,24 @@ def units_without_sandbox_update(host: Host) -> list[str]:
     return sorted(found)
 
 
+def check_link_protection(host: Host) -> list[Check]:
+    """fs.protected_hardlinks and fs.protected_symlinks: off (the kernel's default, which systemd turns on but Alpine
+    or Devuan may not), any user may hard-link /etc/shadow into a folder of theirs, or plant a link in /tmp, and wait
+    for a program run as root to read or write through it."""
+    off = [name for name in ("protected_hardlinks", "protected_symlinks")
+           if (host.read_text(f"/proc/sys/fs/{name}", 16) or "").strip() == "0"]
+    if not off:
+        return []
+    return [Check("warning", "security", "Links to other users' files are allowed",
+                  f"{' and '.join('fs.' + n for n in off)} {'is' if len(off) == 1 else 'are'} off: a user of this "
+                  "server (an app's, a service's) can link a file they cannot read, such as /etc/shadow, into a "
+                  "folder of theirs, and a program run as root that reads or writes it there (a log viewer, a "
+                  "backup) works on the real file.",
+                  "printf 'fs.protected_hardlinks = 1\\nfs.protected_symlinks = 1\\n' | sudo tee "
+                  "/etc/sysctl.d/60-mas-protect-links.conf && sudo sysctl -p /etc/sysctl.d/60-mas-protect-links.conf",
+                  action="protect-links", target="links")]
+
+
 def check_platform(host: Host) -> list[Check]:
     """What this kind of machine cannot do (mas.platform), so nobody discovers it at the first deployment."""
     from mas.platform import detect_init
@@ -1772,7 +1790,7 @@ def run_checks(host: Host, config: Config | None = None, dns: bool = True, publi
             "dodged. Writing them again takes a few seconds and changes nothing else.",
             fix=f"sudo mas front {front['server']}"))
     checks += check_platform(host) + check_firewall(host) + check_http3_firewall(host) + check_updates(host) + check_clock(host)
-    checks += check_logrotate(host)
+    checks += check_logrotate(host) + check_link_protection(host)
     checks += check_ssh(host, sockets) + check_disk(host, disk_paths(ctx.config)) + check_restore_copies(host, ctx.config)
     checks += check_removed_folders(host, ctx.config)
     checks += check_exposed_data(sockets)

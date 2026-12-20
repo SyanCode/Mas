@@ -48,6 +48,10 @@ ACTIONS: dict[str, dict] = {
                     "confirm": "Mas creates /swapfile (1 or 2 GB, if the disk keeps 2 GB free), turns it on now and "
                                "at boot (swapfile.swap) and sets vm.swappiness=10: it is only used when the memory "
                                "is full."},
+    "protect-links": {"label": "Protect the links", "danger": False,
+                      "confirm": "Mas turns on fs.protected_hardlinks and fs.protected_symlinks now and at boot "
+                                 "(/etc/sysctl.d/60-mas-protect-links.conf): nobody can link another user's file "
+                                 "anymore. Programs that relied on it are rare."},
     "localtime-fix": {"label": "Repair /etc/localtime", "danger": False,
                       "confirm": "Mas removes the folder (only if it is empty, as Docker leaves it) and, when time "
                                  "zones are installed, points /etc/localtime to UTC."},
@@ -94,6 +98,10 @@ ACTIONS: dict[str, dict] = {
                       "confirm": "Each app is deployed again from its branch, one after the other, as with Deploy: "
                                  "it gets the settings of this version of Mas."},
 }
+PROTECT_LINKS_SCRIPT = ("printf '# Written by Mas (Health): no link to the files of another user.\\n"
+                        "fs.protected_hardlinks = 1\\nfs.protected_symlinks = 1\\n' "
+                        "> /etc/sysctl.d/60-mas-protect-links.conf && "
+                        "sysctl -q -w fs.protected_hardlinks=1 fs.protected_symlinks=1")
 LOCALTIME_SCRIPT = ("rmdir /etc/localtime && if [ -f /usr/share/zoneinfo/UTC ]; then "
                     "ln -s /usr/share/zoneinfo/UTC /etc/localtime; fi")
 # Run by systemd (PID 1) through systemd-run: mas.service cannot write /etc nor kernel settings.
@@ -264,6 +272,12 @@ class HealthFixer:
         return getattr(self, "_" + action.replace("-", "_"))(target)
 
     # -- this server ------------------------------------------------------------------
+
+    def _protect_links(self, target: str) -> dict:
+        # through systemd-run: mas.service cannot write /etc (elsewhere, run as is)
+        ok, out = self._run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "sh", "-c",
+                             PROTECT_LINKS_SCRIPT])
+        return {"ok": ok, "output": out or ("links are protected" if ok else "failed")}
 
     def _localtime_fix(self, target: str) -> dict:
         if not self.host.is_dir("/etc/localtime"):

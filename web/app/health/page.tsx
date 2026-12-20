@@ -33,6 +33,7 @@ const FIX_TEXTS = [
   msg("Reload after each renewal"), msg("Adds a certbot hook that reloads nginx (or Apache) after each renewal, so the new certificate is served at once."),
   msg("Restart nginx under systemd"), msg("Every site is down for about a second while the stray nginx is stopped and systemd starts it again."),
   msg("Create a swap file"), msg("Mas creates /swapfile (1 or 2 GB, if the disk keeps 2 GB free), turns it on now and at boot (swapfile.swap) and sets vm.swappiness=10: it is only used when the memory is full."),
+  msg("Protect the links"), msg("Mas turns on fs.protected_hardlinks and fs.protected_symlinks now and at boot (/etc/sysctl.d/60-mas-protect-links.conf): nobody can link another user's file anymore. Programs that relied on it are rare."),
   msg("Repair /etc/localtime"), msg("Mas removes the folder (only if it is empty, as Docker leaves it) and, when time zones are installed, points /etc/localtime to UTC."),
   msg("Deploy these apps again"), msg("Each app is deployed again from its branch, one after the other, as with Deploy: it gets the settings of this version of Mas."),
 ];

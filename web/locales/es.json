@@ -2519,5 +2519,7 @@
   "Mas applies this fix on that server, after checking there that the problem is still present.": "Mas aplica esta corrección en ese servidor, tras comprobar allí que el problema sigue presente.",
   "No supported init system found (systemd, OpenRC or sysvinit).": "No se encontró ningún sistema de inicio compatible (systemd, OpenRC o sysvinit).",
   "Deploying apps needs systemd, OpenRC or sysvinit. Discovery and health checks work.": "Desplegar apps requiere systemd, OpenRC o sysvinit. El descubrimiento y las comprobaciones de salud funcionan.",
-  "Apps from GitHub and GitLab run from init scripts that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.": "Las apps de GitHub y GitLab se ejecutan desde scripts de inicio que las vuelven a arrancar tras un fallo, con su propio usuario, sin el aislamiento de systemd ni límite de memoria."
+  "Apps from GitHub and GitLab run from init scripts that start them again after a crash, as their own user, without systemd's sandbox or a memory limit.": "Las apps de GitHub y GitLab se ejecutan desde scripts de inicio que las vuelven a arrancar tras un fallo, con su propio usuario, sin el aislamiento de systemd ni límite de memoria.",
+  "Protect the links": "Proteger los enlaces",
+  "Mas turns on fs.protected_hardlinks and fs.protected_symlinks now and at boot (/etc/sysctl.d/60-mas-protect-links.conf): nobody can link another user's file anymore. Programs that relied on it are rare.": "Mas activa fs.protected_hardlinks y fs.protected_symlinks ahora y al arrancar (/etc/sysctl.d/60-mas-protect-links.conf): nadie puede ya enlazar el archivo de otro usuario. Los programas que dependían de ello son raros."
 }

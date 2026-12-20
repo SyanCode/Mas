@@ -883,3 +883,39 @@ def test_automatic_updates_on_devuan_need_cron(env):
     assert not [c for c in check_updates(host) if c.action == "updates-auto"]
     from mas.healthfix import AUTO_UPDATES_SCRIPTS
     assert "apt-get install -y -qq cron" in AUTO_UPDATES_SCRIPTS["debian"]  # the fix makes cron run it
+
+
+def test_links_to_other_users_files_are_reported_and_protected(tmp_path):
+    """fs.protected_hardlinks off (no systemd to turn it on: Alpine, Devuan): reported, and the fix turns both on."""
+    from mas.health import check_link_protection
+    import subprocess
+
+    from mas.healthfix import PROTECT_LINKS_SCRIPT, FixError, HealthFixer
+    host = FixtureHost(server.build(tmp_path / "srv"))
+    assert check_link_protection(host) == []  # not readable: nothing said
+    host.write_text("/proc/sys/fs/protected_hardlinks", "0\n")
+    host.write_text("/proc/sys/fs/protected_symlinks", "1\n")
+    [c] = check_link_protection(host)
+    assert c.level == "warning" and c.action == "protect-links" and "fs.protected_hardlinks is off" in c.detail
+    host._commands = {**host._commands, "*": {"returncode": 0}}
+    fixer = HealthFixer(host, Config(), tmp_path / "backups")
+    assert fixer.apply("protect-links", "links")["ok"]
+    assert ["sh", "-c", PROTECT_LINKS_SCRIPT] in [host._argv(a)[-3:] for a in host.executed]
+    assert subprocess.run(["sh", "-n", "-c", PROTECT_LINKS_SCRIPT]).returncode == 0
+    host.write_text("/proc/sys/fs/protected_hardlinks", "1\n")
+    with pytest.raises(FixError):  # fixed: nothing to do anymore
+        fixer.apply("protect-links", "links")
+
+
+def test_logs_are_never_read_through_a_hard_link(tmp_path):
+    """A user who may link /etc/shadow into the log folder of their service gets nothing shown."""
+    import os
+
+    from mas.host import Host
+    host = Host(tmp_path)
+    (tmp_path / "secret").write_text("root:$6$hash\n")
+    (tmp_path / "log").mkdir()
+    os.link(tmp_path / "secret", tmp_path / "log" / "error.log")
+    assert host.tail("/log/error.log", 10) is None
+    (tmp_path / "log" / "app.log").write_text("ok\n")
+    assert host.tail("/log/app.log", 10) == ["ok"]
