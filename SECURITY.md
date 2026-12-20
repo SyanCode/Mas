@@ -1122,3 +1122,6 @@ Found by an internal review and fixed:
     rollback), Mas compares the files git does not track (ignored ones included) with the files of the commit; when
     the commit would bring one of the same name (a local config, an upload), the deploy is refused with the list
     instead of `git reset --hard` overwriting it.
+  - **One app per domain**: creating an app or changing its domain is refused at once when another app of Mas
+    already answers to that name or to the www alias it would take, instead of failing at the next deploy after a
+    build (or two apps waiting for the same name, the first deployed taking the other's visitors).

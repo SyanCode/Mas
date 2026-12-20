@@ -34,7 +34,7 @@ from mas.deploy import (
     validate_commands, pending_env, PendingEnvError, PERSIST_SETTING, check_persistent, app_paths,
 )
 from mas.dns import server_ips
-from mas.domains import aliases_for, check_app
+from mas.domains import aliases_for, check_app, names_in_use
 from mas.envcrypt import EnvError, decrypt_env, encrypt_env, load_fernet, parse_env
 from mas.envdetect import ENV_EXAMPLE_FILES, detect_env
 from mas.github import GitHubApp, GitHubError, convert_manifest, repo_from_remote, verify_signature
@@ -130,6 +130,15 @@ def deploys_frozen(db: Database) -> bool:
     return db.get_setting(FREEZE_SETTING) == "1"
 
 
+def taken_by(db: Database, app_id: str, names: list[str | None]) -> None:
+    """Refuse names another app of Mas already answers to: found here, not at its first deploy after a build (and
+    never two apps waiting for the same name, the first deployed taking the other's visitors)."""
+    used = names_in_use(db, except_app=app_id)
+    clash = [f"{n} (app {used[n]})" for n in dict.fromkeys(filter(None, names)) if n in used]
+    if clash:
+        raise DeployError(f"already the domain of another app: {', '.join(clash)}")
+
+
 def register_managed_app(host: Host, config: Config, db: Database, *, app_id: str, repo: str, branch: str,
                          installation_id: int | None, domain: str | None, app_type: ServiceType, env: str = "",
                          build_command: str | None = None, start_command: str | None = None, root_dir: str = "",
@@ -154,6 +163,7 @@ def register_managed_app(host: Host, config: Config, db: Database, *, app_id: st
         raise DeployError("python apps need a start command")
     if aliases is None:  # a root domain also answers to its www
         aliases = aliases_for(db, app_id, domain)
+    taken_by(db, app_id, [domain, *aliases])
     port = allocate_port(host, config, db) if app_type in PROXY_TYPES else None
     token = encrypt_env(load_fernet(host, config.secret_key_path), variables) if variables else None
     db.create_app(app_id, name=app_id, repo=repo, branch=branch, installation_id=installation_id, domain=domain,
@@ -664,6 +674,11 @@ def register(
             aliases = aliases_for(db, app_id, fields["domain"], json.loads(current.get("aliases") or "[]"),
                                   old_domain=current["domain"])
             fields["aliases"] = json.dumps(aliases) if aliases else None
+        if "domain" in fields:
+            try:
+                taken_by(db, app_id, [fields["domain"], *json.loads(fields.get("aliases") or "[]")])
+            except DeployError as exc:
+                raise HTTPException(409, str(exc)) from None
         if fields:
             db.update_app(app_id, **fields)
             db.audit(s.username, "app-edit", True, detail=f"{app_id}: {', '.join(fields)}")

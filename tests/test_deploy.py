@@ -1667,3 +1667,20 @@ def test_webhook_reads_few_bodies_at_once():
         with pytest.raises(HTTPException) as e:
             asyncio.run(guard.read(Req(), "1.2.3.4", signature))
         assert e.value.status_code == (503 if signature else 401)
+
+
+def test_a_domain_of_another_app_is_refused_at_once(api):
+    from mas.api_deploy import taken_by
+    from mas.deploy import DeployError
+    client, db, _, h = api
+    db.create_app("shop", name="shop", repo="acme/shop", branch="main", type="static", domain="shop.example.com",
+                  aliases='["www.shop.example.com"]')
+    db.create_app("blog", name="blog", repo="acme/blog", branch="main", type="static", domain="blog.example.com")
+    for name in ("shop.example.com", "www.shop.example.com"):
+        with pytest.raises(DeployError, match="app shop"):
+            taken_by(db, "blog", [name])
+    taken_by(db, "shop", ["shop.example.com"])  # its own names
+    r = client.patch("/api/apps/blog", json={"domain": "shop.example.com"}, headers=h)
+    assert r.status_code == 409 and "shop" in r.json()["detail"]
+    assert db.get_app("blog")["domain"] == "blog.example.com"
+    assert client.patch("/api/apps/blog", json={"domain": "news.example.com"}, headers=h).status_code == 200

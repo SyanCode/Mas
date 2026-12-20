@@ -1323,6 +1323,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Small bodies on public routes**: goals, cookie choices, sign-in, sign-up and share passwords accept 64 KB at most, so strangers cannot make Mas hold large requests.
 - [x] **Scheduled jobs that never skip a minute**: a late clock tick still starts the jobs of the minutes it missed (up to 10), each once; read-only accounts and API tokens see job commands and outputs without inline keys.
 - [x] **Adopted folders keep their local files**: a deploy or rollback of an adopted checkout stops, with the list, when the commit would overwrite a file git does not track (a local config, an upload).
+- [x] **One app per domain**: a domain (or www alias) another app already uses is refused when the app is created or edited, with the name of that app.
 - [x] **Revocable Supabase keys**: a site's service key can be replaced from its Database card; the old one stops working at once, and a deleted site's key never comes back with a new app of the same id.
 - [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
