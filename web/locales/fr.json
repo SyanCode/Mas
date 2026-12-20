@@ -2516,5 +2516,6 @@
   "Remove {name}? Confirm with your password.": "Supprimer {name} ? Confirmez avec votre mot de passe.",
   "Open the address now and create the first account: until then, anyone who opens it can make themselves the owner.": "Ouvrez l’adresse maintenant et créez le premier compte : d’ici là, n’importe qui l’ouvrant peut s’en faire le propriétaire.",
   "6-digit code or recovery code": "Code à 6 chiffres ou code de secours",
-  "No problem found": "Aucun problème trouvé"
+  "No problem found": "Aucun problème trouvé",
+  "See and fix": "Voir et corriger"
 }

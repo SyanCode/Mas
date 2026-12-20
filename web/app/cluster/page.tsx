@@ -126,7 +126,7 @@ function uptime(s: number, t: ReturnType<typeof useT>) {
   return d ? t("{d} d {h} h", { d, h }) : t("{h} h", { h });
 }
 
-function Metrics({ info }: { info: ServerInfo }) {
+function Metrics({ info, local = false }: { info: ServerInfo; local?: boolean }) {
   const t = useT();
   const mem = info.memory;
   return (
@@ -147,6 +147,7 @@ function Metrics({ info }: { info: ServerInfo }) {
               : <>
                 {info.health.errors > 0 && <Badge tone="red">{t("{n} error(s)", { n: info.health.errors })}</Badge>}
                 {info.health.warnings > 0 && <Badge tone="amber">{t("{n} warning(s)", { n: info.health.warnings })}</Badge>}
+                {local && <Link href="/health" className="text-xs text-indigo-600 hover:underline dark:text-indigo-400">{t("See and fix")}</Link>}
               </>}
           </div>
           {info.health && info.health.titles.length > 0 && (
@@ -181,7 +182,7 @@ function ThisServer({ info, onSaved }: { info: ServerInfo; onSaved: () => void }
   return (
     <Card title={t("This server")} actions={info.address ? <Badge tone="emerald">{info.address}</Badge> : <Badge tone="amber">{t("no private address")}</Badge>}>
       <div className="space-y-5">
-        <Metrics info={info} />
+        <Metrics info={info} local />
         <div className="grid gap-3 sm:grid-cols-2">
           <Label title={t("Name in the cluster")}><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} /></Label>
           <Label title={t("Private address")} hint={t("Of the network between your servers (VPC, WireGuard, Tailscale…): copies of apps listen on it. Never a public address.")}>
