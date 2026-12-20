@@ -391,3 +391,20 @@ def test_holders_finds_another_process_with_the_file_open(tmp_path):
         proc.kill()
         proc.wait()
     assert selfbackup.holders(str(tmp_path / "nothing")) == []
+
+
+def test_an_archive_that_unpacks_too_large_is_refused_before_writing(cfg, tmp_path, monkeypatch):
+    config, *_ = cfg
+    bomb = tmp_path / "bomb.tar.gz"
+    with tarfile.open(bomb, "w:gz") as tar:
+        info = tarfile.TarInfo("mas.db")
+        info.size = 4 * 1024 * 1024  # zeros: a few KB once compressed
+        tar.addfile(info, io.BytesIO(b"\0" * info.size))
+    assert bomb.stat().st_size < 64 * 1024
+    monkeypatch.setattr(selfbackup, "MAX_UNPACKED", 1024 * 1024)
+    with pytest.raises(selfbackup.SelfBackupError, match="unpacks into"):
+        selfbackup.inspect(bomb)
+    monkeypatch.setattr(selfbackup, "MAX_UNPACKED", 1 << 40)
+    monkeypatch.setattr(selfbackup, "UNPACK_ROOM", 1 << 60)  # as if the disk were nearly full
+    with pytest.raises(selfbackup.SelfBackupError, match="free disk space"):
+        selfbackup.inspect(bomb)

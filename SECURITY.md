@@ -1115,3 +1115,6 @@ Found by an internal review and fixed:
   - **Cluster calls checked before their body**: a sealed call between servers whose key is unknown or whose time
     is more than five minutes off is refused before Mas reads its body (up to 6 MB), so a stranger on the private
     network cannot make a server hold large requests.
+  - **Mas backups checked before unpacking**: reading a backup of Mas (to restore it, or to check a remote copy)
+    adds up what it unpacks into first, and refuses an archive over 8 GB or one that would leave less than 512 MB
+    free, so a crafted small archive cannot fill the disk.

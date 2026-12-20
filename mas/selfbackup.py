@@ -31,6 +31,8 @@ from mas.config import CONFIG_PATH, Config
 BACKUP_DIR = "/var/lib/mas/backups/mas"
 NAME_RE = re.compile(r"^mas-\d{8}-\d{6}\.tar\.gz$")
 MAX_SIZE = 512 * 1024 * 1024
+MAX_UNPACKED = 8 * 1024 * 1024 * 1024  # the database grows large, a gzip of it is 3-10 times smaller
+UNPACK_ROOM = 512 * 1024 * 1024  # left free on the disk while an archive is read
 
 
 class SelfBackupError(Exception):
@@ -139,9 +141,18 @@ def _read_archive(archive: Path, tmp: str) -> dict:
     allowed = {"mas.db", "manifest.json", *(f"files/{n}" for n in ("config.toml", "secret.key", "github-app.pem"))}
     try:
         with tarfile.open(archive, "r:gz") as tar:
-            for member in tar.getmembers():
+            members = tar.getmembers()
+            for member in members:
                 if member.name not in allowed or not member.isfile():
                     raise SelfBackupError(f"unexpected entry in the archive: {member.name!r}")
+            # A small archive can unpack into gigabytes (a crafted one, a few MB of zeros): the room is checked
+            # before anything is written, so reading a backup never fills the disk.
+            unpacked = sum(m.size for m in members)
+            if unpacked > MAX_UNPACKED:
+                raise SelfBackupError(f"the archive unpacks into {unpacked // 1048576} MB: more than a Mas backup holds")
+            if unpacked + UNPACK_ROOM > shutil.disk_usage(tmp).free:
+                raise SelfBackupError(f"not enough free disk space to read the archive ({unpacked // 1048576} MB)")
+            for member in members:
                 (Path(tmp) / member.name).parent.mkdir(parents=True, exist_ok=True)
                 src = tar.extractfile(member)
                 with open(Path(tmp) / member.name, "wb") as out:
