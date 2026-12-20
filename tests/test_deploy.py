@@ -1830,10 +1830,12 @@ def test_runit_runs_apps_as_services_of_runsv(env):
     assert ok, deployer.log_path("web", rid).read_text()
     run = host.read_text("/etc/sv/mas-app-web/run")
     assert run.startswith("#!/bin/sh\n") and "OWNER='mas-web:mas-web'" in run and "cd '/srv/mas/apps/web/current'" in run
-    assert "\nPORT=7100\n" in run and "--max-old-space-size=384" in run and 'exec chpst -u "$OWNER"' in run
+    assert "\nPORT=7100\n" in run and "--max-old-space-size=384" in run and 'exec chpst -P -u "$OWNER"' in run
     assert "LOG='/var/log/mas/mas-app-web.log'" in run
     assert "\nPORT=7101\n" in host.read_text("/etc/sv/mas-app-web.2/run")
     assert host.real("/etc/sv/mas-app-web/run").stat().st_mode & 0o777 == 0o755
+    control = host.read_text("/etc/sv/mas-app-web.2/control/t")
+    assert 'kill -TERM "-$pid"' in control and host.real("/etc/sv/mas-app-web.2/control/t").stat().st_mode & 0o111
     assert host.exists("/etc/mas/apps/web.env.sh")
     ran = [host._argv(a) for a in host.executed]
     assert any(a[:2] == ["sh", "-c"] and "ln -s" in a[2] and a[-1] == "mas-app-web" for a in ran)

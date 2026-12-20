@@ -1431,6 +1431,46 @@ def check_gentoo_upgrade(host: Host, now: datetime | None = None) -> list[Check]
                   "sudo emerge --sync && sudo emerge --ask --update --deep --newuse @world")]
 
 
+XBPS_INSTALL_DATE = re.compile(rb"<key>install-date</key>\s*<string>(\d{4}-\d{2}-\d{2}) ")
+# xbps keeps no log of upgrades: a day on which this many packages changed was an upgrade (or the installation).
+XBPS_UPGRADE_PACKAGES = 10
+
+
+def last_xbps_upgrade(host: Host) -> datetime | None:
+    """Void: the last day many packages were installed or updated at once (``xbps-install -Su``, or the installation),
+    from the install date xbps keeps for each package in its database. None: no database."""
+    paths = sorted(host.glob("/var/db/xbps/pkgdb-*.plist"))
+    data = host.read_bytes(paths[-1], 32 * 1024 * 1024) if paths else None
+    if not data:
+        return None
+    days: dict[str, int] = {}
+    for m in XBPS_INSTALL_DATE.finditer(data):
+        day = m.group(1).decode()
+        days[day] = days.get(day, 0) + 1
+    busy = [d for d, n in days.items() if n >= XBPS_UPGRADE_PACKAGES] or sorted(days)[:1]
+    if not busy:
+        return None
+    try:
+        return datetime.strptime(max(busy), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def check_void_upgrade(host: Host, now: datetime | None = None) -> list[Check]:
+    """Void is rolling: nothing upgrades it unattended, so the fixes of every package wait for the next
+    `xbps-install -Su`. Said when the last one is a month old."""
+    last = last_xbps_upgrade(host)
+    if last is None:
+        return []
+    days = ((now or datetime.now(timezone.utc)) - last).days
+    if days < ARCH_STALE_DAYS:
+        return []
+    return [Check("warning", "platform", f"The server has not been upgraded for {days} days",
+                  "Void gets its security fixes only with a full upgrade, which nothing runs by itself: the holes "
+                  "fixed since stay open here.",
+                  "sudo xbps-install -Su   # twice when xbps updates itself first")]
+
+
 AUTO_DNF_CONFS = ("/etc/dnf/dnf5-plugins/automatic.conf", "/etc/dnf/automatic.conf")
 
 
@@ -1447,6 +1487,8 @@ def check_updates(host: Host) -> list[Check]:
         return out + check_arch_upgrade(host)
     if family == "gentoo":
         return out + check_gentoo_upgrade(host)
+    if family == "void":
+        return out + check_void_upgrade(host)
     init = detect_init(host)
     expected = {"alpine": ("openrc",), "debian": ("systemd", "sysvinit")}.get(family, ("systemd",))
     if init not in expected:

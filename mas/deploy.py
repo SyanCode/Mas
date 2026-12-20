@@ -1221,6 +1221,11 @@ class Deployer:
                     self._exec_start(one, app_type, paths.current, workdir), bind, memory, node,
                 )
             path = unit_file(unit, init)
+            if init == "runit":
+                control = f"{unit_holder(path, init)}/control/t"
+                if self.host.read_text(control, follow=False) != templates.RUNIT_CONTROL_TERM:
+                    self.host.makedirs(f"{unit_holder(path, init)}/control", mode=0o755)
+                    self.host.write_text(control, templates.RUNIT_CONTROL_TERM, mode=0o755)
             if self.host.read_text(path) != content:
                 rlog.line(f"writing {path}")
                 self.host.backup(path)

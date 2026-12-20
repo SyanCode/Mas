@@ -1177,3 +1177,6 @@ Found by an internal review and fixed:
     user with no new privileges (`setpriv`). The copy of a changed `run` script is kept in `/etc/mas/backups/sv`
     (root's only), not in the service folder, which goes away with the app. runit sets no cgroup: no memory limit
     and none of systemd's sandbox; Health says so.
+  - **Whole app stopped on runit**: runsv sends TERM to the app's first process only, so the processes it started
+    (npm, a shell) kept running under the app's user after a stop or a restart, one more at each restart. The app now
+    leads its own process group (`chpst -P`) and the service's `control/t` ends the whole group.

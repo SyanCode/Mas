@@ -862,6 +862,29 @@ def test_a_gentoo_server_whose_world_was_not_updated_for_a_month(tmp_path):
     assert not [c for c in check_updates(host) if "unattended" in c.detail]
 
 
+def test_a_void_server_whose_packages_were_not_upgraded_for_a_month(tmp_path):
+    """Void keeps no log of upgrades: the last day many packages changed at once is the last `xbps-install -Su`."""
+    from mas.health import check_updates, check_void_upgrade, last_xbps_upgrade
+    host = FixtureHost(tmp_path / "root")
+    host.write_text("/etc/os-release", 'NAME="Void"\nID="void"\n')
+    assert check_void_upgrade(host) == []  # no package database: nothing known
+
+    def pkgdb(days):
+        entries = "".join(f"<key>p{i}</key><dict><key>install-date</key>\n\t<string>{d} 09:44 UTC</string></dict>"
+                          for i, d in enumerate(days))
+        host.write_text("/var/db/xbps/pkgdb-0.38.plist", f'<?xml version="1.0"?><plist><dict>{entries}</dict></plist>')
+
+    pkgdb(["2026-10-01"] * 40 + ["2026-12-15"] * 3)  # installed in October, three packages added since
+    now = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    [c] = check_void_upgrade(host, now)
+    assert c.title == "The server has not been upgraded for 79 days" and "xbps-install -Su" in c.fix
+    assert [x.title for x in check_updates(host) if "upgraded" in x.title]  # its family's check, not unattended-*
+    pkgdb(["2026-10-01"] * 40 + ["2026-12-15"] * 12)  # an upgrade
+    assert last_xbps_upgrade(host).day == 15 and check_void_upgrade(host, now) == []
+    pkgdb(["2026-12-01"] * 4)  # a tiny system: its installation counts
+    assert last_xbps_upgrade(host).day == 1
+
+
 def test_automatic_updates_on_devuan_need_cron(env):
     """sysvinit: no apt-daily timer; cron runs /etc/cron.daily/apt-compat, so unattended-upgrades alone is not enough."""
     from mas.health import auto_updates, check_updates
