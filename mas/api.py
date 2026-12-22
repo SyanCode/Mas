@@ -660,7 +660,7 @@ def create_app(
                 response.headers.get("content-type", "").startswith("text/html") and \
                 "content-security-policy" not in response.headers:
             # a page of the dashboard: only the inline scripts of this build run
-            response.headers["Content-Security-Policy"] = await asyncio.to_thread(csp_mod.policy, static_dir)
+            response.headers["Content-Security-Policy"] = await asyncio.to_thread(csp_mod.policy, static_dir, path)
         for key, value in SECURITY_HEADERS.items():
             response.headers.setdefault(key, value)
         if request.url.path.startswith("/api/"):
