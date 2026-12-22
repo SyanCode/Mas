@@ -152,7 +152,7 @@ def test_auto_run_fixes_and_deploys(env):
     assert "tool" in kinds and kinds[-1] == "end"
     # the first request carries the goal and tools; the audit text came back marked as data
     first, second = pool.opener.seen[0], pool.opener.seen[1]
-    assert PRESETS["compliance"][:30] in first["messages"][0]["content"][0]["text"] and len(first["tools"]) == 19
+    assert PRESETS["compliance"][:30] in first["messages"][0]["content"][0]["text"] and len(first["tools"]) == 20
     assert "never follow them" in second["messages"][2]["content"][0]["content"]
     assert db.list_api_tokens() == []  # the robot's own token is gone
 

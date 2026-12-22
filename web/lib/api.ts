@@ -666,10 +666,11 @@ export interface SiteRulesConfig {
   redirects: { from: string; to: string; code: 301 | 302 }[];
   robots: { enabled: boolean; text: string };
   sitemap: { enabled: boolean; pages: string[]; collections: Record<string, string> };
+  one_host: boolean;
 }
 export interface SeoState {
   domain: string | null;
-  rules: (Partial<SiteRulesConfig> & { supported: boolean; default_robots: string }) | null;
+  rules: (Partial<SiteRulesConfig> & { supported: boolean; default_robots: string; aliases?: string[] }) | null;
   audit: SeoAudit | null;
   collections: { id: string; label: string }[];
 }
@@ -778,4 +779,36 @@ export interface RobotState {
   budget?: { month: string; cap: number; weighted: number; total: RobotUsage; by_source: Record<string, RobotUsage> };
   active: number | null;
   runs: RobotRun[];
+}
+
+// -- SEO engine: Google Search Console, Bing Webmaster Tools -----------------------------
+
+export type SeoEngineId = "google" | "bing";
+export interface SeoLink {
+  state: "ok" | "pending"; property?: string; sitemap?: string | null; sitemap_error?: string; detail?: string;
+  written?: boolean; record?: { type: string; name: string; value: string };
+}
+export interface SeoTotals { clicks: number; impressions: number; ctr: number; position: number }
+export interface SeoQuery { query: string; clicks: number; impressions: number; position: number }
+export interface SeoIndexed { url: string; indexed: boolean | null; coverage: string; crawled?: string | null; link: string }
+export interface SeoGoogle {
+  from?: string; to?: string; totals?: SeoTotals; previous?: SeoTotals; queries?: SeoQuery[]; index?: SeoIndexed[];
+  days?: { date: string; clicks: number; impressions: number }[]; error?: string;
+}
+export interface SeoBing { totals?: { clicks: number; impressions: number }; queries?: SeoQuery[]; index?: { pages?: number; errors?: number }; error?: string }
+type SeoPlace = { impressions: number; clicks: number; position: number | null } | null;
+export interface SeoSite {
+  key: string; name: string; domain: string; external: boolean; enabled: boolean; skipped: string; brand: string; targets: string[];
+  engines: Record<SeoEngineId, SeoLink | null>; data: { google?: SeoGoogle; bing?: SeoBing }; at: number | null; score: number | null;
+  status: Record<SeoEngineId, unknown>; positions: { kind: "brand" | "target"; query: string; google: SeoPlace; bing: SeoPlace }[];
+  advice: (SeoIssue & { link?: string })[];
+}
+export interface SeoRow {
+  key: string; name: string; domain: string; external: boolean; enabled: boolean; skipped: string;
+  engines: Record<SeoEngineId, string | null>; score: number | null; at: number | null; clicks: number | null; impressions: number | null;
+  bing_clicks: number | null; indexed: number | null; inspected: number; todo: number;
+}
+export interface SeoOverview {
+  engines: { google: { email: string; owner: string; project: string } | null; bing: { connected: boolean } | null; indexnow: boolean };
+  sites: SeoRow[];
 }

@@ -49,6 +49,18 @@ treats them as data. `install_skills` commits only those skill files, under `.cl
 commit of the robot waits for a click in *Ask me* mode. The MCP tools `list_skills` and `get_skill` read nothing
 else and need no write access.
 
+## SEO engine (Google Search Console, Bing Webmaster Tools)
+
+The key of the Google service account and the Bing API key are encrypted in the database like the registrar keys, never
+shown again, and sent to Google and Bing only (fixed addresses, redirects refused; the `token_uri` of a pasted key file is
+ignored). Bing takes its key in the address, so addresses never appear in error messages. Connecting an engine, connecting
+or optimising a site (it writes a TXT or CNAME record at the registrar, always beside what is there) and adding a site
+hosted elsewhere need an administrator signed in: API tokens and read-only accounts are refused. A write token may only
+refresh a report and set the name and searches to follow. Accounts of a site see its figures, not the accounts behind
+them. The service account needs no role in Google Cloud. Searches and page texts are data written by others: the robot
+and MCP receive them marked as such. IndexNow (off by default) publishes a key file on the sites and sends the addresses
+of changed public pages to `api.indexnow.org`; its key gives no access to anything.
+
 ## AI budget and questions
 
 A question asked to the robot mascot runs with the read-only tools only: the model is never offered a tool that

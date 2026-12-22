@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Callable
+from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
@@ -46,6 +48,8 @@ class SeoPage(HTMLParser):
         self._head = False
         self._ld: list[str] | None = None
         self._lds: list[str] = []
+        self.nodes: list[dict] = []  # the JSON-LD objects themselves (site name, address…)
+        self.text: list[str] = []
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
@@ -111,6 +115,8 @@ class SeoPage(HTMLParser):
             return
         if not self._skip and not self._head and self._in != "title":
             self.words += len(re.findall(r"\w{2,}", data))
+        if not self._head and self._in != "title" and len(self.text) < 20000 and data.strip():
+            self.text.append(data)
         if self._in == "title":
             self.title += data
         elif self._in == "h1" and self.h1:
@@ -136,8 +142,10 @@ def read(html: str) -> SeoPage:
     page.title = " ".join(page.title.split())
     for raw in page._lds:
         try:
-            _types(json.loads(raw), page.schema_types)
-        except ValueError:
+            doc = json.loads(raw)
+            _types(doc, page.schema_types)
+            _nodes(doc, page.nodes)
+        except (ValueError, RecursionError):
             page.schema_types.add("invalid")
     return page
 
@@ -157,6 +165,117 @@ def _types(node: object, out: set[str], depth: int = 0) -> None:
         for v in node.values():
             if isinstance(v, (dict, list)):
                 _types(v, out, depth + 1)
+
+
+def _nodes(doc: object, out: list[dict]) -> None:
+    for node in doc if isinstance(doc, list) else [doc]:
+        if isinstance(node, dict) and len(out) < 100:
+            out.append(node)
+            if isinstance(node.get("@graph"), list):
+                _nodes(node["@graph"], out)
+
+
+def kinds(node: dict) -> set[str]:
+    t = node.get("@type")
+    return {x for x in (t if isinstance(t, list) else [t]) if isinstance(x, str)}
+
+
+def fold(text: str) -> str:
+    """Lowercase, without accents nor punctuation: how a search engine compares “kinésiologue” and “kinesiologue”."""
+    flat = "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))
+    return " ".join(re.findall(r"\w+", flat))
+
+
+SMALL = {"a", "au", "aux", "de", "des", "du", "d", "en", "et", "l", "la", "le", "les", "un", "une", "pour", "sur", "pres",
+         "the", "of", "in", "and", "for", "to", "near", "el", "los", "las", "y", "der", "die", "das", "und", "im", "am"}
+
+
+def says(text: str, query: str) -> bool:
+    """Every word that matters in ``query`` is in ``text`` (singular or plural)."""
+    have = set(fold(text).split())
+    want = [w for w in fold(query).split() if w not in SMALL]
+    return bool(want) and all(w in have or w + "s" in have or w.rstrip("s") in have for w in want)
+
+
+def spelled(text: str, name: str) -> bool:
+    """``name`` written in one piece, as people type it (“SXN Web” is not “SXNWEB”)."""
+    return f" {fold(name)} " in f" {fold(text)} "
+
+
+LOCAL = re.compile(r"(LocalBusiness|ProfessionalService|HealthAndBeautyBusiness|MedicalBusiness|Store|Restaurant|Bakery"
+                   r"|Dentist|Physician|Salon|Shop|Electrician|Plumber|HomeAndConstructionBusiness|LegalService|Hotel)$")
+
+
+def check_home(p: SeoPage, targets: list[str], brand: str) -> list[dict]:
+    """What the home page tells about who this is: the brand people type and the searches the site aims at."""
+    out = []
+    names: set[str] = set()
+    for node in p.nodes:
+        if "WebSite" in kinds(node):
+            alt = node.get("alternateName")
+            names |= {str(x) for x in [node.get("name"), *(alt if isinstance(alt, list) else [alt])] if x}
+    if not names:
+        out.append(issue("site-name", "info", "The site does not give its name to search engines",
+                         "Add WebSite structured data on the home page with name, alternateName and url: Google uses it as the site name."))
+    if brand:
+        if not spelled(p.title, brand) and not any(fold(n) == fold(brand) for n in names):
+            out.append(issue("brand-spelling", "warn", "“{brand}” is written nowhere search engines look for a name",
+                             "Write the name exactly as people type it in the title and as alternateName of the WebSite and Organization data: "
+                             "otherwise a search for it is taken for a typing mistake.", brand=brand))
+        elif not spelled(" ".join(p.text), brand):
+            out.append(issue("brand-text", "info", "“{brand}” is not in the visible text of the home page",
+                             "Say the name once in a sentence of the page, spelled as people type it.", brand=brand))
+    for q in targets:
+        in_title, in_h1 = says(p.title, q), any(says(h, q) for h in p.h1)
+        if not says(" ".join([p.title, *p.text]), q):
+            out.append(issue("target-missing", "warn", "Nothing on the home page answers “{query}”",
+                             "Use the words of this search in the title, the main heading and the text, or give it a page of its own.", query=q))
+        elif not in_title or not in_h1:
+            out.append(issue("target-weak", "warn" if not in_title else "info", "“{query}” is missing from the title or the main heading",
+                             "The title and the h1 weigh the most: put the words of the search there, in a natural sentence.", query=q))
+    for node in p.nodes:
+        if any(LOCAL.search(k) for k in kinds(node)):
+            address = node.get("address")
+            missing = [k for k in ("telephone", "openingHoursSpecification", "geo") if not node.get(k)
+                       and not (k.startswith("opening") and node.get("openingHours"))]
+            if isinstance(address, dict) and address.get("streetAddress") and missing:
+                out.append(issue("local-incomplete", "info", "The local business data lacks: {fields}",
+                                 "Complete the LocalBusiness data with the same facts as the Google Business Profile.", fields=", ".join(missing)))
+            break
+    return out
+
+
+def find_sitemap(host: str, robots_text: str, fetch: Callable[..., Response]) -> tuple[Response, str]:
+    """The sitemap robots.txt names (same site only), else /sitemap.xml."""
+    named = [u for u in re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots_text) if _own(u, host)]
+    first = None
+    for url in dict.fromkeys([*named[:3], f"https://{host}/sitemap.xml"]):
+        resp = fetch(url)
+        if resp.status == 200 and "<loc>" in resp.text:
+            return resp, url
+        first = first or (resp, url)
+    return first
+
+
+def _own(url: str, host: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        return (parts.hostname or "").lower() == host and parts.scheme == "https" and _port(url) in (None, 443)
+    except ValueError:
+        return False
+
+
+def _locs(resp: Response, host: str, fetch: Callable[..., Response]) -> list[str]:
+    """The pages of a sitemap; an index is followed one level down (5 files at most)."""
+    found = [unescape(u) for u in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", resp.text)] if resp.status == 200 else []
+    if "<sitemapindex" not in resp.text[:3000]:
+        return found
+    out: list[str] = []
+    for url in [u for u in found if _own(u, host)][:5]:
+        part = fetch(url)
+        if part.status == 200:
+            out += [unescape(u) for u in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", part.text)]
+    return out
 
 
 def unclean_url(url: str) -> str:
@@ -288,7 +407,8 @@ def check_page(url: str, p: SeoPage, noindex_ok: bool = False) -> list[dict]:
     return out
 
 
-def audit(domain: str, fetch: Callable[..., Response] = http_fetch, site_name: str = "") -> dict:
+def audit(domain: str, fetch: Callable[..., Response] = http_fetch, site_name: str = "",
+          targets: list[str] = (), brand: str = "") -> dict:
     host = domain.lower().strip().rstrip(".")
     home = fetch(f"https://{host}/")
     if home.status == 0:
@@ -296,19 +416,40 @@ def audit(domain: str, fetch: Callable[..., Response] = http_fetch, site_name: s
     site: list[dict] = []
     robots = fetch(f"https://{host}/robots.txt")
     robots_text = robots.text if robots.status == 200 and "html" not in robots.header("content-type").lower() else ""
-    if not robots_text:
+    if robots.status in (401, 403):
+        site.append(issue("robots-forbidden", "error", "robots.txt is refused ({n})",
+                          "The web server may not read or serve this file: search engines get an error instead of it.", n=robots.status))
+    elif not robots_text:
         site.append(issue("robots-missing", "warn", "No robots.txt", "Turn on robots.txt below: it points search engines to your sitemap."))
     elif re.search(r"(?im)^\s*disallow:\s*/\s*$", robots_text) and re.search(r"(?im)^\s*user-agent:\s*\*", robots_text):
         site.append(issue("robots-blocks", "error", "robots.txt blocks the whole site", "Remove “Disallow: /” for User-agent: *."))
-    sitemap = fetch(f"https://{host}/sitemap.xml")
-    locs = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sitemap.text) if sitemap.status == 200 else []
-    if sitemap.status != 200 or not locs:
+    sitemap, sitemap_url = find_sitemap(host, robots_text, fetch)
+    locs = _locs(sitemap, host, fetch)
+    foreign = [urlsplit(u).netloc[:100] or "?" for u in locs if not _own(u, host)]
+    if sitemap.status in (401, 403):
+        site.append(issue("sitemap-forbidden", "error", "The sitemap is refused ({n})",
+                          "The web server may not read or serve this file: search engines cannot learn about your pages.", n=sitemap.status))
+    elif sitemap.status != 200 or not locs:
         site.append(issue("sitemap-missing", "warn", "No sitemap.xml", "Turn on the sitemap below: it lists every page for search engines."))
+    elif foreign and len(foreign) == len(locs):
+        site.append(issue("sitemap-foreign", "error", "Every address of the sitemap is on another host ({host})",
+                          "Search engines ignore these addresses. The app was most likely built without its public address: set it, or turn on the sitemap below.",
+                          host=foreign[0]))
+    elif foreign:
+        site.append(issue("sitemap-foreign", "info", "{n} addresses of the sitemap are on another host ({host})",
+                          "Search engines ignore these addresses: list only pages of this site, in https.", n=len(foreign), host=foreign[0]))
     elif robots_text and "sitemap:" not in robots_text.lower():
         site.append(issue("sitemap-unlisted", "info", "robots.txt does not mention the sitemap", "Add a “Sitemap: https://…/sitemap.xml” line."))
     plain = fetch(f"http://{host}/", follow=False)
     if plain.status not in (301, 308) and plain.status != 0:
         site.append(issue("http-redirect", "warn", "http:// does not redirect to https://", "Search engines should only see one version of the site."))
+    # The same pages on www. and on the bare name are two sites for a search engine, unless one leads to the other.
+    twin = host[4:] if host.startswith("www.") else f"www.{host}" if host.count(".") == 1 else ""
+    if twin:
+        other = fetch(f"https://{twin}/", follow=False)
+        if other.status == 200 and "<" in other.text[:2000]:
+            site.append(issue("www-duplicate", "warn", "{host} shows the same site without redirecting",
+                              "Redirect it (301) to the main address: links and trust then count for one site only.", host=twin))
     # Only the site's own pages: same host, on https's default port (a sitemap listing http://site:8080/ would
     # have the server fetch its own ports).
     listed = bool(locs)
@@ -336,7 +477,7 @@ def audit(domain: str, fetch: Callable[..., Response] = http_fetch, site_name: s
         internal = [urlsplit(urljoin(resp.url, l)) for l in p.links if not l.startswith(("mailto:", "tel:", "javascript:", "#"))]
         links_of[url] = {x.path or "/" for x in internal if (x.hostname or "").lower() == host}
         pages.append({"url": url, "status": 200, "title": p.title, "description": p.meta.get("description", ""),
-                      "issues": check_page(url, p), "suggestions": suggest(p, site_name)})
+                      "issues": check_page(url, p) + (check_home(p, list(targets), brand) if resp is home else []), "suggestions": suggest(p, site_name)})
         if resp is home:
             home_links = [urlsplit(urljoin(resp.url, l)) for l in p.links]
             paths.update(x.path for x in home_links if (x.hostname or "").lower() == host and x.path.startswith("/"))
@@ -382,6 +523,7 @@ def audit(domain: str, fetch: Callable[..., Response] = http_fetch, site_name: s
     penalty = sum(weight[i["level"]] for i in site) + sum(weight[i["level"]] for pg in pages for i in pg["issues"]) / per_page
     return {"domain": host, "reachable": True, "score": max(0, round(100 - penalty)), "site": site, "pages": pages,
             "paths": sorted(paths)[:300], "has_robots": bool(robots_text), "has_sitemap": listed,
+            "sitemap_url": sitemap_url if listed else None, "urls": [home.url, *[u for u in locs if _own(u, host) and u.rstrip("/") != home.url.rstrip("/")]][:200],
             "counts": {lv: sum(1 for i in all_issues if i["level"] == lv) for lv in ("error", "warn", "info")},
             "checklist": checklist({i["id"] for i in all_issues})}
 
@@ -401,12 +543,13 @@ def _duplicates(pages: list[dict], key: str, fid: str, level: str, title: str, f
 # The 22 points of a classic SEO checklist. ``ids``: the audit findings that mean the point fails; no ids: a human (or
 # the robot with the seo-checklist skill) has to judge it from the content and the search data.
 CHECKLIST: list[dict] = [
-    {"n": 1, "title": "Fix indexing issues", "ids": ["noindex", "robots-blocks", "robots-missing", "sitemap-missing", "sitemap-unlisted", "http-redirect", "status", "unreachable"]},
+    {"n": 1, "title": "Fix indexing issues", "ids": ["noindex", "robots-blocks", "robots-missing", "sitemap-missing", "sitemap-unlisted", "sitemap-foreign", "robots-forbidden", "sitemap-forbidden",
+                                                      "http-redirect", "www-duplicate", "status", "unreachable"]},
     {"n": 2, "title": "Add breadcrumbs", "ids": ["breadcrumbs-missing"]},
     {"n": 3, "title": "Add canonical tags", "ids": ["canonical-missing", "canonical-elsewhere"]},
     {"n": 4, "title": "Fix Core Web Vitals", "ids": ["img-size", "render-blocking"]},
     {"n": 5, "title": "Fix orphan pages", "ids": ["orphans"]},
-    {"n": 6, "title": "Add schema markup", "ids": ["schema-missing", "schema-invalid"]},
+    {"n": 6, "title": "Add schema markup", "ids": ["schema-missing", "schema-invalid", "site-name", "local-incomplete"]},
     {"n": 7, "title": "Fix H1 / H2 structure", "ids": ["h1-missing", "h1-many", "h2-missing", "heading-skip"]},
     {"n": 8, "title": "Write original content", "ids": []},
     {"n": 9, "title": "Get quality backlinks", "ids": []},
@@ -420,7 +563,7 @@ CHECKLIST: list[dict] = [
     {"n": 17, "title": "Write unique metas", "ids": ["description-missing", "description-length", "description-duplicate", "og-missing"]},
     {"n": 18, "title": "Fix thin pages", "ids": ["thin-content"]},
     {"n": 19, "title": "Optimize images + alt", "ids": ["img-alt", "img-size"]},
-    {"n": 20, "title": "Match search intent", "ids": []},
+    {"n": 20, "title": "Match search intent", "ids": ["target-missing", "target-weak", "brand-spelling", "brand-text"]},
     {"n": 21, "title": "High volume, low KD", "ids": []},
     {"n": 22, "title": "Internal linking", "ids": ["orphans", "links-broken"]},
 ]

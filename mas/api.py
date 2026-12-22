@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from mas.bodylimit import DEFAULT_LIMIT as BODY_LIMIT, STREAMED as STREAMED_ROUTES, BodyLimit
 from mas import preview as preview_mod
-from mas import __version__, advisor as advisor_mod, ai as ai_mod, claudelogin as claudelogin_mod, api_advisor, robot as robot_mod, agent_apps, api_cluster, cms_backup, mcp_endpoint, api_cms, api_maintenance, api_projects, api_resources, api_shares, shares as shares_mod, api_deploy, api_dns, api_stacks, api_supabase, auth, masclient, runtime
+from mas import __version__, advisor as advisor_mod, ai as ai_mod, claudelogin as claudelogin_mod, api_advisor, robot as robot_mod, agent_apps, api_cluster, cms_backup, mcp_endpoint, api_cms, api_maintenance, api_projects, api_resources, api_seo, api_shares, shares as shares_mod, api_deploy, api_dns, api_stacks, api_supabase, auth, masclient, runtime
 from mas import api_gitlab, gitlab as gitlab_mod
 from mas import api_jobs
 from mas.webhook_guard import WebhookGuard
@@ -62,6 +62,7 @@ from mas.usage import Usage
 from mas import removesite
 from mas import mailfilters
 from mas.maintenance import Maintenance
+from mas.seoengine import SeoEngine
 from mas.siterules import SiteRules
 from mas.webupdate import UpdateError, Updater, github_fetch
 from mas.projects import Projects, project_env
@@ -230,6 +231,7 @@ def create_app(
     web_dir: Path | None = None,
     ovh_opener=None,  # tests: fake OVH API
     cluster_opener=None,  # tests: calls to the other Mas servers
+    search_opener=None,  # tests: fake Google Search Console, Bing Webmaster Tools and IndexNow
     seo_fetch=None,  # tests: pages of the site as the SEO look sees them
     update_fetch=None,  # tests: what the official repository has
     osv_fetch=None,  # tests: the OSV vulnerability database
@@ -275,6 +277,15 @@ def create_app(
                 log.exception("scheduled jobs failed")
             await asyncio.sleep(15)
 
+    async def seo_loop() -> None:
+        """The SEO engine apart from the rest: a look at a site takes minutes, uptime checks must not wait for it."""
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await asyncio.to_thread(seo_engine.tick)
+            except Exception:
+                log.exception("SEO engine failed")
+
     async def scan_loop() -> None:
         last_scan = -1e9
         try:  # the per-site log the statistics of the services read
@@ -289,6 +300,10 @@ def create_app(
             await asyncio.to_thread(deployer.close_existing_releases)
         except Exception:
             log.exception("releases not closed")
+        try:  # robots.txt and sitemaps written by an earlier version: nginx could not read them (403)
+            await asyncio.to_thread(site_rules.heal)
+        except Exception:
+            log.exception("site files not opened to nginx")
         last_audit_prune = -1e9
         while True:
             if config.audit_days > 0 and time.monotonic() - last_audit_prune >= 86400:
@@ -563,6 +578,15 @@ def create_app(
     resources.containers = usage.heavy_containers
     maintenance = Maintenance(host, config, db, deployer)
     site_rules = SiteRules(db, host, maintenance, cms)
+
+    def seo_tell(key: str, title: str, text: str) -> None:
+        if db.get_app(key):
+            notifier.notify(key, "uptime", title, text, level="alert")
+        host_alerts.event(f"{key}: {title}", text)
+
+    seo_engine = SeoEngine(host, config, db, site_rules, resources, opener=search_opener, dns_opener=ovh_opener,
+                           fetch=seo_fetch, tell=seo_tell)
+    deployer.after_release.insert(0, seo_engine.changed)
     updater = Updater(host, config, db, update_fetch or github_fetch)
     projects = Projects(db, github_client)
     deployer.extra_env.append(lambda target: project_env(db, target))
@@ -591,6 +615,7 @@ def create_app(
                 log.exception("could not refresh the Supabase nginx site")
         task = asyncio.create_task(scan_loop()) if background else None
         jobs_task = asyncio.create_task(jobs_loop()) if background else None
+        seo_task = asyncio.create_task(seo_loop()) if background else None
         mcp_stop = asyncio.Event()
         mcp_task = asyncio.create_task(mcp.run(mcp_stop))  # builds the MCP server on its first call only
         try:
@@ -605,6 +630,8 @@ def create_app(
                 task.cancel()
             if jobs_task:
                 jobs_task.cancel()
+            if seo_task:
+                seo_task.cancel()
 
     app = FastAPI(title="Mas", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -618,6 +645,7 @@ def create_app(
     mcp = mcp_endpoint.Endpoint(app, db, token_limiter, proxy_trust)
     app.state.cms = cms
     app.state.site_rules = site_rules
+    app.state.seo_engine = seo_engine
     app.state.compliance = app_state_compliance
     app.state.notifier = notifier
     app.state.host_alerts = host_alerts
@@ -1702,7 +1730,8 @@ def create_app(
     stack_backups.offsite = offsite  # services (a GitLab of the catalog too) leave the server every night
     api_cms.register(app, db=db, any_session=any_session, current_session=current_session, manager=cms,
                      stats=site_stats, geo=geo, compliance=compliance, notifier=notifier, uptime=uptime,
-                     rules=site_rules, seo_fetch=seo_fetch)
+                     rules=site_rules, engine=seo_engine)
+    api_seo.register(app, db=db, engine=seo_engine, any_session=any_session, current_session=current_session)
 
     api_shares.register(app, db=db, current_session=current_session, client_ip=client_ip)
 

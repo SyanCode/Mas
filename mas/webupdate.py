@@ -20,7 +20,7 @@ from mas.banner import version_from_source
 from mas.config import Config
 from mas.db import Database
 from mas.host import Host
-from mas.selfupdate import REPOSITORY, local_head
+from mas.selfupdate import SLUG, compare_url, local_head
 
 UNIT = "mas-self-update"
 CHECK_TTL = 3600      # between two looks at GitHub
@@ -29,7 +29,6 @@ SETTING = "update_check"
 STARTED = "update_started"
 MAX_COMMITS = 30
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-SLUG = REPOSITORY.removeprefix("https://github.com/").removesuffix(".git")
 
 
 class UpdateError(Exception):
@@ -47,7 +46,7 @@ def github_fetch(sha: str, branch: str) -> dict:
     """What the official repository has that this checkout does not: {behind, commits, version, unknown}."""
     out: dict = {"behind": 0, "commits": [], "version": None, "unknown": False}
     try:
-        data = json.loads(_get(f"https://api.github.com/repos/{SLUG}/compare/{sha}...{branch}"))
+        data = json.loads(_get(compare_url(sha, branch)))
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
             raise
@@ -55,8 +54,11 @@ def github_fetch(sha: str, branch: str) -> dict:
     else:
         if data.get("status") in ("ahead", "diverged"):
             out["behind"] = int(data.get("ahead_by", 0))
-            out["commits"] = [{"sha": c["sha"][:7], "message": (c["commit"]["message"] or "").split("\n")[0][:140],
-                               "date": c["commit"]["author"]["date"]} for c in data.get("commits", [])][::-1][:MAX_COMMITS]
+            if out["behind"]:
+                latest = json.loads(_get(f"https://api.github.com/repos/{SLUG}/commits?sha={branch}"
+                                         f"&per_page={min(out['behind'], MAX_COMMITS)}"))
+                out["commits"] = [{"sha": c["sha"][:7], "message": (c["commit"]["message"] or "").split("\n")[0][:140],
+                                   "date": c["commit"]["author"]["date"]} for c in latest]  # newest first
     if out["behind"]:
         try:
             raw = _get(f"https://api.github.com/repos/{SLUG}/contents/mas/__init__.py?ref={branch}",

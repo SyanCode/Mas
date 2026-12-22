@@ -10,6 +10,11 @@ array with the status of each point below: `ok`, `fix` (with the finding ids) or
 Fix the `fix` points in the code, deploy, then run `seo_report` again. For `manual` points, do what the content of the
 repository lets you do honestly and list the rest for the person.
 
+`search_report` adds what Google Search Console and Bing Webmaster Tools say when they are connected (dashboard → SEO):
+pages indexed or not and why, the searches the site shows up for, its place for the searches it aims at, and what to do
+first. Start with it: a page that is not indexed comes before any wording. Load `local-seo` too when the business has an
+address or an area ("trade + city" searches), and `brand-seo` when people do not find the site by its name.
+
 Priority order: what stops indexing (1, 11, 12) → what search engines read first (16, 17, 7, 3) → structure
 (2, 5, 6, 10, 22) → speed and mobile (4, 14, 19) → content quality (8, 13, 15, 18, 20) → strategy (9, 21).
 
@@ -17,7 +22,9 @@ Priority order: what stops indexing (1, 11, 12) → what search engines read fir
 
 1. **Fix indexing issues.** No `noindex` on pages meant to rank; `robots.txt` does not `Disallow: /`; a `sitemap.xml`
    lists every public page and robots.txt points to it (`seo_optimize` writes both on a Mas site); `http://` and
-   `www.` redirect (301) to one canonical origin; every listed page answers 200.
+   `www.` redirect (301) to one canonical origin; every listed page answers 200. robots.txt and the sitemap answer 200
+   themselves (a 403 or 5xx hides the site from the engines), and the app does not sleep: a robot that meets the
+   "starting" page (503) comes back less often. `lastmod` is the date the page really changed, never the build time.
 2. **Add breadcrumbs.** On every page deeper than one level: a visible trail (`Home › Blog › Title`) in a `<nav
    aria-label="Breadcrumb">` with an `<ol>`, and the same trail as `BreadcrumbList` JSON-LD.
 3. **Add canonical tags.** Each page has `<link rel="canonical" href="https://domain/clean-path">` pointing to itself
@@ -45,7 +52,7 @@ Priority order: what stops indexing (1, 11, 12) → what search engines read fir
 
 7. **Fix H1 / H2 structure.** One `h1` per page that says what the page is about (contains the main topic); `h2` for
    each section; no level skipped; headings are headings, not styling.
-16. **Titles: 50–60 characters.** Unique per page, the main topic first, the brand last (`Sourdough starter guide –
+16. **Titles: 50–60 characters.** Unique per page, the main topic first in the words people type, the brand last (`Sourdough starter guide –
     Dupont Bakery`). No `Home`, no `Untitled`, no keyword stuffing.
 17. **Write unique metas.** A `meta description` of 120–160 characters per page, written for that page: what the
     reader gets and why click. Open Graph (`og:title`, `og:description`, `og:image` 1200×630) and `twitter:card`.

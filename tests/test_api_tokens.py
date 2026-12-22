@@ -248,6 +248,8 @@ TOKEN_WRITABLE = {
     "POST /api/cms/sites/{app_id}/seo/audit",
     "POST /api/cms/sites/{app_id}/seo/optimize",
     "POST /api/cms/sites/{app_id}/uploads",
+    "POST /api/seo/sites/{key}/refresh",
+    "PUT /api/seo/sites/{key}",
     "POST /api/dependencies/scan",
     "POST /api/dependencies/update",
     "POST /api/dns/record",

@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from mas import auth, cms_backup, siterules as siterules_mod, preview as preview_mod, cookies as cookies_mod, legal as legal_mod, seo as seo_mod
+from mas import auth, cms_backup, siterules as siterules_mod, preview as preview_mod, cookies as cookies_mod, legal as legal_mod
 from mas.cms import MAX_UPLOAD_KB, CmsConflict, CmsError, CmsForbidden, CmsManager
 from mas.db import EDITOR_ROLES, MANAGED_ROLES, SITE_PERMS, Database
 from mas.geo import ATTRIBUTION, GeoError
@@ -56,7 +56,7 @@ class InviteBody(BaseModel):
 
 
 class OptimizeBody(BaseModel):
-    fixes: list[str] = Field(default_factory=lambda: list(siterules_mod.FIXES), max_length=4)
+    fixes: list[str] | None = Field(default=None, max_length=4)  # None: what the last look found missing
 
 
 class PreviewBody(BaseModel):
@@ -118,7 +118,7 @@ class NewEntryBody(BaseModel):
 
 def register(app: FastAPI, *, db: Database, any_session: Callable, current_session: Callable,
              manager: CmsManager, stats: SiteStats | None = None, geo=None, compliance=None, notifier=None, uptime=None,
-             rules=None, seo_fetch=None) -> None:
+             rules=None, engine=None) -> None:
 
     def call(fn, *args):
         try:
@@ -883,29 +883,15 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
         target = app_exists(app_id)
         if rules is None or not target["domain"]:
             raise HTTPException(400, "give the site a domain first")
-        fixes = [f for f in dict.fromkeys(body.fixes) if f in siterules_mod.FIXES]
-        if not fixes:
+        fixes = [f for f in dict.fromkeys(body.fixes or []) if f in siterules_mod.FIXES]
+        if body.fixes is not None and not fixes:
             raise HTTPException(400, "nothing to optimize")
-        key = f"seo_audit:{app_id}"
-        last = json.loads(db.get_setting(key) or "null")
-        if last is None:
-            last = await asyncio.to_thread(seo_mod.audit, target["domain"], seo_fetch or seo_mod.http_fetch, target["name"])
-            last["at"] = time.time()
-            db.set_setting(key, json.dumps(last))
-        collections: list[dict] = []
-        if "sitemap" in fixes:
-            try:
-                collections = (await asyncio.to_thread(manager.load, app_id))["collections"]
-            except CmsError:
-                collections = []
-        new = siterules_mod.optimized(rules.get(app_id), fixes, target["domain"], last.get("paths", []), collections)
         try:
-            state = await asyncio.to_thread(call, rules.put, app_id, new)
+            fixes, state = await asyncio.to_thread(call, engine.optimize, target, fixes if body.fixes is not None else None)
         except HTTPException as exc:
             db.audit(s.username, "cms-seo-optimize", False, service_id=app_id, detail=str(exc.detail)[:500])
             raise
         db.audit(s.username, "cms-seo-optimize", True, service_id=app_id, detail=", ".join(fixes))
-        db.set_setting(key, None)  # what it said is out of date: look again
         return {"applied": fixes, "state": state}
 
     seo_running: set[str] = set()
@@ -923,13 +909,9 @@ def register(app: FastAPI, *, db: Database, any_session: Callable, current_sessi
             raise HTTPException(409, "an SEO audit of this site is already running")
         seo_running.add(app_id)
         try:
-            fetch = seo_fetch or seo_mod.http_fetch
-            result = await asyncio.to_thread(seo_mod.audit, target["domain"], fetch, target["name"])
+            return await asyncio.to_thread(engine.look, app_id, target["domain"], target["name"])
         finally:
             seo_running.discard(app_id)
-        result["at"] = time.time()
-        db.set_setting(key, json.dumps(result))
-        return result
 
     # -- private preview links ------------------------------------------------------------------
 
