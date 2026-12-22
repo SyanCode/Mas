@@ -1805,6 +1805,55 @@ def economy(
     console.print(f"[green]✓[/] economy mode {state}" + (" (first look within a minute)" if state == "on" else ""))
 
 
+# -- search engines ----------------------------------------------------------------
+
+seo_app = typer.Typer(help="SEO engine of the websites: Google Search Console, Bing, what holds each site back.", invoke_without_command=True)
+app.add_typer(seo_app, name="seo")
+
+
+def seo_engine():
+    from mas.seoengine import SeoEngine
+    return SeoEngine(env.host, env.config, env.db, None)
+
+
+@seo_app.callback()
+def seo_list(ctx: typer.Context) -> None:
+    """The websites: score, connections, clicks from Google, things to do."""
+    if ctx.invoked_subcommand is not None:
+        return
+    engine = seo_engine()
+    table = Table("Site", "Domain", "Score", "Google", "Bing", "Clicks (28 d)", "To do", box=None)
+    for s in engine.sites():
+        st, data, audit = engine.site_state(s["key"]), engine.data(s["key"]), engine.audit_of(s["key"])
+        todo = sum(a["level"] != "info" for a in engine.advice(s, st, data, audit)) if s["enabled"] else "-"
+        clicks = (data.get("google") or {}).get("totals", {}).get("clicks", "-")
+        table.add_row(f"[bold]{s['key']}[/]", s["domain"], str((audit or {}).get("score", "-")),
+                      (st.get("google") or {}).get("state", "-"), (st.get("bing") or {}).get("state", "-"), str(clicks), str(todo))
+    console.print(table)
+
+
+@seo_app.command("show")
+def seo_show(key: Annotated[str, typer.Argument(help="Site from `mas seo` (an app, or ext:domain).")],
+             refresh: Annotated[bool, typer.Option("--refresh", help="Look at the site and ask the engines now.")] = False) -> None:
+    """What to do first for a site, and its place for each search it aims at."""
+    from mas.searchengines import SearchError
+    from mas.seoengine import SeoError, summary
+    engine = seo_engine()
+    try:
+        if refresh:
+            engine.refresh(key)
+        view = summary(engine.view(key))
+    except (SeoError, SearchError) as exc:
+        fail(str(exc))
+    console.print(f"[bold]{view['domain']}[/]  score {view['seo_score'] if view['seo_score'] is not None else '-'}")
+    for row in view["positions"]:
+        g = row.get("google")
+        place = "no data" if g is None else "not shown" if g["position"] is None else f"position {g['position']}, {g['clicks']} click(s)"
+        console.print(f"  {row['query']}: {place}", markup=False)
+    for item in view["todo"]:
+        console.print(f"- {item['level']}: {item['what']}\n    {item['how']}", markup=False)
+
+
 # -- skills ----------------------------------------------------------------------
 
 skills_app = typer.Typer(help="Skills of the robot (SEO checklist, not-vibecoded design and copy…), also for Claude Code.",

@@ -184,6 +184,7 @@ API_TOKEN_FORBIDDEN = (
     "/api/supabase/studio-access",  # who reaches Supabase Studio, the admin console of every site's data
     "/api/audit-syslog",  # turning off the copy of the audit log is a server setting, chosen by a person
     "/api/deploy-watch",  # turning off the automatic rollback is a server setting, chosen by a person
+    "/api/seo/engines", "/api/seo/external",  # Google and Bing accounts; addresses Mas then asks every day
     "/api/cluster/fix",  # a fix asked by the primary (signed call, mas.clusterseal): never an API token
 )
 API_TOKEN_FORBIDDEN_RE = re.compile(
@@ -192,6 +193,7 @@ API_TOKEN_FORBIDDEN_RE = re.compile(
     # connecting an app writes the Supabase service key and superuser password into its variables (an app whose
     # code the token's holder controls would print them); an import runs a dump as superuser from any address
     r"|^/api/apps/[^/]+/(supabase|database/import|database/mode|database/service-key|database/service-key/rotate)$"
+    r"|^/api/seo/sites/[^/]+/(connect|boost)$"  # writes at the registrar and into the person's Google / Bing accounts
     r"|^/api/cms/sites/[^/]+/(notify|backups/upload|backups/[^/]+/restore)"  # webhook / mail targets, restores
 )
 

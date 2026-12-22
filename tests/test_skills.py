@@ -11,7 +11,7 @@ from mas.cli import app
 def test_every_skill_is_a_valid_claude_code_skill():
     names = skills.names()
     assert {"seo-checklist", "not-vibecoded", "design-craft", "copywriting", "accessibility", "performance",
-            "code-quality", "launch-checklist"} <= set(names)
+            "code-quality", "launch-checklist", "local-seo", "brand-seo"} <= set(names)
     for name in names:
         s = skills.get(name)
         assert s["text"].startswith(f"---\nname: {name}\ndescription: ") and len(s["description"]) < 1024 and len(s["body"]) > 500

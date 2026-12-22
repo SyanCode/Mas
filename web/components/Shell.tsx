@@ -60,6 +60,7 @@ const NAV_GROUPS: { title: string; items: NavEntry[] }[] = [
   ] },
   { title: msg("Content"), items: [
     { href: "/cms/", label: msg("CMS"), icon: Newspaper, match: (p) => p.startsWith("/cms") },
+    { href: "/seo/", label: msg("SEO"), icon: Search, match: (p) => p.startsWith("/seo") },
     { href: "/files/", label: msg("Files"), icon: FolderUp, match: (p) => p.startsWith("/files") },
   ] },
   { title: msg("Account"), items: [

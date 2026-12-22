@@ -34,7 +34,7 @@ class RulesError(CmsError):
 
 def default_config() -> dict:
     return {"redirects": [], "robots": {"enabled": False, "text": ""},
-            "sitemap": {"enabled": False, "pages": ["/"], "collections": {}}}
+            "sitemap": {"enabled": False, "pages": ["/"], "collections": {}}, "one_host": False}
 
 
 def clean_redirects(raw) -> list[dict]:
@@ -94,16 +94,27 @@ def clean(raw: dict) -> dict:
     if not isinstance(raw, dict):
         raise RulesError("invalid settings")
     return {"redirects": clean_redirects(raw.get("redirects", [])), "robots": clean_robots(raw.get("robots", {})),
-            "sitemap": clean_sitemap(raw.get("sitemap", {}))}
+            "sitemap": clean_sitemap(raw.get("sitemap", {})), "one_host": bool(raw.get("one_host"))}
 
 
 def default_robots(domain: str, sitemap: bool) -> str:
     return "User-agent: *\nAllow: /\n" + (f"\nSitemap: https://{domain}/sitemap.xml\n" if sitemap else "")
 
 
-def nginx_rules(app_id: str, cfg: dict) -> str:
+HOST_RE = re.compile(r"^[a-z0-9.-]{1,253}$")
+KEY_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def nginx_rules(app_id: str, cfg: dict, domain: str = "", aliases: list[str] = (), indexnow: str = "") -> str:
     """The lines added to the site's snippet (the vhost includes it)."""
     out = []
+    if cfg.get("one_host") and HOST_RE.fullmatch(domain):
+        # Only over HTTPS: on port 80 the certificate check of an alias must still reach its folder.
+        for name in aliases:  # www and the bare name only: another alias may be wanted as an address of its own
+            if HOST_RE.fullmatch(name) and name in (f"www.{domain}", domain.removeprefix("www.")) and name != domain:
+                out.append(f'if ($scheme$host = "https{name}") {{ return 301 https://{domain}$request_uri; }}')
+    if KEY_RE.fullmatch(indexnow):  # the proof IndexNow (Bing, Yandex…) asks for: a file named after the key
+        out.append(f'location = /{indexnow}.txt {{ default_type text/plain; return 200 "{indexnow}"; }}')
     for r in cfg["redirects"]:
         flag = "permanent" if r["code"] == 301 else "redirect"
         if r["from"].endswith("/*"):
@@ -154,6 +165,7 @@ class SiteRules:
         self.host = host
         self.maintenance = maintenance
         self.cms = cms
+        self.indexnow = lambda app: ""  # the IndexNow key of a site that announces its changes (mas.seoengine)
         maintenance.extra_rules = self.snippet  # the maintenance module writes the one file the vhost includes
 
     def get(self, app_id: str) -> dict:
@@ -169,14 +181,22 @@ class SiteRules:
         return cfg
 
     def snippet(self, app: dict) -> str:
-        return nginx_rules(app["id"], self.get(app["id"]))
+        return nginx_rules(app["id"], self.get(app["id"]), app.get("domain") or "", self.aliases(app), self.indexnow(app))
+
+    @staticmethod
+    def aliases(app: dict) -> list[str]:
+        try:
+            names = json.loads(app.get("aliases") or "[]")
+        except ValueError:
+            return []
+        return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
 
     def state(self, app_id: str) -> dict:
         app = self.db.get_app(app_id)
         if app is None:
             raise RulesError("unknown site")
         domain = app.get("domain")
-        return {**self.get(app_id), "domain": domain, "supported": bool(domain) and self.maintenance.supported(app),
+        return {**self.get(app_id), "domain": domain, "aliases": self.aliases(app), "supported": bool(domain) and self.maintenance.supported(app),
                 "default_robots": default_robots(domain or "example.com", self.get(app_id)["sitemap"]["enabled"])}
 
     def put(self, app_id: str, raw: dict) -> dict:
@@ -206,6 +226,7 @@ class SiteRules:
         folder = f"{DIR}/{app_id}"
         if cfg["robots"]["enabled"] or cfg["sitemap"]["enabled"]:
             self.host.makedirs(folder)
+            self._readable(folder)
         if cfg["robots"]["enabled"]:
             self.host.write_text(f"{folder}/robots.txt", cfg["robots"]["text"].rstrip("\n") + "\n", mode=0o644)
         if cfg["sitemap"]["enabled"]:
@@ -218,6 +239,21 @@ class SiteRules:
             urls = collect_urls(cfg, collections)
             self.host.write_text(f"{folder}/sitemap.xml", sitemap_xml(app["domain"], urls), mode=0o644)
         self.maintenance.apply()
+
+    def _readable(self, folder: str) -> None:
+        """nginx must walk into the folder. mas.service runs with UMask=0077, so ``makedirs`` leaves it closed to
+        everyone but root and nginx answered 403 for robots.txt and the sitemap of every site."""
+        for path in (DIR, folder):
+            real = self.host.real(path)
+            if real.is_dir() and not real.is_symlink() and real.stat().st_mode & 0o055 != 0o055:
+                real.chmod(0o755)
+
+    def heal(self) -> None:
+        """Once per start: open the folders an earlier version left closed (see ``_readable``)."""
+        for app in self.db.list_apps():
+            cfg = self.get(app["id"])
+            if cfg["robots"]["enabled"] or cfg["sitemap"]["enabled"]:
+                self._readable(f"{DIR}/{app['id']}")
 
     def tick(self, now: float | None = None) -> list[str]:
         """The sitemaps follow the entries: rewritten at most every 15 minutes (and after each CMS commit)."""
@@ -240,7 +276,20 @@ class SiteRules:
         return done
 
 
-FIXES = ("robots", "sitemap")
+FIXES = ("robots", "sitemap", "one_host")
+
+
+def needed(cfg: dict, audit: dict, domain: str, aliases: list[str]) -> list[str]:
+    """What is worth writing: a good robots.txt or sitemap of the site itself is left alone."""
+    bad = {i["id"] for i in audit.get("site", [])}
+    out = []
+    if cfg["robots"]["enabled"] or not audit.get("has_robots") or "robots-blocks" in bad or "sitemap-unlisted" in bad:
+        out.append("robots")
+    if cfg["sitemap"]["enabled"] or not audit.get("has_sitemap"):
+        out.append("sitemap")
+    if cfg.get("one_host") or any(a in (f"www.{domain}", domain.removeprefix("www.")) for a in aliases if a != domain):
+        out.append("one_host")
+    return out
 
 
 def guess_patterns(paths: list[str], collections: list[dict]) -> dict[str, str]:
@@ -262,6 +311,8 @@ def guess_patterns(paths: list[str], collections: list[dict]) -> dict[str, str]:
 def optimized(cfg: dict, fixes: list[str], domain: str, paths: list[str], collections: list[dict]) -> dict:
     """The settings with what Mas can do about robots.txt and the sitemap done, the rest kept as it is."""
     cfg = json.loads(json.dumps(cfg))
+    if "one_host" in fixes:
+        cfg["one_host"] = True
     if "sitemap" in fixes:
         pages = ["/"] + [p for p in paths if PATH_RE.fullmatch(p) and not p.endswith("*") and "//" not in p and p != "/"]
         known = list(dict.fromkeys([*cfg["sitemap"].get("pages", []), *pages]))[:200]

@@ -77,6 +77,7 @@ class Resources:
         self.last_change: dict[str, float] = {}    # app id → time of the last scale / sleep / wake
         self.quiet_since: dict[str, float] = {}    # app id → since when fewer instances would do
         self.cpu: dict[str, tuple[float, int]] = {}  # unit → (time, CPUUsageNSec) at the previous tick
+        self.keep_awake = lambda app: False  # a site followed by the SEO engine is never put to sleep on its own
         self.containers = None  # () → advice of the containers (set by the API from mas.usage)
         self.uptime = None  # mas.uptime.Uptime: its checks are not visits
         self._advice: dict[str, tuple[float, str, list]] = {}  # app id → (time, settings, advice), a minute
@@ -104,6 +105,15 @@ class Resources:
         if shrink is not None:
             self.db.set_setting(SHRINK, "1" if shrink else None)
         return on
+
+    def stay_awake(self, app_id: str) -> str:
+        """No sleep any more for this app (a site search robots must reach at once)."""
+        app = self.db.get_app(app_id)
+        res = {k: v for k, v in app_resources(app).items() if k != "sleep_after_min"}
+        self.db.update_app(app_id, resources=dumps(res))
+        self.db.audit("resources", "app-resources", True, service_id=app_id, detail="sleep off (SEO)")
+        self.deployer.apply_resources(app_id, self._log(app_id))
+        return ""
 
     def shrink_enabled(self) -> bool:
         return self.db.get_setting(SHRINK) == "1"
@@ -356,7 +366,7 @@ class Resources:
                     mb = max(256, int(math.ceil(peak * 2 / 64)) * 64)
                     out.append({"id": "memory-oversized", "level": "info", "params": {"used": per, "peak": round(peak),
                                 "limit": limit, "mb": mb}, "set": {"memory_mb": mb}})
-        if not res.get("sleep_after_min") and app.get("domain") and rpm < 1 and now - self.started > 900:
+        if not res.get("sleep_after_min") and app.get("domain") and not self.keep_awake(app) and rpm < 1 and now - self.started > 900:
             out.append({"id": "sleep", "level": "info", "params": {"rpm": rpm, "min": 30},
                         "set": {"sleep_after_min": 30}})
         if instances > 1 and not res.get("autoscale") and rpm * 1 < TARGET_RPM * (instances - 1):

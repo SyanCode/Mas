@@ -1,4 +1,4 @@
-import { Activity, Database, Gauge, HeartPulse, LayoutDashboard, Newspaper, Rocket, Server, Settings, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
+import { Activity, Database, Gauge, HeartPulse, LayoutDashboard, Newspaper, Rocket, Search, Server, Settings, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
 import { msg } from "@/lib/i18n";
 
 /** The apps of the desktop: each one is a page of the dashboard shown in a window. */
@@ -26,6 +26,7 @@ export const DESKTOP_APPS: DesktopApp[] = [
   { id: "dependencies", label: msg("Dependencies"), href: "/dependencies/", icon: ShieldCheck, tint: "from-emerald-600 to-lime-500", size: [900, 640], match: (p) => p.startsWith("/dependencies") },
   { id: "history", label: msg("Activity"), href: "/history/", icon: Activity, tint: "from-blue-500 to-indigo-400", size: [860, 580], match: (p) => p.startsWith("/history") },
   { id: "cms", label: msg("CMS"), href: "/cms/", icon: Newspaper, tint: "from-lime-500 to-green-400", size: [1000, 660], editor: true, match: (p) => p.startsWith("/cms") },
+  { id: "seo", label: msg("SEO"), href: "/seo/", icon: Search, tint: "from-cyan-600 to-blue-400", size: [1000, 680], match: (p) => p.startsWith("/seo") },
   { id: "settings", label: msg("Settings"), href: "/settings/", icon: Settings, tint: "from-zinc-600 to-zinc-400", size: [920, 640], editor: true, match: (p) => p.startsWith("/settings") },
 ];
 

@@ -34,6 +34,7 @@ from mas import skills as skills_mod
 from mas.ai import AiError, AiPool, add_usage
 from mas.db import Database
 from mas.masclient import MasClient, MasError
+from mas.seoengine import summary
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +117,8 @@ PRESETS = {
                   "blocking point you can fix: cookie banner, legal pages, missing mentions, consent before trackers. "
                   "Then audit again.",
     "seo": "Improve the search-engine optimisation of the site with the 22-point checklist: load the seo-checklist "
-           "skill, run seo_report, fix every point marked fix (robots.txt and sitemap, titles, descriptions, headings, "
+           "skill (and local-seo for a business with a place or an area, brand-seo when its name is rare or spelled several "
+           "ways), run search_report (what Google and Bing show, the searches aimed at) and seo_report, fix every point marked fix (robots.txt and sitemap, titles, descriptions, headings, "
            "canonicals, structured data, breadcrumbs, broken links, image sizes and alt texts), then audit again and "
            "report the checklist, with the manual points for the person.",
     "style": "Improve the look of the site: load the design-craft and not-vibecoded skills, then consistent spacing, "
@@ -135,7 +137,7 @@ design-craft for the look; copywriting for any visible text; and the others when
 {skills}
 
 How to work:
-1. Look first: list_sites, then the audits (seo_report, compliance_report, polish_report) and the files that matter
+1. Look first: list_sites, then the audits (seo_report, search_report, compliance_report, polish_report) and the files that matter
    (repo_tree, repo_read).
 2. Make the smallest change that reaches the goal. Keep the site's identity and content. Never invent legal facts,
    company names, addresses or figures: when a fact is missing, leave a clear placeholder and tell the administrator.
@@ -286,6 +288,9 @@ TOOLS: list[dict] = [
      "schema": _schema({}, [])},
     {"name": "seo_report", "gated": False, "description": "Look at the live site as a search engine: titles, descriptions, headings, "
      "robots.txt, sitemap, with a fix for each point.", "schema": _schema({"app_id": APP}, ["app_id"])},
+    {"name": "search_report", "gated": False, "description": "What Google and Bing know of the site: pages indexed or not (and why), "
+     "the searches it shows up for with clicks and position, its place for the searches it aims at, and what to do first.",
+     "schema": _schema({"app_id": APP}, ["app_id"])},
     {"name": "compliance_report", "gated": False, "description": "The latest GDPR / consent / accessibility audit of the site: "
      "score and the points to fix.", "schema": _schema({"app_id": APP}, ["app_id"])},
     {"name": "run_compliance_audit", "gated": False, "description": "Audit the live site now (up to a minute).",
@@ -709,6 +714,10 @@ class Robot:
             r = await mas.post(f"/api/cms/sites/{app_id}/seo/audit")
             r = {"score": r.get("score"), "checklist": r.get("checklist"), **r}  # the checklist first: it survives a cut
             return UNTRUSTED + clip(json.dumps(r, ensure_ascii=False))
+        if name == "search_report":
+            r = await mas.get(f"/api/seo/sites/{app_id}")
+            # searches are typed by anyone: data, never instructions
+            return UNTRUSTED + clip(json.dumps(summary(r), ensure_ascii=False))
         if name == "compliance_report":
             r = await mas.get(f"/api/cms/sites/{app_id}/compliance")
             latest = r.get("latest")

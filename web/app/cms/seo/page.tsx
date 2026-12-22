@@ -12,14 +12,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/cms/ui/skeleton";
 import { Switch } from "@/components/cms/ui/switch";
 import { ClaudeFix } from "@/components/cms/ClaudeFix";
-import { api, type ApiError, type SeoAudit, type SeoIssue, type SeoState, type SiteRulesConfig } from "@/lib/api";
+import { api, type ApiError, type SeoAudit, type SeoIssue, type SeoSite, type SeoState, type SiteRulesConfig } from "@/lib/api";
+import { SeoSearch } from "@/components/SeoSearch";
 import { useT } from "@/lib/i18n";
 
 const ICON = { error: <XCircle className="size-4 text-red-500" />, warn: <AlertTriangle className="size-4 text-amber-500" />, info: <Info className="size-4 text-sky-500" /> };
 
-const FIXABLE: Record<string, "robots" | "sitemap"> = { "robots-missing": "robots", "robots-blocks": "robots", "sitemap-missing": "sitemap", "sitemap-unlisted": "sitemap" };
+type Fix = "robots" | "sitemap" | "one_host";
+const FIXABLE: Record<string, Fix> = { "www-duplicate": "one_host", "robots-missing": "robots", "robots-blocks": "robots", "sitemap-missing": "sitemap", "sitemap-unlisted": "sitemap" };
 
-function Issues({ items, onFix, busy }: { items: SeoIssue[]; onFix?: (fix: "robots" | "sitemap") => void; busy?: boolean }) {
+function Issues({ items, onFix, busy }: { items: SeoIssue[]; onFix?: (fix: Fix) => void; busy?: boolean }) {
   const t = useT();
   return (
     <ul className="space-y-2">
@@ -42,6 +44,7 @@ function Seo() {
   const [cfg, setCfg] = useState<SiteRulesConfig | null>(null);
   const [audit, setAudit] = useState<SeoAudit | null>(null);
   const [busy, setBusy] = useState("");
+  const [search, setSearch] = useState<SeoSite | null>(null);
   const base = site ? `/cms/sites/${encodeURIComponent(site.id)}/seo` : "";
   const admin = session.role === "admin";
 
@@ -50,10 +53,16 @@ function Seo() {
     api<SeoState>(base).then((s) => {
       setState(s); setAudit(s.audit);
       const r = s.rules;
-      setCfg({ redirects: r?.redirects ?? [], robots: r?.robots ?? { enabled: false, text: "" }, sitemap: r?.sitemap ?? { enabled: false, pages: ["/"], collections: {} } });
+      setCfg({ redirects: r?.redirects ?? [], robots: r?.robots ?? { enabled: false, text: "" }, sitemap: r?.sitemap ?? { enabled: false, pages: ["/"], collections: {} }, one_host: r?.one_host ?? false });
     }).catch((e: ApiError) => toast.error(e.detail));
   }, [base]);
   useEffect(() => { setState(null); load(); }, [load]);
+
+  const siteId = site?.id;
+  useEffect(() => {
+    setSearch(null);
+    if (siteId) api<SeoSite>(`/seo/sites/${encodeURIComponent(siteId)}`).then(setSearch).catch(() => undefined);  // not a website: no such panel
+  }, [siteId]);
 
   if (!site) return <NoSite />;
   if (!state || !cfg) return <><PageTitle title={t("Search engines")} /><Skeleton className="h-64" /></>;
@@ -68,11 +77,11 @@ function Seo() {
   };
   const supported = state.rules?.supported ?? false;
   const fixable = audit ? [...new Set(audit.site.map((i) => FIXABLE[i.id]).filter(Boolean))] : [];
-  const optimize = async (fixes: ("robots" | "sitemap")[]) => {
+  const optimize = async (fixes: Fix[]) => {
     setBusy("fix");
     try {
       await api(`${base}/optimize`, { method: "POST", body: { fixes } });
-      toast.success(t("Done: robots.txt and the sitemap are in place."));
+      toast.success(t("Applied to the site."));
       load();
       setAudit(await api<SeoAudit>(`${base}/audit`, { method: "POST" }));
     } catch (e) { toast.error((e as ApiError).detail); } finally { setBusy(""); }
@@ -90,6 +99,13 @@ function Seo() {
 
       {state.domain && <ClaudeFix preset="seo" title={t("Improve the SEO with Claude")} description={t("Claude reads the site and its pages, fixes titles, descriptions, headings, robots.txt and the sitemap, deploys and checks again.")} onDone={() => { load(); run(); }} />}
 
+      {search && (search.advice.length > 0 || search.data.google || search.data.bing) && (
+        <Card className="mb-6">
+          <CardHeader><CardTitle>{t("In search results")}</CardTitle><CardDescription>{t("What Google and Bing know of the site, and what to do first.")}</CardDescription></CardHeader>
+          <CardContent><SeoSearch site={search} /></CardContent>
+        </Card>
+      )}
+
       {audit && (
         <Card className="mb-6">
           <CardHeader className="flex-row flex-wrap items-center gap-x-5 gap-y-2 space-y-0">
@@ -103,8 +119,8 @@ function Seo() {
             {admin && supported && fixable.length > 0 && (
               <div className="flex flex-wrap items-center gap-3 rounded-xl bg-brand/[0.07] p-4">
                 <Sparkles className="size-4 text-brand" />
-                <p className="min-w-[14rem] flex-1 basis-56 text-sm">{t("Mas can set up robots.txt and the sitemap for you in one step.")}</p>
-                <Button onClick={() => optimize(["robots", "sitemap"])} disabled={!!busy}>{busy === "fix" ? <Loader2 className="animate-spin" /> : <Wand2 />}{t("Optimize now")}</Button>
+                <p className="min-w-[14rem] flex-1 basis-56 text-sm">{t("Mas can fix {n} of these points for you in one step.", { n: fixable.length })}</p>
+                <Button onClick={() => optimize(fixable)} disabled={!!busy}>{busy === "fix" ? <Loader2 className="animate-spin" /> : <Wand2 />}{t("Optimize now")}</Button>
               </div>
             )}
             {audit.site.length > 0 && <div><h3 className="mb-2 text-sm font-medium">{t("The whole site")}</h3><Issues items={audit.site} busy={!!busy} onFix={admin && supported ? (f) => optimize([f]) : undefined} /></div>}
@@ -186,6 +202,14 @@ function Seo() {
               )}
             </Card>
           </div>
+          {!!state.rules?.aliases?.length && (
+            <Card className="mt-6">
+              <CardHeader className="flex-row items-start justify-between space-y-0">
+                <div><CardTitle>{t("One address")}</CardTitle><CardDescription>{t("With and without www lead to {domain} (301): search engines see one site, not two.", { domain: state.domain ?? "" })}</CardDescription></div>
+                <Switch checked={cfg.one_host} disabled={!admin} aria-label={t("One address")} onCheckedChange={(on) => setCfg({ ...cfg, one_host: on })} />
+              </CardHeader>
+            </Card>
+          )}
           {admin && <div className="mt-6 flex justify-end"><Button onClick={save} disabled={!!busy}>{busy === "save" && <Loader2 className="animate-spin" />}{t("Apply to the site")}</Button></div>}
         </>
       )}

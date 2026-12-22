@@ -1385,6 +1385,8 @@ class Database:
             c.execute("DELETE FROM settings WHERE key = ?", (f"deps:app:{app_id}",))
             c.execute("DELETE FROM settings WHERE key IN (?, ?, ?)", (f"jobs:{app_id}", f"jobs:runs:{app_id}",
                                                                        f"persist:{app_id}"))
+            c.executemany("DELETE FROM settings WHERE key = ?", [(f"seo_{k}:{app_id}",) for k in
+                                                                 ("site", "data", "ping", "hashes", "tried", "audit")])
             c.execute("DELETE FROM goal_visitors WHERE app_id = ?", (app_id,))
             c.execute("DELETE FROM folder_items WHERE kind = 'app' AND item_id = ?", (app_id,))
 

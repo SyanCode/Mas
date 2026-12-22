@@ -179,6 +179,8 @@ $ sudo mas backup kept <app> [--now | --restore NAME]  # the backups of an app's
 $ sudo mas jobs <app> [--run NAME]  # scheduled jobs of an app: schedule, next run, last result; --run runs one now
 $ sudo mas front caddy|apache|off  # nginx behind Caddy or Apache, which keep ports 80/443 and HTTPS
 $ sudo mas economy on|off [--shrink]  # economy mode: memory limits and sleep of quiet apps, applied by themselves
+$ mas seo                       # the websites in Google and Bing: score, indexed pages, clicks, things to do
+$ mas seo show my-site --refresh   # position for each search it aims at, and what to do first
 $ mas skills                    # the robot's skills (SEO checklist, not vibecoded, design, copy…)
 $ mas skills show seo-checklist
 $ mas skills export ~/my-site   # as Claude Code skills: ~/my-site/.claude/skills/*/SKILL.md
@@ -208,10 +210,10 @@ turns on the `/mcp` endpoint of the dashboard, then shows the command to run on 
 $ claude mcp add --transport http mas https://mas.example.com/mcp --header "Authorization: Bearer mas_pat_…"
 ```
 
-Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 39 tools: `overview`
+Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 41 tools: `overview`
 (what runs, what needs attention), services, logs, runtime, usage, health checks, history, apps and
-build logs, the DNS zones and records (`dns_zones`, `dns_records`); and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
-`update_app`, `apply_health_fix`, `set_dns_record`, `set_mail_filters` (see *Mail filters* below) and the ready-made services
+build logs, the DNS zones and records (`dns_zones`, `dns_records`), what Google and Bing know of a site (`search_report`); and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
+`update_app`, `set_search_targets`, `apply_health_fix`, `set_dns_record`, `set_mail_filters` (see *Mail filters* below) and the ready-made services
 (`list_stack_templates`, `create_stack`, `stack_info`, `update_stack`, `stack_logs`, `stack_control`, `stack_action`); with a create token, `plan_app` and `create_app`; and the robot's skills
 (`list_skills`, `get_skill`: the SEO checklist, not-vibecoded design and copy…) for any token. Each tool is a call to this API with the token, so the
 whitelists, `nginx -t`, automatic rollbacks and the audit log apply. Logs reach the model marked
@@ -276,6 +278,16 @@ script is backed up before each change.
   writes a precise goal: the site, what to do, the skills to load, the audits before and after, what must not change
   and when it is done. You can edit it, start it, or start your request as typed. Questions to the mascot and the
   presets start directly.
+- **SEO engine** (dashboard → SEO, websites only: services, APIs and private tools are left out). Connect **Google Search
+  Console** (key of a Google Cloud service account) and **Bing Webmaster Tools** (API key), then *Optimize everything* on
+  a site: Mas writes robots.txt and the sitemap when the site has none, leads `www` and the bare name to one address,
+  keeps the app awake for search robots, proves the domain with a DNS record (written at the connected registrar, or
+  given to you), adds the site and sends its sitemap. Every day it reads which pages are indexed and why others are not,
+  the clicks, the searches and the **position for the name and the searches you aim at**, and lists what to do first; a
+  page that leaves the index is announced by e-mail. Sites hosted elsewhere can be followed too. **IndexNow** (optional)
+  tells Bing and others which pages changed after each deployment. Google offers no way for a program to request the
+  indexing of an ordinary page: Mas links to the button of Search Console. Clients with the SEO permission see their
+  figures in the CMS. For Claude: the robot's and MCP's `search_report`, and the skills `local-seo` and `brand-seo`.
 - **Skills.** The robot does not only change things, it knows how to do them well. Its prompt lists written skills
   (`mas skills`): the **22-point SEO checklist**, **not vibecoded** (the design, copy and code signs of a generated site
   and what to do instead), design craft, copywriting, accessibility, performance (Core Web Vitals), code quality and a
@@ -1303,6 +1315,7 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 - [x] **Auto-prompting and container advice**: a vague request gets questions and becomes a precise goal before the robot starts; limits far too wide and heavy containers without a limit get advice, applied by the economy mode once you agree (`--shrink`); ClamAV in a mail server is pointed at.
 - [x] **Lighter Mas and apps**: economy mode (`mas economy on`), Next.js standalone builds started by themselves, the MCP library loaded on demand (about 20 MB and half the start time saved), freed memory returned to the system, no journal line per request, no polling from background tabs; a question to the mascot runs beside a task (read-only), tested in a real browser.
 - [x] **Robot mascot and token budget**: a robot docked on the side of the screen (drag, other side, hide) shows the robot's state and answers questions read-only or takes a task; a monthly token cap stops every AI use when it is spent, with the month's tokens by source on the Robot page.
+- [x] **SEO engine**: Google Search Console and Bing Webmaster Tools connected from the dashboard, domain proof through DNS, sitemaps sent, index state of each page, searches and positions followed every day, advice in order of effect, one-click optimisation, IndexNow after deployments, sites hosted elsewhere, `mas seo`, MCP `search_report`, skills `local-seo` and `brand-seo`.
 - [x] **Robot skills**: the robot loads written know-how when a goal needs it (22-point SEO checklist, not vibecoded, design craft, copywriting, accessibility, performance, code quality, launch checklist); the SEO audit now checks structured data, breadcrumbs, heading order, broken links, orphan pages, thin and JavaScript-only pages, clean URLs, image sizes and blocking scripts and reports the 22 points; `polish_report` finds the signs of a generated, unfinished project; presets *Not vibecoded* and *Ready to launch*; the skills also go to Claude Code (`mas skills export`, MCP `get_skill`, the robot's `install_skills`).
 - [x] **SXN Mail**: a ready-made mail server built for Mas (Postfix, Dovecot, Rspamd) with its own webmail and admin: domains with the DNS records to create, mailboxes, aliases, mailboxes shared between people who each keep their own password, an activity log; plus a read-only inspection of an existing poste.io server and its import (domains, mailboxes with their current passwords, mail with flags and UIDs, DKIM keys with their selector, redirections, Sieve filters), poste.io itself left untouched (stop it, then *Do not start at boot* on its container so a reboot does not give it the mail ports back); a read-only comparison (messages and UIDVALIDITY per folder, password hashes) and a test message through Postfix, Rspamd and Sieve check the result. Its images are built on the server from the SXNMail repository through the GitHub App: no registry, no token to create.
 - [x] **Mail filters**: spam to Junk and folders by sender, recipient or subject for docker-mailserver mailboxes, from the API and MCP (`mail_filters`, `set_mail_filters`), applied without a restart, never over a script Mas did not write.
