@@ -282,10 +282,12 @@ FIXES = ("robots", "sitemap", "one_host")
 def needed(cfg: dict, audit: dict, domain: str, aliases: list[str]) -> list[str]:
     """What is worth writing: a good robots.txt or sitemap of the site itself is left alone."""
     bad = {i["id"] for i in audit.get("site", [])}
+    if any(i["id"] == "sitemap-foreign" and i["level"] == "error" for i in audit.get("site", [])):
+        bad.add("sitemap-useless")  # no address of its own site: worth replacing
     out = []
-    if cfg["robots"]["enabled"] or not audit.get("has_robots") or "robots-blocks" in bad or "sitemap-unlisted" in bad:
+    if cfg["robots"]["enabled"] or not audit.get("has_robots") or "robots-blocks" in bad or bad & {"sitemap-unlisted", "sitemap-useless"}:
         out.append("robots")
-    if cfg["sitemap"]["enabled"] or not audit.get("has_sitemap"):
+    if cfg["sitemap"]["enabled"] or not audit.get("has_sitemap") or "sitemap-useless" in bad:
         out.append("sitemap")
     if cfg.get("one_host") or any(a in (f"www.{domain}", domain.removeprefix("www.")) for a in aliases if a != domain):
         out.append("one_host")

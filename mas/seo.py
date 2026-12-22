@@ -425,11 +425,19 @@ def audit(domain: str, fetch: Callable[..., Response] = http_fetch, site_name: s
         site.append(issue("robots-blocks", "error", "robots.txt blocks the whole site", "Remove “Disallow: /” for User-agent: *."))
     sitemap, sitemap_url = find_sitemap(host, robots_text, fetch)
     locs = _locs(sitemap, host, fetch)
+    foreign = [urlsplit(u).netloc[:100] or "?" for u in locs if not _own(u, host)]
     if sitemap.status in (401, 403):
         site.append(issue("sitemap-forbidden", "error", "The sitemap is refused ({n})",
                           "The web server may not read or serve this file: search engines cannot learn about your pages.", n=sitemap.status))
     elif sitemap.status != 200 or not locs:
         site.append(issue("sitemap-missing", "warn", "No sitemap.xml", "Turn on the sitemap below: it lists every page for search engines."))
+    elif foreign and len(foreign) == len(locs):
+        site.append(issue("sitemap-foreign", "error", "Every address of the sitemap is on another host ({host})",
+                          "Search engines ignore these addresses. The app was most likely built without its public address: set it, or turn on the sitemap below.",
+                          host=foreign[0]))
+    elif foreign:
+        site.append(issue("sitemap-foreign", "info", "{n} addresses of the sitemap are on another host ({host})",
+                          "Search engines ignore these addresses: list only pages of this site, in https.", n=len(foreign), host=foreign[0]))
     elif robots_text and "sitemap:" not in robots_text.lower():
         site.append(issue("sitemap-unlisted", "info", "robots.txt does not mention the sitemap", "Add a “Sitemap: https://…/sitemap.xml” line."))
     plain = fetch(f"http://{host}/", follow=False)
@@ -535,7 +543,7 @@ def _duplicates(pages: list[dict], key: str, fid: str, level: str, title: str, f
 # The 22 points of a classic SEO checklist. ``ids``: the audit findings that mean the point fails; no ids: a human (or
 # the robot with the seo-checklist skill) has to judge it from the content and the search data.
 CHECKLIST: list[dict] = [
-    {"n": 1, "title": "Fix indexing issues", "ids": ["noindex", "robots-blocks", "robots-missing", "sitemap-missing", "sitemap-unlisted", "robots-forbidden", "sitemap-forbidden",
+    {"n": 1, "title": "Fix indexing issues", "ids": ["noindex", "robots-blocks", "robots-missing", "sitemap-missing", "sitemap-unlisted", "sitemap-foreign", "robots-forbidden", "sitemap-forbidden",
                                                       "http-redirect", "www-duplicate", "status", "unreachable"]},
     {"n": 2, "title": "Add breadcrumbs", "ids": ["breadcrumbs-missing"]},
     {"n": 3, "title": "Add canonical tags", "ids": ["canonical-missing", "canonical-elsewhere"]},

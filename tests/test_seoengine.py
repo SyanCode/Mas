@@ -18,7 +18,7 @@ from test_cms import PASSWORD, login
 from test_dns import CREDS, FakeOvh
 from test_seo_rules import html, page
 
-from mas import auth, seo, templates
+from mas import auth, seo, siterules, templates
 from mas.api import create_app
 from mas.compliance import Response
 from mas.config import Config
@@ -323,6 +323,13 @@ def test_audit_reads_the_sitemap_robots_names(env):
     ids = {i["id"] for i in r["site"]}
     assert r["sitemap_url"] == "https://a.fr/sitemap-index.xml" and "sitemap-missing" not in ids and "www-duplicate" in ids
     assert r["urls"] == ["https://a.fr/", "https://a.fr/b?x=1&y=2"]
+    assert [i["level"] for i in r["site"] if i["id"] == "sitemap-foreign"] == ["info"]
+    pages["https://a.fr/s0.xml"] = html("x", "<urlset><url><loc>http://localhost:3000</loc></url><url><loc>http://localhost:3000/b</loc></url></urlset>")
+    r = seo.audit("a.fr", fetch)
+    found = [i for i in r["site"] if i["id"] == "sitemap-foreign"]
+    assert found[0]["level"] == "error" and "localhost:3000" in str(found[0]) and r["urls"] == ["https://a.fr/"]
+    cfg = {"robots": {"enabled": False}, "sitemap": {"enabled": False}}
+    assert {"robots", "sitemap"} <= set(siterules.needed(cfg, r, "a.fr", []))
     pages["https://a.fr/robots.txt"] = html("x", "Forbidden", 403)
     pages["https://a.fr/sitemap.xml"] = html("x", "Forbidden", 403)
     assert {"robots-forbidden", "sitemap-forbidden"} <= {i["id"] for i in seo.audit("a.fr", fetch)["site"]}

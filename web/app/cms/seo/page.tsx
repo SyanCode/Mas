@@ -19,7 +19,7 @@ import { useT } from "@/lib/i18n";
 const ICON = { error: <XCircle className="size-4 text-red-500" />, warn: <AlertTriangle className="size-4 text-amber-500" />, info: <Info className="size-4 text-sky-500" /> };
 
 type Fix = "robots" | "sitemap" | "one_host";
-const FIXABLE: Record<string, Fix> = { "www-duplicate": "one_host", "robots-missing": "robots", "robots-blocks": "robots", "sitemap-missing": "sitemap", "sitemap-unlisted": "sitemap" };
+const FIXABLE: Record<string, Fix> = { "www-duplicate": "one_host", "robots-missing": "robots", "robots-blocks": "robots", "sitemap-missing": "sitemap", "sitemap-foreign": "sitemap", "sitemap-unlisted": "sitemap" };
 
 function Issues({ items, onFix, busy }: { items: SeoIssue[]; onFix?: (fix: Fix) => void; busy?: boolean }) {
   const t = useT();
