@@ -417,9 +417,17 @@ def local_head(src: Path) -> tuple[str, str] | None:
     return None
 
 
+SLUG = REPOSITORY.removeprefix("https://github.com/").removesuffix(".git")
+
+
+def compare_url(sha: str, branch: str) -> str:
+    """How far the branch is ahead of a commit. The first page of this answer carries the diff of every changed file
+    (megabytes for a server a few weeks behind); the second one has the same counts without it."""
+    return f"https://api.github.com/repos/{SLUG}/compare/{sha}...{branch}?per_page=1&page=2"
+
+
 def _commits_behind(sha: str, branch: str) -> int:
-    slug = REPOSITORY.removeprefix("https://github.com/").removesuffix(".git")
-    req = urllib.request.Request(f"https://api.github.com/repos/{slug}/compare/{sha}...{branch}",
+    req = urllib.request.Request(compare_url(sha, branch),
                                  headers={"Accept": "application/vnd.github+json", "User-Agent": "mas-update-check"})
     try:
         with urllib.request.urlopen(req, timeout=CHECK_TIMEOUT) as res:

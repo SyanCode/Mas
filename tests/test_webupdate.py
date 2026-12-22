@@ -132,3 +132,29 @@ def test_only_administrators_and_not_tokens(env):
     assert client.get("/api/update", headers=eh).status_code == 403
     assert client.post("/api/update", headers=eh).status_code == 403
     assert not auth.api_token_allowed("/api/update") and not auth.api_token_allowed("/api/update/progress")
+
+
+def test_the_look_at_github_never_downloads_the_diff(monkeypatch):
+    asked = []
+
+    def get(url, accept=""):
+        asked.append(url)
+        if "/compare/" in url:
+            assert url.endswith("?per_page=1&page=2")  # the first page carries every changed file
+            return json.dumps({"status": "ahead", "ahead_by": 253, "commits": []}).encode()
+        if "/commits?" in url:
+            assert "sha=main" in url and "per_page=30" in url
+            return json.dumps([{"sha": "b" * 40, "commit": {"message": "Newest\n\nbody", "author": {"date": "2026-12-22T10:00:00Z"}}}]).encode()
+        return b'__version__ = "0.1.0b2"'
+
+    monkeypatch.setattr(webupdate, "_get", get)
+    got = webupdate.github_fetch(SHA, "main")
+    assert got["behind"] == 253 and got["version"] == "0.1.0b2" and got["unknown"] is False
+    assert got["commits"] == [{"sha": "bbbbbbb", "message": "Newest", "date": "2026-12-22T10:00:00Z"}]
+    assert len(asked) == 3
+
+
+def test_an_up_to_date_server_asks_once(monkeypatch):
+    asked = []
+    monkeypatch.setattr(webupdate, "_get", lambda url, accept="": asked.append(url) or b'{"status": "identical", "ahead_by": 0}')
+    assert webupdate.github_fetch(SHA, "main")["behind"] == 0 and len(asked) == 1
