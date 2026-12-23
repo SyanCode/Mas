@@ -597,6 +597,12 @@ diese Lösungen nie von selbst an.
 
 Die Seite **Server** macht aus mehreren Mas-Servern einen Cluster, gesteuert von einem Dashboard aus.
 
+**Im selben lokalen Netz muss nichts kopiert werden**: Mas auf dem neuen Server installieren, die Seite Server des ersten
+findet ihn. **Hinzufügen** zeigt einen sechsstelligen Code; auf dem neuen Server nur annehmen, wenn er denselben zeigt.
+Eine **virtuelle IP** (`sudo mas cluster vip --suggest`, dann `sudo mas cluster vip <Adresse>`) nimmt die
+Portweiterleitungen des Routers auf und folgt dem Hauptserver; außerhalb des DHCP-Bereichs wählen. Datenbanken,
+hochgeladene Dateien, Mail und Docker-Dienste werden nicht repliziert.
+
 1. Installiere Mas auf jedem weiteren Server und mach ihn dann zu einem **Agent**: ohne Dashboard, er antwortet nur
    auf die Aufrufe des primären Servers über seine private Adresse (ein VPC-, WireGuard- oder Tailscale-Netzwerk, nie
    ein öffentliches).

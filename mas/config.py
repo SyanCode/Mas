@@ -82,6 +82,7 @@ class Config:
     public_ip: str | None = None  # [health] override for DNS checks
     cluster_role: str = "primary"  # [cluster] "agent": no dashboard, driven by the primary server
     cluster_address: str | None = None  # [cluster] private address an agent listens on
+    cluster_discoverable: bool = True  # [cluster] the other Mas of the private network may find this one (mas.lan)
 
     @property
     def github_configured(self) -> bool:
@@ -152,6 +153,8 @@ def load_config(host: Host, path: str = CONFIG_PATH) -> Config:
         cfg.cluster_role = cluster["role"]
     if isinstance(cluster.get("address"), str):
         cfg.cluster_address = cluster["address"]
+    if isinstance(cluster.get("discoverable"), bool):
+        cfg.cluster_discoverable = cluster["discoverable"]
     return cfg
 
 

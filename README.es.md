@@ -596,6 +596,12 @@ aplica estas soluciones por sí mismo.
 
 La página **Servidores** convierte varios servidores Mas en un único clúster, controlado desde un solo panel.
 
+**En la misma red local, nada que copiar**: instala Mas en el servidor nuevo y la página Servidores del primero lo
+encuentra. **Añadir** muestra un código de seis cifras; acepta en el servidor nuevo solo si muestra el mismo. Una **IP
+virtual** (`sudo mas cluster vip --suggest`, luego `sudo mas cluster vip <dirección>`) recibe las redirecciones de puertos
+del router y sigue al servidor principal; elígela fuera del rango DHCP. Las bases de datos, los archivos subidos, el
+correo y los servicios Docker no se replican.
+
 1. En cada uno de los otros servidores, instala Mas y conviértelo en un **agente**: sin panel, solo responde a las
    llamadas del servidor principal en su dirección privada (una red VPC, WireGuard o Tailscale, nunca
    una pública).

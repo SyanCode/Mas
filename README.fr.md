@@ -659,6 +659,13 @@ ces corrections de lui-même.
 
 La page **Serveurs** réunit plusieurs serveurs Mas en un seul cluster, piloté depuis un seul tableau de bord.
 
+**Sur le même réseau local, rien à copier** : installez Mas sur le nouveau serveur, la page Serveurs du premier le
+trouve. **Ajouter** affiche un code à six chiffres ; acceptez sur le nouveau serveur seulement s'il montre le même. Une
+**IP virtuelle** (`sudo mas cluster vip --suggest`, puis `sudo mas cluster vip <adresse>`) reçoit les redirections de
+ports de la box et suit le serveur principal ; choisissez-la hors de la plage DHCP. La **reprise automatique** et la
+**maintenance planifiée** se règlent sur la même page. Les bases de données, fichiers envoyés, mails et services Docker
+ne sont pas répliqués.
+
 ### Préparer un serveur de remplacement temporaire
 
 Pour une maintenance du serveur principal, installez d'abord Mas sur un serveur de remplacement et

@@ -141,6 +141,18 @@ CREATE TABLE IF NOT EXISTS cluster_tokens (  -- join tokens: another Mas uses on
     created_at TEXT NOT NULL,
     last_used TEXT
 );
+CREATE TABLE IF NOT EXISTS cluster_pairings ( -- another Mas asking to drive this server (mas.pairing), ten minutes
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    client TEXT NOT NULL,                      -- the address that asked
+    local TEXT,                                -- the address of this server it reached
+    commitment TEXT NOT NULL,                  -- SHA-256 of its public key and nonce, sent first
+    secret TEXT NOT NULL,                      -- this server's one-time private key
+    pub TEXT, nonce TEXT, code TEXT,
+    state TEXT NOT NULL DEFAULT 'new',         -- new | waiting | accepting | accepted | refused
+    result TEXT,                               -- the join token, sealed with the agreed key
+    created REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS api_tokens (      -- personal API tokens: scripts and agents (MCP) acting as a user
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -930,6 +942,41 @@ class Database:
             rows = c.execute("SELECT token_hash FROM cluster_tokens WHERE substr(token_hash, 1, ?) = ?",
                              (len(prefix), prefix)).fetchall()
         return rows[0][0] if len(rows) == 1 else None
+
+    def cluster_token_hashes(self) -> list[str]:
+        with self.tx() as c:
+            return [r[0] for r in c.execute("SELECT token_hash FROM cluster_tokens")]
+
+    def add_pairing(self, pairing_id: str, **fields: Any) -> None:
+        with self.tx() as c:
+            c.execute("INSERT INTO cluster_pairings (id, name, client, local, commitment, secret, created) "
+                      "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                      (pairing_id, *(fields[k] for k in ("name", "client", "local", "commitment", "secret", "created"))))
+
+    def get_pairing(self, pairing_id: str) -> dict | None:
+        with self.tx() as c:
+            row = c.execute("SELECT * FROM cluster_pairings WHERE id = ?", (pairing_id,)).fetchone()
+            return dict(row) if row else None
+
+    def list_pairings(self) -> list[dict]:
+        with self.tx() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM cluster_pairings ORDER BY created")]
+
+    def update_pairing(self, pairing_id: str, expected: str, **fields: Any) -> bool:
+        """Change a request only if it is still in the state ``expected`` (the dashboard and the CLI may race)."""
+        if not fields or not set(fields) <= {"state", "pub", "nonce", "code", "result", "secret"}:
+            raise ValueError("invalid pairing fields")
+        with self.tx() as c:
+            return c.execute(f"UPDATE cluster_pairings SET {', '.join(f'{k} = ?' for k in fields)} "
+                             "WHERE id = ? AND state = ?", (*fields.values(), pairing_id, expected)).rowcount == 1
+
+    def delete_pairing(self, pairing_id: str) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM cluster_pairings WHERE id = ?", (pairing_id,))
+
+    def delete_pairings_before(self, moment: float) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM cluster_pairings WHERE created < ?", (moment,))
 
     def list_cluster_tokens(self) -> list[dict]:
         with self.tx() as c:

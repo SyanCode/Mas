@@ -1208,3 +1208,15 @@ Found by an internal review and fixed:
   - **Audit log off the database**: `audit_syslog = true` copies each audit line to the system log (one JSON line,
     `mas-audit`, facility `auth`); forwarded off the server, it survives someone who takes over Mas or root and
     rewrites the database. A system log that cannot be written never stops the action being recorded.
+  - **Servers found on the local network** (`mas/lan.py`, `mas/pairing.py`): Mas answers a UDP question on port 7071 and
+    opens port 7070 on its private addresses only. That door serves the pairing and the signed calls between servers,
+    nothing else: cookies are dropped, the dashboard is not there. Turn it off with `sudo mas cluster hide`. Pairing
+    needs an administrator on both sides and a six-digit code derived from both keys, committed before they are shown:
+    someone in between cannot make the two codes match. A server accepted this way can run code on the one that accepted.
+  - **Takeover**: off by default. The state a standby server receives now also holds the registrar accounts and scheduled
+    jobs. A server takes over only after three minutes of silence, three confirmations, a working network of its own and
+    no other server still hearing the main one. With two servers there is no real quorum: a cut between them that
+    leaves both online can still give two main servers until they see each other again; the older one then steps down.
+  - **Virtual IP**: never taken while another device answers on it. An API token with write access may only set the first
+    one (`POST /api/floating-address`), on a free address of the server's own network; changing or removing it, and every
+    other route of the cluster (pairing, takeover, maintenance), refuses tokens.

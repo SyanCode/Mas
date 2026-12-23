@@ -7,6 +7,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import shlex
 import sqlite3
 import sys
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
+from rich.markup import escape
 from rich.console import Console
 from rich.table import Table
 
@@ -1383,6 +1385,8 @@ def serve(
 
     from mas.api import create_app
 
+    from mas.lan import Beacon
+
     env: Env = ctx.obj
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     if env.config.cluster_role == "agent":
@@ -1392,7 +1396,10 @@ def serve(
             host = validate_address(env.config.cluster_address or "")
         except ClusterError as exc:
             fail(f"agent: [cluster] address in /etc/mas/config.toml: {exc}")
-        uvicorn.run(create_agent_app(env.host, env.config, env.db), host=host, port=port or env.config.port,
+        agent = create_agent_app(env.host, env.config, env.db)
+        Beacon(agent.state.cluster).start()
+        agent.state.takeover.start()
+        uvicorn.run(agent, host=host, port=port or env.config.port,
                     proxy_headers=False, server_header=False, log_level="warning")
         return
     try:
@@ -1404,6 +1411,10 @@ def serve(
     if insecure_cookie:
         env.config.cookie_secure = False
     application = create_app(env.host, env.config, env.db)
+    application.state.lan_port = port or env.config.port
+    if env.config.cluster_discoverable or env.db.list_cluster_tokens():
+        Beacon(application.state.cluster).start()
+    application.state.takeover.start()
     # No line per request: the dashboard polls every few seconds, and journald would write (and keep) every one of
     # them. Actions are in Mas's own history; errors still reach the journal.
     logging.getLogger("httpx2").setLevel(logging.WARNING)  # the robot's and MCP's in-process calls
@@ -1515,6 +1526,133 @@ def agent_leave(ctx: typer.Context, restart: Annotated[bool, typer.Option(help="
     if restart:
         env.host.run(["systemctl", "restart", "mas"], timeout=60)
     console.print("[green]✓[/] this server is a normal Mas again (dashboard on 127.0.0.1, behind nginx)")
+
+
+cluster_app = typer.Typer(help="Servers of the network: find them, accept one that asks to drive this server.",
+                          no_args_is_help=True)
+app.add_typer(cluster_app, name="cluster")
+
+
+def _cluster(env: Env):
+    from mas.cluster import Cluster
+    from mas.deploy import Deployer
+    return Cluster(env.host, env.config, env.db, Deployer(env.host, env.config, env.db, lambda: None))
+
+
+@cluster_app.command("find")
+def cluster_find(ctx: typer.Context) -> None:
+    """The other servers of the private network that run Mas."""
+    from mas.lan import Finder
+
+    found = Finder(_cluster(ctx.obj)).look(deep=True)
+    for s in found:
+        state = "driven by another Mas" if s["driven"] else "can be added from the Servers page"
+        console.print(f"  [bold]{escape(s['name'])}[/]  {s['address']}  [dim]{state}[/]")
+    if not found:
+        console.print("no other Mas answers on the private network; on the other server: sudo mas cluster open")
+
+
+@cluster_app.command("requests")
+def cluster_requests(ctx: typer.Context) -> None:
+    """The servers that ask to drive this one, with the code each shows."""
+    from mas.pairing import Pairing
+
+    waiting = Pairing(_cluster(ctx.obj)).requests()
+    for r in waiting:
+        console.print(f"  [bold]{escape(r['name'])}[/] ({r['address']})  code [bold]{r['code'][:3]} {r['code'][3:]}[/]")
+    console.print("Accept one only if its page shows the same code: sudo mas cluster accept <code>" if waiting
+                  else "no server asks to drive this one")
+
+
+@cluster_app.command("accept")
+def cluster_accept(
+    ctx: typer.Context,
+    code: Annotated[list[str], typer.Argument(help="The six digits shown on the other server.")],
+) -> None:
+    """Let the server that shows this code drive this one (it can deploy code here, like root)."""
+    from mas.cluster import ClusterError
+    from mas.pairing import Pairing
+
+    env: Env = ctx.obj
+    pairing = Pairing(_cluster(env))
+    typed = re.sub(r"\D", "", "".join(code))
+    match = [r for r in pairing.requests() if r["code"] == typed]
+    if len(match) != 1:
+        fail("no request with this code. If the other server shows another code, refuse: someone may be in between")
+    try:
+        done = pairing.accept(match[0]["id"], actor())
+    except ClusterError as exc:
+        fail(str(exc))
+    console.print(f"[green]✓[/] {escape(done['name'])} ({done['address']}) drives this server now")
+    for note in done["notes"]:
+        console.print(f"  {note}")
+
+
+@cluster_app.command("open")
+def cluster_open(ctx: typer.Context) -> None:
+    """Let the servers of the private networks find this one through the firewall (ports 7070/tcp and 7071/udp)."""
+    notes = _cluster(ctx.obj).open_to_network()
+    for note in notes:
+        console.print(f"  {note}")
+    if not notes:
+        console.print("no firewall to change, or no private address on this server")
+
+
+def _discoverable(env: Env, value: bool, restart: bool) -> None:
+    from mas.config import CONFIG_PATH, save_section
+    save_section(env.host, "cluster", {"discoverable": value}, CONFIG_PATH)
+    if restart:
+        env.host.run(["systemctl", "restart", "mas"], timeout=60)
+
+
+@cluster_app.command("hide")
+def cluster_hide(ctx: typer.Context, restart: Annotated[bool, typer.Option(help="Restart mas to apply.")] = True) -> None:
+    """Stop answering the other servers of the network (one already accepted keeps driving this one)."""
+    _discoverable(ctx.obj, False, restart)
+    console.print("[green]✓[/] this server cannot be found anymore")
+
+
+@cluster_app.command("show")
+def cluster_show(ctx: typer.Context, restart: Annotated[bool, typer.Option(help="Restart mas to apply.")] = True) -> None:
+    """Answer the other servers of the network again."""
+    _discoverable(ctx.obj, True, restart)
+    console.print("[green]✓[/] this server can be found from the Servers page of another one")
+
+
+@cluster_app.command("vip")
+def cluster_vip(
+    ctx: typer.Context,
+    address: Annotated[Optional[str], typer.Argument(help="A free address of the local network; nothing: show it.")] = None,
+    suggest: Annotated[bool, typer.Option("--suggest", help="Look for a free address.")] = False,
+    remove: Annotated[bool, typer.Option("--remove", help="Give the address up.")] = False,
+) -> None:
+    """The virtual IP the router's port forwards point at: carried next to this server's own address."""
+    from mas.cluster import ClusterError
+    from mas.vip import VirtualIp
+
+    env: Env = ctx.obj
+    vip = VirtualIp(_cluster(env))
+    try:
+        if suggest:
+            console.print(vip.suggest() or "no free address found: choose one in your router's page")
+            return
+        if address or remove:
+            if remove and address:
+                fail("give an address or --remove, not both")
+            if vip.cluster.driven_by() or vip.cluster.superseded():
+                fail("another server leads this cluster: set the address there")
+            vip.set(address)
+            env.db.audit(actor(), "cluster-vip", True, detail=address or "none")
+        status, only = vip.status(), vip.own_ports()
+    except ClusterError as exc:
+        fail(str(exc))
+    if status is None:
+        console.print("no virtual IP")
+        return
+    console.print(f"[green]✓[/] {status['address']} is carried by this server ({status['interface']})" if status["held"]
+                  else f"[yellow]{status['address']} is not carried by this server[/]")
+    if only:
+        console.print(f"[yellow]These ports answer on the server's own address only:[/] {', '.join(map(str, only))}")
 
 
 @app.command("replacement-prepare")

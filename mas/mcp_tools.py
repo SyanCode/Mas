@@ -61,6 +61,9 @@ Tools to operate a self-hosted Debian + nginx server through Mas (https://github
   of a connected zone only, never deletes). Mail authentication records (DKIM `_domainkey`, DMARC `_dmarc`,
   MTA-STS, TLS reports), a name that already has records, or a record to replace are set by the user: give
   them the record, or the command `sudo mas dns set <zone> <name> <type> "<value>"`.
+- Virtual (floating) IP, one address for the router's port forwards that follows the main server of a cluster:
+  `floating_address` with `suggest`, the user confirms it is outside the router's DHCP range, then
+  `set_floating_address`. The port forwards change last, one at a time, once `held` is true.
 """
 
 _INERT = re.compile(r"[^A-Za-z0-9._~/%|:+=&?#@-]+")
@@ -454,6 +457,25 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
         applies them from the dashboard."""
         async with mas(ctx) as m:
             return await _call(m.post("/api/health/fix", json={"action": action, "target": target}))
+
+    # -- floating address ---------------------------------------------------------------------------
+
+    @mcp.tool(annotations=READ)
+    async def floating_address(ctx: Context, suggest: bool = False) -> dict:
+        """The virtual (floating) IP of the server or cluster: `vip` with `held` true when this server really carries
+        it, the server's own address and network, and `ports_on_own_address_only` (services that would not answer on
+        the virtual IP). `suggest` looks for a free address (a few seconds)."""
+        async with mas(ctx) as m:
+            return await _call(m.get("/api/floating-address", params={"suggest": suggest}))
+
+    @mcp.tool(annotations=ACT)
+    async def set_floating_address(ctx: Context, address: str) -> dict:
+        """Give this server a virtual IP next to its own, which keeps working. `address`: a free private address of
+        its local network, outside the range the router gives out (DHCP); refused if another device answers on it.
+        Only the first choice is possible from here: the user changes or removes it with `sudo mas cluster vip`.
+        Move the router's port forwards to it only after `held` is true and `ports_on_own_address_only` is empty."""
+        async with mas(ctx) as m:
+            return await _call(m.post("/api/floating-address", json={"address": address}))
 
     # -- mail -------------------------------------------------------------------------------------
 

@@ -33,6 +33,7 @@ from mas.webhook_guard import WebhookGuard
 from mas.jobs import Jobs
 from mas.actions import CONFIRM_ACTIONS, ActionError, available_actions, nginx_reload, run_action
 from mas.appdb import AppDatabases
+from mas import lan
 from mas.cluster import Cluster
 from mas.resources import Resources
 from mas.deploy import Deployer, PendingEnvError
@@ -272,7 +273,9 @@ def create_app(
         """Scheduled jobs of the apps (mas.jobs): checked several times a minute, each minute handled once."""
         while True:
             try:
-                await asyncio.to_thread(lambda: jobs.tick(db.list_apps()))
+                # another server took this one's place: it runs the jobs too, except those of the apps that stayed here
+                await asyncio.to_thread(lambda: jobs.tick(
+                    [a for a in db.list_apps() if not cluster.superseded() or cluster.local_data(a)]))
             except Exception:
                 log.exception("scheduled jobs failed")
             await asyncio.sleep(15)
@@ -328,6 +331,12 @@ def create_app(
                 await asyncio.to_thread(cluster.watch)
             except Exception:
                 log.exception("cluster watch failed")
+            try:  # copies kept out of nginx during a maintenance, the virtual address, new servers of the network
+                await asyncio.to_thread(app.state.upkeep.enforce)
+                await asyncio.to_thread(app.state.vip.tick)
+                await asyncio.to_thread(app.state.finder.tick)
+            except Exception:
+                log.exception("cluster upkeep failed")
             try:  # CMS entries whose publication date is reached
                 await asyncio.to_thread(cms.run_due)
             except Exception:
@@ -616,6 +625,9 @@ def create_app(
         task = asyncio.create_task(scan_loop()) if background else None
         jobs_task = asyncio.create_task(jobs_loop()) if background else None
         seo_task = asyncio.create_task(seo_loop()) if background else None
+        lan_task = None
+        if app.state.lan_port:  # calls between servers and pairing, on the private addresses (mas.lan)
+            lan_task = asyncio.create_task(lan.serve_door(app, cluster, app.state.lan_port))
         mcp_stop = asyncio.Event()
         mcp_task = asyncio.create_task(mcp.run(mcp_stop))  # builds the MCP server on its first call only
         try:
@@ -626,6 +638,8 @@ def create_app(
                 await asyncio.wait_for(mcp_task, 10)
             except (asyncio.TimeoutError, Exception):  # noqa: BLE001
                 mcp_task.cancel()
+            if lan_task:
+                lan_task.cancel()
             if task:
                 task.cancel()
             if jobs_task:
@@ -1694,6 +1708,8 @@ def create_app(
     api_stacks.register(app, db=db, current_session=current_session, manager=stacks, backups=stack_backups)
     api_cluster.register(app, db=db, current_session=current_session, cluster=cluster, deployer=deployer)
     app.state.cluster = cluster
+    app.state.lan_port = None  # set by `mas serve`: tests and the CLI open no port
+    cluster.announce = host_alerts.event
     api_jobs.register(app, db=db, current_session=current_session, jobs=jobs)
     app.state.jobs = jobs
     api_resources.register(app, db=db, current_session=current_session, deployer=deployer, resources=resources,

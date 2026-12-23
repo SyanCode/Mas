@@ -261,6 +261,7 @@ TOKEN_WRITABLE = {
     "POST /api/login",
     "POST /api/login/passkey",  # sign-in, no token involved
     "POST /api/login/passkey/options",
+    "POST /api/floating-address",  # the first choice only: see test_token_sets_only_the_first_floating_address
     "POST /api/maintenance/pages",
     "POST /api/nginx/reload",
     "POST /api/projects/read",

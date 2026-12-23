@@ -178,6 +178,10 @@ API_TOKEN_FORBIDDEN = (
     # Joining a server sends it every secret (app variables, GitHub App key, password hashes and 2FA secrets):
     # a token must never choose where they go.
     "/api/cluster/servers", "/api/cluster/self",
+    # ... nor accept a server that asks to drive this one, move the load or the main role, or read the pairing codes
+    "/api/cluster/discovery", "/api/cluster/joins", "/api/cluster/requests", "/api/cluster/pair",
+    "/api/cluster/takeover", "/api/cluster/handover", "/api/cluster/maintenance", "/api/cluster/vip",
+    "/api/cluster/min-servers",
     "/api/notify",  # SMTP server and its password
     "/api/dns/settings",  # the server's public addresses: every new DNS record would point there
     "/api/dns/wildcard",  # certbot as root and records written at the registrar for a whole domain

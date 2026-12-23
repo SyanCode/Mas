@@ -1,5 +1,6 @@
 "use client";
 
+import { ClusterBanner } from "@/components/ClusterSetup";
 import { UpdateBanner } from "@/components/Update";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -254,7 +255,7 @@ export function Shell({ children }: { children: ReactNode }) {
               {t("Read-only account: you can look at everything, but nothing can be changed from here.")}
             </p>
           )}
-          {!editor && session?.role !== "viewer" && <UpdateBanner />}{children}</main>
+          {!editor && session?.role !== "viewer" && <UpdateBanner />}{session?.role === "admin" && <ClusterBanner />}{children}</main>
         </div>
       </div>
       {!editor && <CommandPalette open={palette} onClose={() => setPalette(false)} />}

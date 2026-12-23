@@ -177,6 +177,8 @@ $ sudo mas backup verify-remote   # download the last S3 copy, decrypt and check
 $ sudo mas backup kept <app> [--now | --restore NAME]  # the backups of an app's kept folders
 
 $ sudo mas jobs <app> [--run NAME]  # scheduled jobs of an app: schedule, next run, last result; --run runs one now
+$ sudo mas cluster find|requests|accept <code>|open|hide|show  # servers of the local network, see "Several servers"
+$ sudo mas cluster vip [ADDRESS] [--suggest | --remove]  # virtual IP the router's port forwards point at
 $ sudo mas front caddy|apache|off  # nginx behind Caddy or Apache, which keep ports 80/443 and HTTPS
 $ sudo mas economy on|off [--shrink]  # economy mode: memory limits and sleep of quiet apps, applied by themselves
 $ mas seo                       # the websites in Google and Bing: score, indexed pages, clicks, things to do
@@ -210,10 +212,10 @@ turns on the `/mcp` endpoint of the dashboard, then shows the command to run on 
 $ claude mcp add --transport http mas https://mas.example.com/mcp --header "Authorization: Bearer mas_pat_…"
 ```
 
-Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 41 tools: `overview`
+Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 44 tools: `overview`
 (what runs, what needs attention), services, logs, runtime, usage, health checks, history, apps and
 build logs, the DNS zones and records (`dns_zones`, `dns_records`), what Google and Bing know of a site (`search_report`); and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
-`update_app`, `set_search_targets`, `apply_health_fix`, `set_dns_record`, `set_mail_filters` (see *Mail filters* below) and the ready-made services
+`update_app`, `set_search_targets`, `apply_health_fix`, `set_dns_record`, `set_floating_address` (the first [virtual IP](#several-servers-cluster) of the server; `floating_address` reads it), `set_mail_filters` (see *Mail filters* below) and the ready-made services
 (`list_stack_templates`, `create_stack`, `stack_info`, `update_stack`, `stack_logs`, `stack_control`, `stack_action`); with a create token, `plan_app` and `create_app`; and the robot's skills
 (`list_skills`, `get_skill`: the SEO checklist, not-vibecoded design and copy…) for any token. Each tool is a call to this API with the token, so the
 whitelists, `nginx -t`, automatic rollbacks and the audit log apply. Logs reach the model marked
@@ -1073,6 +1075,15 @@ kernel than the one installed (a restart is needed); it never restarts the serve
 
 The **Servers** page turns several Mas servers into one cluster, driven from one dashboard.
 
+**On the same local network, nothing to copy**: install Mas on the new server. The Servers page of the first one finds
+it (`sudo mas cluster find` does too); **Add** shows a six-digit code, and the new server shows the same code on its own
+page, or with `sudo mas cluster requests`. Accept there (`sudo mas cluster accept 123456`) only if both match: it is what
+proves nobody sits between them. The apps can then be spread over both at once. If the new server is not found, its
+firewall hides it: `sudo mas cluster open` there. `sudo mas cluster hide` (or `discoverable = false` under `[cluster]` in
+`/etc/mas/config.toml`) stops a server from answering.
+
+**Elsewhere (VPC, WireGuard, Tailscale), or for a server without a dashboard**, with a join token:
+
 1. On each other server, install Mas, then make it an **agent**: no dashboard, it only answers the
    calls of the primary server on its private address (a VPC, WireGuard or Tailscale network, never
    a public one).
@@ -1098,6 +1109,18 @@ The **Servers** page turns several Mas servers into one cluster, driven from one
   nothing (what it had is erased). Calls between servers are signed and encrypted with keys derived from
   the join token, which itself never travels: a plain `http://` private network does not expose them.
   Every server of a cluster must run a Mas with signed calls: an older one is refused, update it first.
+- **Automatic takeover** (off until you turn it on): when the main server is silent for 3 minutes, the server that
+  receives its state checks that its own network works and that no other server still hears it, then becomes the main
+  one, takes the virtual IP and builds the missing apps. Count about 4 minutes, so a reboot longer than that triggers it.
+- **Virtual IP**, for servers behind one box or router: `sudo mas cluster vip --suggest`, then
+  `sudo mas cluster vip 192.168.1.250` (or the Servers page, or Claude). The server keeps its own address and answers on
+  both. Choose an address outside the range the router gives out (DHCP). Once it answers, move the router's port
+  forwards to it, one at a time: from then on they follow the main server by themselves. Do not run keepalived beside it.
+- **Maintenance** of one or several servers: Mas moves their load to the others first. When too few would be left, or they
+  would be too loaded, it refuses and gives the order in which to stop them.
+- **Not replicated**: databases, uploads, kept folders, mail, Supabase and Docker services live on one server only. An app
+  that keeps data on its server is not started elsewhere by itself (it would run on empty data); keep backups off the
+  server for those.
 - `sudo mas agent leave` turns an agent back into a normal Mas with its dashboard.
 - `sudo mas agent rotate-tokens`, on the primary, gives every server it drives a new join token (a promotion does it already; run it again for a server that was down then).
 
@@ -1372,6 +1395,7 @@ accessibility, and how to report a barrier, is in [ACCESSIBILITY.md](ACCESSIBILI
 - [x] **Deleted apps and services set aside**: their folder is kept as `<id>.removed-<date>`, never handed to a new app or service of the same name; deleting the data for good is a person's decision. A month later the Health page lists them, with a button to delete them.
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
+- [x] **Cluster without a token**: the servers of the local network that run Mas are found by themselves and added with a six-digit code; automatic takeover when the main server is lost, virtual IP for the port forwards of a box, planned maintenance with a safe order to stop servers.
 
 ## License
 

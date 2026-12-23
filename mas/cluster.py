@@ -31,6 +31,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 from collections.abc import Callable
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -41,6 +42,7 @@ from mas.config import Config, save_section
 from mas.db import Database
 from mas.deploy import (DOMAIN_RE, PROXY_TYPES, DeployError, Deployer, ReleaseLog, allocate_port, app_instances,
                         validate_app, validate_commands)
+from mas.dns import load_providers, save_providers, server_ips
 from mas.envcrypt import ENV_KEY_RE, decrypt_env, encrypt_env, load_fernet
 from mas.host import Host
 from mas.models import ServiceType
@@ -65,6 +67,14 @@ TRAFFIC_CACHE_S = 3                  # several open pages share one reading
 SEALED_TOKENS = "cluster_sealed_tokens"  # driven server: join tokens (hashes) seen in a sealed call
 SEALED_PEERS = "cluster_sealed_peers"    # primary: server URLs that answered sealed (never a bearer again)
 STANDBY_SETTING = "cluster_standby"  # JSON list of the server ids that receive the state (absent: all)
+MAINTENANCE_SETTING = "cluster_maintenance"  # JSON {server id: {"since", "by"}} (mas.clustermaint)
+AUTO_SETTING = "cluster_auto_takeover"       # "1": the servers that receive the state take over by themselves
+VIP_SETTING = "cluster_vip"                  # virtual address the main server holds (mas.vip)
+WAITING_SETTING = "cluster_waiting"          # JSON {app id: [server ids]}: silent servers that get their copy back
+SUPERSEDED_SETTING = "cluster_superseded"    # JSON {"by", "at"}: another server took this one's place
+FORMER_TOKENS = "cluster_former_tokens"      # tokens dropped at a promotion: they only open "you were replaced"
+FORMER_SETTING = "cluster_former"            # JSON {"address", "apps"}: the main server this one replaced
+DRIVEN_FOR = 600                             # seconds since the last call of a main server
 FAILOVER_AFTER = 120                 # seconds a server may be silent before its copies move elsewhere
 
 
@@ -191,11 +201,61 @@ def check_state(state: Any) -> dict:
             fail("GitHub App")
         line(gh.get("app_slug"), "GitHub App name")
         line(gh.get("webhook_secret"), "GitHub webhook secret")
+    check_state_extras(state, fail, line)
     email = state.get("letsencrypt_email")
     line(email, "Let's Encrypt e-mail")
     if email is not None and "@" not in email:
         fail("Let's Encrypt e-mail")
     return state
+
+
+def check_state_extras(state: dict, fail: Callable, line: Callable) -> None:
+    """The keys an automatic takeover needs (absent from the state of an older Mas)."""
+    from mas.dnsproviders import PROVIDERS
+    from mas.jobs import JobError, check_job
+
+    for a in state.get("apps") or []:
+        jobs, local = a.get("jobs") or [], a.get("local_data") or []
+        if not isinstance(jobs, list) or len(jobs) > 100 or not isinstance(local, list) \
+                or not all(isinstance(x, str) for x in local):
+            fail(f"app {a['id']} jobs")
+        try:
+            a["jobs"] = [check_job(j) for j in jobs]
+        except (JobError, TypeError, ValueError, KeyError) as exc:
+            fail(f"app {a['id']} jobs: {exc}")
+    takeover = state.get("takeover")
+    if takeover is not None and (not isinstance(takeover, dict) or not isinstance(takeover.get("auto"), bool)
+                                 or type(takeover.get("rank")) is not int or not 0 <= takeover["rank"] < 1000):
+        fail("takeover")
+    if state.get("vip") is not None:
+        try:
+            validate_address(state["vip"])
+        except (ClusterError, AttributeError):
+            fail("virtual address")
+    public = state.get("public") or []
+    if not isinstance(public, list) or len(public) > 2:
+        fail("public addresses")
+    for ip in public:
+        if ip is not None:
+            try:
+                ipaddress.ip_address(ip)
+            except ValueError:
+                fail("public addresses")
+    dns = state.get("dns") or {}
+    if not isinstance(dns, dict):
+        fail("DNS accounts")
+    for kind, entry in dns.items():
+        if kind not in PROVIDERS or not isinstance(entry, dict) or not isinstance(entry.get("creds"), dict) \
+                or not all(isinstance(k, str) and isinstance(v, str) for k, v in entry["creds"].items()):
+            fail("DNS accounts")
+        line(entry.get("account"), "DNS account name")
+
+
+# A database or a cache on this very server, named in a variable of the app.
+LOCAL_URL_RE = re.compile(r"^(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqp)(?:\+[a-z0-9]+)?://"
+                          r"(?:[^@/\s]*@)?(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|host\.docker\.internal)(?=[:/?]|$)", re.I)
+LOCAL_HOST_RE = re.compile(r"^(?:localhost|127\.\d+\.\d+\.\d+|::1)(?::\d+)?$", re.I)
+DATA_KEY_RE = re.compile(r"(?:^|_)(?:DB|DATABASE|PG|PGHOST|POSTGRES|MYSQL|MARIADB|MONGO|REDIS)(?:_|$)", re.I)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -266,6 +326,9 @@ class Cluster:
         self._health: dict | None = None  # the last health summary of this server (see health_summary)
         self._health_lock = threading.Lock()
         self.run_checks: Callable[[], list] | None = None  # replaced in tests
+        self.heard = time.monotonic()  # last call of the main server (or the start of Mas: silence counts from there)
+        self._heard_one = False
+        self.announce: Callable[[str, str], Any] | None = None  # tell the administrators (mas.hostalerts)
 
     # -- this server -------------------------------------------------------------
 
@@ -376,6 +439,133 @@ class Cluster:
             raise ClusterError(f"{server['name']}: an answer that is not an object")
         return {"ok": answer.get("ok") is True, "output": str(answer.get("output") or "")[-4000:]}
 
+    # -- where this server stands ------------------------------------------------------
+
+    def _json(self, key: str, default: Any) -> Any:
+        try:
+            value = json.loads(self.db.get_setting(key) or "null")
+        except ValueError:
+            return default
+        return value if isinstance(value, type(default)) else default
+
+    def heard_ago(self) -> int | None:
+        """Seconds since the main server last called this one (None: not since Mas started)."""
+        return round(time.monotonic() - self.heard) if self._heard_one else None
+
+    def driven_by(self) -> str | None:
+        """The name of the main server that drives this one, while it does."""
+        name = self.db.get_setting(PRIMARY_SETTING)
+        if not name:
+            return None
+        for token in self.db.list_cluster_tokens():
+            try:
+                used = datetime.fromisoformat(token["last_used"] or "")
+            except ValueError:
+                continue
+            used = used if used.tzinfo else used.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - used).total_seconds() < DRIVEN_FOR:
+                return name
+        return None
+
+    def superseded(self) -> dict | None:
+        """Set when another server took this one's place: it must not act as the main one anymore."""
+        return self._json(SUPERSEDED_SETTING, {}) or None
+
+    def set_superseded(self, by: str) -> None:
+        if self.superseded() is None:
+            self.db.set_setting(SUPERSEDED_SETTING, json.dumps({"by": by[:60], "at": round(time.time())}))
+            self.db.audit("cluster", "superseded", True, detail=by[:60])
+            if self.announce is not None:
+                with contextlib.suppress(Exception):
+                    self.announce(f"{by[:60]} took over from this server",
+                                  f"{by[:60]} is the main server now. Add this server back from its Servers page.")
+
+    def in_maintenance(self) -> dict[int, dict]:
+        return {int(k): v for k, v in self._json(MAINTENANCE_SETTING, {}).items()
+                if k.isdigit() and isinstance(v, dict)}
+
+    def address_known(self, address: str) -> bool:
+        return address == self.address() or any(s["address"] == address for s in self.db.list_cluster_servers())
+
+    def forget_servers(self) -> None:
+        """A replaced main server becomes a server like the others: it drives none anymore."""
+        for app in self.db.list_apps():
+            if app.get("cluster") or app.get("cluster_backends"):
+                self.db.update_app(app["id"], cluster=None, cluster_backends=None)
+        for server in self.db.list_cluster_servers():
+            self.db.delete_cluster_server(server["id"])
+        for key in (MAINTENANCE_SETTING, WAITING_SETTING, FORMER_SETTING):
+            self.db.set_setting(key, None)
+
+    def signing_hash(self, prefix: str) -> str | None:
+        """The token of a signed call: a valid one, or one dropped when this server took over (it opens nothing but
+        the answer "you were replaced", which only a holder of that token can read and trust)."""
+        found = self.db.cluster_token_hash(prefix)
+        if found is None and prefix:
+            former = [h for h in self._set(FORMER_TOKENS) if h.startswith(prefix)]
+            found = former[0] if len(former) == 1 else None
+        return found
+
+    def is_former_token(self, token_hash: str | None) -> bool:
+        return bool(token_hash) and token_hash in self._set(FORMER_TOKENS)
+
+    def local_data(self, app: dict) -> list[str]:
+        """Why an app cannot simply run elsewhere: what it keeps on this server only."""
+        out = [f"folder {d}" for d in self.deployer.persistent_dirs(app["id"])]
+        try:
+            env = decrypt_env(self._fernet(), app["env"]) if app.get("env") else {}
+        except Exception:  # noqa: BLE001 - unreadable variables: nothing to say about them
+            env = {}
+        out += [f"variable {k}" for k, v in sorted(env.items())
+                if LOCAL_URL_RE.match(v.strip()) or (DATA_KEY_RE.search(k) and LOCAL_HOST_RE.match(v.strip()))]
+        return out
+
+    # -- the firewall, for the other servers only ---------------------------------------
+
+    def _open_ports(self, rules: list[tuple[str, str, str]]) -> list[str]:
+        """``rules``: (source address or network, port or first:last, protocol)."""
+        from mas.platform import _firewall
+        firewall = _firewall(self.host)
+        notes, reload = [], False
+        for source, ports, proto in rules:
+            if firewall == "ufw":  # writes /etc/ufw, which mas.service cannot: through systemd-run
+                argv = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "ufw", "allow", "proto", proto,
+                        "from", source, "to", "any", "port", ports]
+            elif firewall == "firewalld":
+                reload = True
+                argv = ["firewall-cmd", "--permanent", f'--add-rich-rule=rule family="ipv4" source address="{source}" '
+                        f'port port="{ports.replace(":", "-")}" protocol="{proto}" accept']
+            elif firewall:
+                notes.append(f"{firewall}: let {source} reach {proto} {ports.replace(':', '-')} if it blocks it")
+                continue
+            else:
+                return []
+            res = self.host.run(argv, timeout=60)
+            notes.append(f"{firewall}: {proto} {ports.replace(':', '-')} open to {source}" if res and res.ok else
+                         f"{firewall}: could not open {proto} {ports.replace(':', '-')} to {source}")
+        if reload:
+            self.host.run(["firewall-cmd", "--reload"], timeout=60)
+        return notes
+
+    def allow_from(self, address: str) -> list[str]:
+        """Let the main server reach the calls and the copies of the apps on this one: its address only."""
+        try:
+            ip = ipaddress.ip_address(validate_address(address))
+        except ClusterError:
+            return []
+        if ip.version != 4:
+            return []
+        return self._open_ports([(str(ip), str(self.config.port), "tcp"),
+                                 (str(ip), f"{self.config.port_min}:{self.config.port_max}", "tcp")])
+
+    def open_to_network(self) -> list[str]:
+        """Let the servers of the private networks find this one (`mas cluster open`)."""
+        from mas.lan import UDP_PORT, interfaces
+        rules = []
+        for net in dict.fromkeys(str(i["network"]) for i in interfaces(self.host)):
+            rules += [(net, str(self.config.port), "tcp"), (net, str(UDP_PORT), "udp")]
+        return self._open_ports(rules)
+
     def _gitlab(self) -> list[dict]:
         """A GitLab running on this server, for the primary's GitLab settings (see mas.gitlab.detect)."""
         try:
@@ -469,6 +659,13 @@ class Cluster:
                 payload = clusterseal.open_payload(token_hash, payload, clusterseal.nonce_of(authorization))
                 if server["url"] not in self._set(SEALED_PEERS):
                     self._add(SEALED_PEERS, server["url"])
+                detail = payload.get("detail") if isinstance(payload, dict) else None
+                if status == 401 and isinstance(detail, dict) and isinstance(detail.get("superseded_by"), str):
+                    # only a server that was given the state may say it took over
+                    by = "".join(c for c in detail["superseded_by"] if c.isprintable())[:60] or server["name"]
+                    if server.get("id") is not None and self.is_standby(server["id"]):
+                        self.set_superseded(by)
+                    raise ClusterError(f"{by} took over: it is the main server now")
             elif status < 400:
                 # a Mas that accepted the signed call seals its answer: a plain one comes from someone on the way
                 # (an address, ports or "live" made up to send an app's visitors elsewhere)
@@ -549,7 +746,65 @@ class Cluster:
         if info["address"] == self.address():
             raise ClusterError("that is this server")
         sid = self.db.add_cluster_server(info.get("name") or url, url, sealed, info["address"])
+        self.learn_address(info["address"])
+        self.welcome_former(sid, info["address"])
         return {"id": sid, "name": info.get("name"), "address": info["address"]}
+
+    def learn_address(self, toward: str) -> None:
+        """This server's own address on the network of another one, when nobody chose it: without it the other server
+        cannot tell whether this one is still alive, and never takes over."""
+        if self.address():
+            return
+        from mas.lan import interfaces  # mas.lan imports this module
+        with contextlib.suppress(OSError, ValueError):
+            family = socket.AF_INET6 if ":" in toward else socket.AF_INET
+            with socket.socket(family, socket.SOCK_DGRAM) as sock:  # nothing is sent: the kernel names the route
+                sock.connect((toward, 9))
+                source = sock.getsockname()[0]
+            if source in {i["address"] for i in interfaces(self.host)}:
+                self.db.set_setting(ADDRESS_SETTING, source)
+
+    def welcome_former(self, server_id: int, address: str | None, deploy: bool = True) -> None:
+        """The main server this one replaced is back as a server like the others: the apps both ran run on both
+        again."""
+        former = self._json(FORMER_SETTING, {})
+        if not address or former.get("address") != address:
+            return
+        self.db.set_setting(FORMER_SETTING, None)
+        for app_id in former.get("apps") or []:
+            app = self.db.get_app(app_id)
+            if app is None or app.get("replica_of"):
+                continue
+            chosen = set(json.loads(app.get("cluster") or "[]")) | {server_id}
+            self.db.update_app(app_id, cluster=json.dumps(sorted(chosen)))
+            if deploy:
+                self.redeploy_live(app_id)
+
+    def redeploy_live(self, app_id: str) -> None:
+        """Deploy again the version that is live (never a newer commit nobody asked for)."""
+        app = self.db.get_app(app_id)
+        live = self.db.get_release(app["current_release"]) if app and app["current_release"] else None
+        if live and live.get("sha"):
+            with contextlib.suppress(DeployError):
+                self.deployer.enqueue(app_id, "failover", "cluster", sha=live["sha"])
+
+    def spread_all(self, server_id: int) -> list[str]:
+        """Run every app that can on a new server too. Returns what was left out, and why."""
+        notes = []
+        for app in self.db.list_apps():
+            if app["mode"] != "managed" or app.get("replica_of") or not app["current_release"]:
+                continue
+            if ServiceType(app["type"]) not in PROXY_TYPES:
+                continue  # static and PHP sites are served by the main server; relayed if it goes down
+            local = self.local_data(app)
+            if local:
+                notes.append(f"{app['name']}: stays on this server only, its data is here ({', '.join(local[:3])})")
+                continue
+            chosen = set(json.loads(app.get("cluster") or "[]")) | {server_id}
+            self.db.update_app(app["id"], cluster=json.dumps(sorted(chosen)))
+            self.redeploy_live(app["id"])
+            notes.append(f"{app['name']}: a copy is being built there")
+        return notes
 
     def remove_server(self, server_id: int) -> list[str]:
         """Leave a server: its copies are removed there, and from the apps here."""
@@ -567,19 +822,28 @@ class Cluster:
                 self.db.update_app(app["id"], cluster=json.dumps([s for s in chosen if s != server_id]) or None)
                 notes.append(f"{app['id']}: no copy on {server['name']} anymore (redeploy to update nginx)")
         self.db.delete_cluster_server(server_id)
+        resting = {str(k): v for k, v in self.in_maintenance().items() if k != server_id}
+        self.db.set_setting(MAINTENANCE_SETTING, json.dumps(resting) if resting else None)
+        drained = {app: {k: v for k, v in servers.items() if k != str(server_id)}
+                   for app, servers in self._json("cluster_drained", {}).items() if isinstance(servers, dict)}
+        drained = {app: servers for app, servers in drained.items() if servers}
+        self.db.set_setting("cluster_drained", json.dumps(drained) if drained else None)
         return notes
 
     def overview(self, record: bool = True) -> dict:
         """``record``: a server that says its address changed is written down (an administrator's look; a
         read-only one only shows it)."""
         servers = self.db.list_cluster_servers()
+        resting = self.in_maintenance()
 
         def probe(server: dict) -> dict:
             down = self.down_since.get(server["id"])
             out = {"id": server["id"], "name": server["name"], "url": server["url"], "address": server["address"],
                    "info": None, "error": None, "latency_ms": None,
                    "down_for_s": round(time.monotonic() - down) if down is not None else None,
-                   "state_sent_at": self.state_sent.get(server["id"]), "standby": self.is_standby(server["id"])}
+                   "state_sent_at": self.state_sent.get(server["id"]), "standby": self.is_standby(server["id"]),
+                   "maintenance": resting.get(server["id"]),
+                   "can_lead": self.is_standby(server["id"]) and server["id"] in self.state_sent}
             started = time.monotonic()
             try:
                 out["info"] = self.self_info(server, timeout=6)
@@ -635,6 +899,7 @@ class Cluster:
         if epoch > seen:
             self.db.set_setting(EPOCH_SETTING, str(epoch))
         self.db.set_setting(PRIMARY_SETTING, name)
+        self.heard, self._heard_one = time.monotonic(), True
 
     def state(self) -> dict:
         fernet = self._fernet()
@@ -647,6 +912,7 @@ class Cluster:
             apps.append({k: a.get(k) for k in ("id", "name", "repo", "branch", "type", "domain", "root_dir",
                                                "build_command", "start_command", "auto_deploy")}
                         | {"aliases": json.loads(a.get("aliases") or "[]"), "env": decrypt_env(fernet, a["env"]),
+                           "jobs": self._json(f"jobs:{a['id']}", []), "local_data": self.local_data(a),
                            "cluster": [urls[i] for i in json.loads(a.get("cluster") or "[]") if i in urls]})
         github = None
         pem = self.host.read_text(self.config.github_private_key_path) if self.config.github_app_id else None
@@ -659,6 +925,8 @@ class Cluster:
                 "apps": apps, "github": github,
                 "users": [{"username": u["username"], "password_hash": u["password_hash"],
                            "totp_secret": u["totp_secret"], "role": u["role"]} for u in self.db.list_users()],
+                "public": list(server_ips(self.db, self.config)), "vip": self.db.get_setting(VIP_SETTING),
+                "dns": load_providers(self.host, self.config, self.db),
                 "letsencrypt_email": self.config.letsencrypt_email}
 
     # The state holds every secret: only the servers an administrator trusts to take over receive it. Until a
@@ -669,6 +937,23 @@ class Cluster:
         except ValueError:
             return None
         return {i for i in raw if isinstance(i, int)} if isinstance(raw, list) else None
+
+    def auto_takeover(self) -> bool:
+        return self.db.get_setting(AUTO_SETTING) == "1"
+
+    def takeover_ready(self) -> dict:
+        """On the main server: would another one take over by itself? (mas.takeover decides there.)"""
+        servers = self.db.list_cluster_servers()
+        ready = [s["name"] for s in servers if self.is_standby(s["id"]) and s["id"] in self.state_sent
+                 and s["id"] not in self.down_since]
+        reason = ("no other server yet" if not servers else "automatic takeover is off" if not self.auto_takeover()
+                  else "this server has no private address: set it on this page" if not self.address()
+                  else f"{ready[0]} is ready to take over" if ready
+                  else "no server has received the state of this one yet")
+        return {"armed": bool(self.auto_takeover() and ready and self.address()), "reason": reason}
+
+    def set_auto_takeover(self, auto: bool) -> None:
+        self.db.set_setting(AUTO_SETTING, "1" if auto else None)
 
     def is_standby(self, server_id: int) -> bool:
         chosen = self.standby_ids()
@@ -693,9 +978,11 @@ class Cluster:
         if not servers:
             return
         state = self.state()
+        auto = self.auto_takeover()
+        ranks = [s["id"] for s in self.db.list_cluster_servers() if self.is_standby(s["id"])]  # who goes first
         for server in servers.values():
             # a server does not need its own join token: a copy that leaks gives one fewer key
-            own = {**state, "servers": [p for p in state["servers"] if p["url"] != server["url"]]}
+            own = {**state, "takeover": {"auto": auto, "rank": ranks.index(server["id"])}, "servers": [p for p in state["servers"] if p["url"] != server["url"]]}
             digest = hashlib.sha256(json.dumps(own, sort_keys=True).encode()).hexdigest()
             if self._pushed.get(server["id"]) == digest:
                 continue
@@ -723,9 +1010,12 @@ class Cluster:
         except (InvalidToken, ValueError):
             return None
 
-    def promote(self, force: bool = False, probe: Callable[[str], bool] | None = None) -> dict:
+    def promote(self, force: bool = False, probe: Callable[[str], bool] | None = None,
+                auto: bool = False) -> dict:
         """Make this server the primary, from the last state the former primary sent. Returns what was
-        done and what is left to the person (DNS, dashboard)."""
+        done and what is left to the person (DNS, dashboard). ``auto``: nobody is watching, so the apps whose data
+        lives on the former primary are held back: started here they would come up empty, and take new data the
+        two servers could never reconcile."""
         state = self.stored_state()
         if state is None:
             raise ClusterError("no state received from a primary yet: this server cannot take over")
@@ -745,6 +1035,11 @@ class Cluster:
                     self.db.update_user(uid, totp_secret=u["totp_secret"], totp_last_step=int(time.time() // 30) + 1)
         gh = state.get("github")
         if gh:
+            before = self.host.read_text(self.config.github_private_key_path)
+            if before and before != gh["private_key"]:  # this server had its own GitHub App
+                kept = self.config.github_private_key_path + ".before-takeover"
+                self.host.write_text(kept, before, mode=0o600)
+                notes.append(f"the GitHub App of the former primary replaces the one of this server (key kept: {kept})")
             self.host.write_text(self.config.github_private_key_path, gh["private_key"], mode=0o600)
             save_section(self.host, "github", {"app_id": gh["app_id"], "app_slug": gh.get("app_slug"),
                                                "private_key_path": self.config.github_private_key_path,
@@ -753,6 +1048,11 @@ class Cluster:
             notes.append("no GitHub App in the state: connect one in Settings → GitHub")
         if state.get("letsencrypt_email"):
             save_section(self.host, "deploy", {"letsencrypt_email": state["letsencrypt_email"]})
+        if state.get("dns"):
+            mine_dns = load_providers(self.host, self.config, self.db)
+            save_providers(self.host, self.config, self.db, {**state["dns"], **mine_dns})
+        self.db.set_setting(VIP_SETTING, state.get("vip"))
+        self.db.set_setting(AUTO_SETTING, "1" if (state.get("takeover") or {}).get("auto") else None)
         # 2. the other servers (not this one, not the former primary)
         mine = self.address()
         for s in state.get("servers") or []:
@@ -763,8 +1063,18 @@ class Cluster:
                                            s.get("address"))
         ids = {s["url"]: s["id"] for s in self.db.list_cluster_servers()}
         # 3. the apps: a copy running here becomes the app itself; the others are created
-        deploy = []
+        deploy, held, both = [], [], []
+        returning = self.superseded() is not None  # this server was the primary before: its apps are the same ones
         for a in state.get("apps") or []:
+            if auto and a.get("local_data"):
+                held.append(a["id"])
+                notes.append(f"{a['id']}: not started here, its data is on {old.get('name')} "
+                             f"({', '.join(a['local_data'][:3])})")
+                continue
+            if a.get("cluster"):
+                both.append(a["id"])
+            if a.get("jobs"):
+                self.db.set_setting(f"jobs:{a['id']}", json.dumps(a["jobs"]))
             fields = {"name": a["name"], "repo": a["repo"], "branch": a["branch"], "type": a["type"],
                       "domain": a.get("domain"), "root_dir": a.get("root_dir") or "",
                       "build_command": a.get("build_command"), "start_command": a.get("start_command"),
@@ -776,7 +1086,7 @@ class Cluster:
             if fields["cluster"] == "[]":
                 fields["cluster"] = None
             existing = self.db.get_app(a["id"])
-            if existing and not existing.get("replica_of"):
+            if existing and not existing.get("replica_of") and not returning:
                 notes.append(f"{a['id']}: an app of this server has the same id, kept as it is")
                 continue
             if existing:
@@ -791,13 +1101,18 @@ class Cluster:
         save_section(self.host, "cluster", {"role": "primary", "address": mine})
         # The former primary holds this server's join tokens and those of every other server: a primary nobody
         # drives keeps none, and the others get new ones only this server knows.
+        # Its calls get "you were replaced" in return, so that it steps aside when it comes back.
+        self.db.set_setting(FORMER_TOKENS, json.dumps(self.db.cluster_token_hashes()))
         for token in self.db.list_cluster_tokens():
             self.db.delete_cluster_token(token["id"])
+        self.db.set_setting(FORMER_SETTING, json.dumps({"address": old.get("address"), "apps": both}))
+        for key in (PRIMARY_SETTING, SUPERSEDED_SETTING, STATE_SETTING):
+            self.db.set_setting(key, None)
         notes += self.rotate_tokens()
         domains = sorted({d for a in state.get("apps") or [] for d in [a.get("domain"), *(a.get("aliases") or [])]
                           if d})
         return {"former_primary": old.get("name"), "apps": deploy, "domains": domains, "notes": notes,
-                "epoch": self.epoch()}
+                "held": held, "epoch": self.epoch()}
 
     # -- keeping the copies up (auto-fill) ----------------------------------------------
 
@@ -807,7 +1122,7 @@ class Cluster:
         app, so the load balancer gets its capacity back. Called by the background loop of the primary."""
         now = now or time.monotonic()
         servers = self.db.list_cluster_servers()
-        if not servers:
+        if not servers or self.superseded():
             return []
         healthy: dict[int, dict] = {}
 
@@ -827,6 +1142,10 @@ class Cluster:
                     healthy[server["id"]] = info
         self._push_state({sid: next(s for s in servers if s["id"] == sid) for sid in healthy})
         notes = []
+        if self.superseded():  # one of them just said so: it drives them now
+            return notes
+        resting = self.in_maintenance()
+        notes += self._give_back_copies(healthy, resting)
         apps = self.db.list_apps()
         # a server that came back may still run a copy that was moved elsewhere meanwhile: remove it
         for sid, info in healthy.items():
@@ -842,10 +1161,11 @@ class Cluster:
                         notes.append(str(exc))
         for app in apps:
             chosen = json.loads(app.get("cluster") or "[]")
-            dead = [sid for sid in chosen if now - self.down_since.get(sid, now) >= FAILOVER_AFTER]
+            dead = [sid for sid in chosen if now - self.down_since.get(sid, now) >= FAILOVER_AFTER
+                    and sid not in resting]
             if not dead:
                 continue
-            spare = sorted((sid for sid in healthy if sid not in chosen),
+            spare = sorted((sid for sid in healthy if sid not in chosen and sid not in resting),
                            key=lambda sid: -(healthy[sid].get("memory", {}).get("available_mb") or 0))
             names = {s["id"]: s["name"] for s in servers}
             new = [sid for sid in chosen if sid not in dead] + spare[:len(dead)]
@@ -853,9 +1173,39 @@ class Cluster:
             note = f"{app['id']}: {', '.join(names[d] for d in dead)} down" + \
                 (f", copy moved ({moved})" if spare else ", no other server available: left out of the load balancer")
             self.db.update_app(app["id"], cluster=json.dumps(sorted(new)) if new else None)
+            lost = dead[len(spare):]
+            if lost:  # nobody replaced them: they get their copy back when they answer again
+                waiting = self._json(WAITING_SETTING, {})
+                waiting[app["id"]] = sorted(set(waiting.get(app["id"]) or []) | set(lost))
+                self.db.set_setting(WAITING_SETTING, json.dumps(waiting))
             self.db.audit("cluster", "failover", bool(spare), service_id=app["id"], detail=note)
             self.deployer.enqueue(app["id"], "failover", "cluster")
             notes.append(note)
+        return notes
+
+    def _give_back_copies(self, healthy: dict[int, dict], resting: dict[int, dict]) -> list[str]:
+        """A server that was silent and that nobody replaced answers again: its apps run on it again."""
+        waiting, notes = self._json(WAITING_SETTING, {}), []
+        if not waiting:
+            return notes
+        known = {s["id"]: s["name"] for s in self.db.list_cluster_servers()}
+        left: dict[str, list[int]] = {}
+        for app_id, ids in waiting.items():
+            app = self.db.get_app(app_id)
+            if app is None or not isinstance(ids, list):
+                continue
+            back = [i for i in ids if i in healthy and i not in resting]
+            rest = [i for i in ids if i in known and i not in back]
+            if rest:
+                left[app_id] = rest
+            if back:
+                chosen = set(json.loads(app.get("cluster") or "[]")) | set(back)
+                self.db.update_app(app_id, cluster=json.dumps(sorted(chosen)))
+                note = f"{app_id}: back on {', '.join(known[i] for i in back)}"
+                self.db.audit("cluster", "failback", True, service_id=app_id, detail=note)
+                self.redeploy_live(app_id)
+                notes.append(note)
+        self.db.set_setting(WAITING_SETTING, json.dumps(left) if left else None)
         return notes
 
     # -- live traffic (the cluster map) -------------------------------------------------
@@ -944,6 +1294,9 @@ class Cluster:
             raise ClusterError(f"unknown servers: {unknown}")
         before = json.loads(app.get("cluster") or "[]")
         notes = []
+        waiting = self._json(WAITING_SETTING, {})
+        if waiting.pop(app["id"], None) is not None:  # a person chose: nothing comes back by itself anymore
+            self.db.set_setting(WAITING_SETTING, json.dumps(waiting) if waiting else None)
         for sid in set(before) - set(server_ids):  # copies to remove
             try:
                 self._call(known[sid], "DELETE", f"/api/cluster/copies/{app['id']}")
@@ -955,7 +1308,11 @@ class Cluster:
 
     def spread(self, app: dict, sha: str, rlog: ReleaseLog) -> Callable[[], list[str]]:
         """Ask every chosen server to build ``sha``; the returned function waits for the copies."""
-        servers = [s for s in self.db.list_cluster_servers() if s["id"] in json.loads(app.get("cluster") or "[]")]
+        resting = self.in_maintenance()
+        servers = [s for s in self.db.list_cluster_servers()
+                   if s["id"] in json.loads(app.get("cluster") or "[]") and s["id"] not in resting]
+        if resting and not servers:
+            return lambda: []
         try:  # the copies must never stop the deploy of this server
             gh = self.deployer.client_for(app)
             installation = app["installation_id"] or gh.installation_for(app["repo"])
@@ -1033,7 +1390,10 @@ class Cluster:
         source = _GivenSource(body.get("sha"), body.get("message"), body.get("author"), body.get("git_token"),
                               spec.get("git_host"))
         app = self.db.get_app(app_id)
-        if app and not app.get("replica_of"):
+        # the apps of a primary that was replaced are the very ones its successor copies here
+        returning = bool(app) and app["mode"] == "managed" and app["repo"] == spec.get("repo") \
+            and self.superseded() is not None
+        if app and not app.get("replica_of") and not returning:
             raise ClusterError(f"an app {app_id} of this server already exists")
         app_type = ServiceType(spec.get("type", "unknown"))
         if app_type not in PROXY_TYPES:
@@ -1043,6 +1403,8 @@ class Cluster:
                   "start_command": spec.get("start_command"), "root_dir": spec.get("root_dir") or "",
                   "env": encrypt_env(self._fernet(), spec.get("env") or {}) if spec.get("env") else None,
                   "bind": address, "replica_of": str(body.get("leader") or "another Mas")[:60], "auto_deploy": 0}
+        if app and not app.get("replica_of"):  # its address is served by the new primary
+            fields |= {"domain": None, "aliases": None, "cluster": None, "cluster_backends": None}
         if app is None:
             self.db.create_app(app_id, mode="managed", domain=None, installation_id=None,
                                port=allocate_port(self.host, self.config, self.db), **fields)

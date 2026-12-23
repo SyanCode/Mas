@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Shell } from "@/components/Shell";
+import { FoundServers, MaintenanceCard, TakeoverCard, type Takeover, type Vip } from "@/components/ClusterSetup";
+import { Shell, useSession } from "@/components/Shell";
 import { Badge, Button, Card, ConfirmDialog, CopyCode, EmptyState, ErrorText, Input, Label, Notice, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError, timeAgo } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -22,8 +23,8 @@ interface ServerInfo {
   apps: { id: string; name: string; type: string; domain: string | null; replica_of: string | null; status: string | null }[];
   health?: { checked_at: number; errors: number; warnings: number; titles: string[]; fixes?: RemoteFix[] } | null;
 }
-interface Peer { id: number; name: string; url: string; address: string | null; info: ServerInfo | null; error: string | null; latency_ms: number | null; down_for_s?: number | null; state_sent_at?: number | null; standby?: boolean }
-interface Overview { self: ServerInfo; servers: Peer[]; tokens: { id: number; name: string; created_at: string; last_used: string | null }[] }
+interface Peer { id: number; name: string; url: string; address: string | null; info: ServerInfo | null; error: string | null; latency_ms: number | null; down_for_s?: number | null; state_sent_at?: number | null; standby?: boolean; maintenance?: { since: number; by: string } | null; can_lead?: boolean }
+interface Overview { self: ServerInfo; servers: Peer[]; tokens: { id: number; name: string; created_at: string; last_used: string | null }[]; driven_by?: string | null; superseded?: { by: string; at: number } | null; takeover?: Takeover; vip?: Vip | null; min_servers?: number }
 
 interface Traffic {
   at: number;
@@ -290,8 +291,10 @@ function AddServer({ onAdded }: { onAdded: () => void }) {
     } catch (err) { setError((err as ApiError).detail); } finally { setBusy(false); }
   }
   return (
-    <Card title={t("Add a server")}>
-      <form onSubmit={submit} className="space-y-3">
+    <Card>
+      <details>
+        <summary className="cursor-pointer text-[13px] font-semibold tracking-tight">{t("With a join token")}</summary>
+      <form onSubmit={submit} className="mt-4 space-y-3">
         <p className="text-sm text-zinc-500">{t("On the other server, run once:")}</p>
         <CopyCode text="sudo mas agent init --address 10.0.0.2" />
         <p className="text-xs text-zinc-500">{t("It becomes an agent (no dashboard, almost no CPU or memory, listening on its private address only) and prints its address and join token. A Mas with its own dashboard can join too: use its https:// address and a token from its Servers page.")}</p>
@@ -300,12 +303,15 @@ function AddServer({ onAdded }: { onAdded: () => void }) {
         <ErrorText>{error}</ErrorText>
         <Button variant="primary" disabled={busy}>{busy ? <Spinner /> : null}{t("Add to the cluster")}</Button>
       </form>
+      </details>
     </Card>
   );
 }
 
 function Cluster() {
   const t = useT();
+  const admin = useSession()?.role === "admin";
+  const [handing, setHanding] = useState<Peer | null>(null);
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState("");
   const [leaving, setLeaving] = useState<Peer | null>(null);
@@ -344,11 +350,28 @@ function Cluster() {
     } catch (e) { setError((e as ApiError).detail); }
   }
 
+  async function handOver(p: Peer) {
+    setHanding(null); setError("");
+    try {
+      const r = await api<{ notes: string[]; handed_to: string | null }>("/cluster/handover", { method: "POST", body: { server: p.id } });
+      setNotice([t("{name} is in charge now: continue from its dashboard.", { name: r.handed_to ?? p.name }), ...r.notes].join(" · "));
+      load();
+    } catch (e) { setError((e as ApiError).detail); }
+  }
+
+  const follows = !!data?.driven_by || !!data?.superseded;  // another server is in charge: nothing to add from here
+
   return (
     <>
       <PageHeader eyebrow={t("Cluster")} title={t("Servers")}
         subtitle={t("Your Mas servers side by side. Tick servers in the Load balancing card of an app: Mas runs a copy there and spreads the requests.")} />
-      <div className="mb-4 space-y-3"><ErrorText>{error}</ErrorText><Notice>{notice}</Notice></div>
+      <div className="mb-4 space-y-3"><ErrorText>{error}</ErrorText><Notice>{notice}</Notice>
+        {data?.superseded ? (
+          <p className="rounded-lg border border-amber-500/40 bg-amber-500/[0.08] px-3 py-2 text-sm">{t("{name} took over from this server: open its dashboard to manage the cluster. To bring this server back in, add it from there.", { name: data.superseded.by })}</p>
+        ) : data?.driven_by && (
+          <p className="rounded-lg border border-sky-400/30 bg-sky-400/[0.06] px-3 py-2 text-sm">{t("This server is driven by {name}: add servers and manage the cluster from its dashboard.", { name: data.driven_by })}</p>
+        )}
+      </div>
       {!data && !error && <div className="glass shimmer h-64 rounded-2xl" />}
       {data && (
         <div className="grid gap-6 lg:grid-cols-3">
@@ -358,16 +381,19 @@ function Cluster() {
             </Card>
           </div>
           <div className="space-y-6 lg:col-span-2">
+            {admin && !follows && <FoundServers onJoined={load} />}
             <ThisServer info={data.self} onSaved={load} />
             {data.servers.length === 0 ? (
-              <EmptyState title={t("No other server yet")}>{t("Install Mas on another server, create a join token there, then add it here.")}</EmptyState>
+              <EmptyState title={t("No other server yet")}>{t("Install Mas on another server of your network: it appears above, ready to be added.")}</EmptyState>
             ) : data.servers.map((p) => (
               <Card key={p.id} title={p.info?.name ?? p.name} actions={
-                <span className="flex items-center gap-2">
+                <span className="flex flex-wrap items-center gap-2">
                   {p.error ? <Badge tone="red">{t("unreachable")}</Badge> : <Badge tone="emerald">{p.latency_ms} ms</Badge>}
+                  {p.maintenance && <Badge tone="amber">{t("in maintenance")}</Badge>}
                   {p.info?.role === "agent" && <Badge tone="violet">{t("agent")}</Badge>}
                   {p.state_sent_at && <span title={t("It has the state of this server: if this one is lost, run on it: sudo mas agent promote")}><Badge tone="sky">{t("can take over")}</Badge></span>}
                   {p.address && <Badge>{p.address}</Badge>}
+                  {admin && !follows && p.can_lead && !p.error && <Button variant="ghost" className="!px-2 !py-1 text-xs" onClick={() => setHanding(p)}>{t("Give it the lead")}</Button>}
                   <Button variant="ghost" className="!px-2 !py-1 text-xs" onClick={() => setLeaving(p)}>{t("Remove")}</Button>
                 </span>
               }>
@@ -386,10 +412,16 @@ function Cluster() {
             ))}
           </div>
           <div className="space-y-6">
-            <AddServer onAdded={load} />
+            {admin && !follows && data.servers.length > 0 && (
+              <MaintenanceCard onChange={load} nodes={[{ id: 0, name: data.self.name, maintenance: false }, ...data.servers.map((p) => ({ id: p.id, name: p.info?.name ?? p.name, maintenance: !!p.maintenance }))]} />
+            )}
+            {admin && !follows && data.takeover && (
+              <TakeoverCard takeover={data.takeover} vip={data.vip ?? null} minServers={data.min_servers ?? 50} hasServers={data.servers.length > 0} onChange={load} />
+            )}
+            {!follows && <AddServer onAdded={load} />}
             <JoinTokens tokens={data.tokens} onChange={load} />
             <p className="text-xs text-zinc-500">{t("Load balancing applies to Node.js, Next.js and Python apps: open an app, then its Load balancing card.")} <Link href="/apps/" className="text-indigo-500 hover:underline">{t("Apps")} →</Link></p>
-            <Card title={t("If this server is lost")}>
+            <Card title={t("Take over by hand")}>
               <div className="space-y-2 text-sm text-zinc-500">
                 <p>{t("This server sends its state (apps, servers, GitHub App, accounts), encrypted, to the servers that can take over. On one of them, run:")}</p>
                 <CopyCode text="sudo mas agent promote" />
@@ -402,6 +434,9 @@ function Cluster() {
       <ConfirmDialog open={leaving !== null} title={t("Remove {name} from the cluster?", { name: leaving?.name ?? "" })}
         message={t("The copies of your apps on that server are removed, then nginx stops sending it requests at the next deploy.")}
         confirmLabel={t("Remove")} danger onConfirm={() => leaving && leave(leaving)} onCancel={() => setLeaving(null)} />
+      <ConfirmDialog open={handing !== null} title={t("Give the lead to {name}?", { name: handing?.name ?? "" })}
+        message={t("It runs the apps and receives the visitors, and this server becomes the second one. Sites whose files or database live only on this server do not move with it.")}
+        confirmLabel={t("Give it the lead")} onConfirm={() => handing && handOver(handing)} onCancel={() => setHanding(null)} />
     </>
   );
 }

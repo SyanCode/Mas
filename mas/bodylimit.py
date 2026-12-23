@@ -23,7 +23,7 @@ STREAMED = re.compile(r"^/api/(shares/[^/]+/content|cms/sites/[^/]+/(media|uploa
 # Routes open to anyone, whose bodies are a few hundred bytes (a goal, a cookie choice, a sign-in, a password form):
 # capped much lower, so a stranger cannot make Mas hold 16 MB per request before anything is checked.
 PUBLIC_LIMIT = 64 * 1024
-PUBLIC_SMALL = re.compile(r"^/(t/[ek]|d/[^/]+|api/(login(/passkey(/options)?)?|signup))$")
+PUBLIC_SMALL = re.compile(r"^/(t/[ek]|d/[^/]+|api/(login(/passkey(/options)?)?|signup|cluster/pair(/[0-9a-f]{32})?))$")
 
 
 class TooLarge(Exception):
