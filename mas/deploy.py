@@ -2169,6 +2169,13 @@ class Deployer:
         except ValueError:
             return {}
 
+    def settling(self, app_id: str, now: float | None = None) -> bool:
+        """Being deployed, or live for so little time that it is still watched: not the moment to put it to sleep."""
+        w = self._watched().get(app_id)
+        if w and (now or time.time()) <= w["until"]:
+            return True
+        return any(r["status"] in ("queued", "building") for r in self.db.list_releases(app_id, 5))
+
     def _restarts(self, app: dict) -> tuple[int, bool] | None:
         """(restarts of its units since they were started, one of them failed), or None without systemd."""
         if self.host.init_system != "systemd":
@@ -2214,6 +2221,9 @@ class Deployer:
             busy = any(r["status"] in ("queued", "building") for r in self.db.list_releases(app_id, 5)) if app else False
             if app is None or busy or app.get("current_release") != w["release"] or now > w["until"]:
                 del watched[app_id]  # deployed again (or about to be), rolled back by hand, or it held
+                continue
+            if self.db.get_setting(f"asleep:{app_id}") == "1":
+                w["fails"] = 0  # stopped on purpose: no answer and a "failed" unit (exit code 143) are no crash
                 continue
             seen = self._restarts(app)
             ok, detail = self.health_check(f"http://{app.get('bind') or '127.0.0.1'}:{app['port']}/", None, 5) \
@@ -2281,6 +2291,7 @@ class Deployer:
                 if app_type in PROXY_TYPES:
                     self._restart_instances(app)
             raise
+        self.db.set_setting(f"asleep:{app['id']}", None)  # just restarted: awake
         self._mark_live(app, release["id"], target)
 
     # -- adopted apps ----------------------------------------------------------------

@@ -1600,6 +1600,27 @@ def test_an_app_that_stops_answering_is_rolled_back_and_one_that_holds_is_not(en
     assert deployer._watched() == {}
 
 
+def test_an_app_asleep_on_purpose_is_not_rolled_back(env):
+    """Stopped by the economy mode: the port refuses connections and systemd says "failed" (exit code 143)."""
+    db, deployer = env["db"], env["deployer"]
+    _, second, restarts = _watched_deploy(env)
+    db.set_setting("asleep:web", "1")
+    env["health"]["ok"] = False
+    restarts["state"] = "failed"
+    assert [deployer.watch_tick() for _ in range(5)] == [[]] * 5
+    assert db.get_app("web")["current_release"] == second
+    db.set_setting("asleep:web", None)  # awake again, and really broken this time
+    assert deployer.watch_tick() == ["web"]
+
+
+def test_a_rollback_wakes_the_app_up(env):
+    db, deployer = env["db"], env["deployer"]
+    first, _, _ = _watched_deploy(env)
+    db.set_setting("asleep:web", "1")
+    assert deployer.run(deployer.enqueue("web", "rollback", "me", rollback_to=first))
+    assert db.get_setting("asleep:web") is None  # its units were started again
+
+
 def test_a_newer_release_cancels_the_automatic_rollback(env):
     db, deployer = env["db"], env["deployer"]
     _, second, restarts = _watched_deploy(env)

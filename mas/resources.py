@@ -221,6 +221,8 @@ class Resources:
         seen = self.last_seen.get(app["id"], self.started)  # after a restart of Mas: counted from then
         if now - seen < minutes * 60 or now - self.last_change.get(app["id"], 0) < COOLDOWN:
             return None
+        if self.deployer.settling(app["id"], now):  # the watch after a deploy would take it for a crash
+            return None
         # Only when nginx can wake it up: without @mas_wake in its site (a vhost refused by nginx -t,
         # an old deploy), stopping the app would just take the site down until someone notices.
         if "@mas_wake" not in (self.host.read_text(vhost_paths(app["id"])[0]) or ""):

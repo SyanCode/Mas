@@ -81,6 +81,22 @@ def test_sleep_when_idle_and_wake_on_a_visit(res):
     assert not r.wake("web")  # awake: nothing to do
 
 
+def test_no_sleep_while_a_deploy_is_running_or_watched(res):
+    r, db, host, _ = res
+    db.update_app("web", resources=json.dumps({"sleep_after_min": 30}))
+    site(host, wake=True)
+    r.started = 1000.0
+    now = 1000.0 + 31 * 60
+    db.set_setting("deploy:watch", json.dumps({"web": {"release": 2, "previous": 1, "until": now + 300}}))
+    assert r.tick(now=now) == [] and not r.asleep("web")
+    db.set_setting("deploy:watch", None)
+    rid = db.create_release("web", trigger="push", actor="me")
+    assert r.tick(now=now) == [] and not r.asleep("web")
+    db.update_release(rid, status="live")
+    r.tick(now=now)
+    assert r.asleep("web")
+
+
 def test_instances_follow_the_traffic(res):
     r, db, host, scaled = res
     db.update_app("web", resources=json.dumps({"autoscale": {"min": 1, "max": 3}}))
