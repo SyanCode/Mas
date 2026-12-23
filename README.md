@@ -1279,6 +1279,9 @@ $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db user create admin
 $ mas --fixture /tmp/mas-demo --db /tmp/mas-demo.db serve --insecure-cookie
 ```
 
+Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). The state of
+accessibility, and how to report a barrier, is in [ACCESSIBILITY.md](ACCESSIBILITY.md).
+
 ## Roadmap
 
 - [x] **Phase 1: detection.** Collectors, correlation, type detection, `mas scan [--json]`.

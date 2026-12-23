@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **A security problem?** Do not post it here: follow the [security policy](https://github.com/SyanCode/Mas/security/policy).
+        Remove domains, IP addresses, tokens and passwords from what you paste. English or French, as you like.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Mas version
+      description: The output of `mas --version`
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Debian 12, nginx, systemd
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Dashboard
+        - Command line (mas)
+        - Deployment
+        - Detection of existing services
+        - CMS
+        - Installer or update
+        - MCP
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The output of `mas doctor`, the build log or `journalctl -u mas`, without private data
+      render: text

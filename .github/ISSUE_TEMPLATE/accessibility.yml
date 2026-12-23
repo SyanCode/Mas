@@ -1,0 +1,24 @@
+name: Accessibility barrier
+description: Something in Mas is hard or impossible to use for you
+title: "[Accessibility] "
+body:
+  - type: markdown
+    attributes:
+      value: You do not have to say anything about your health or disability. The barrier is enough.
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What were you trying to do, and what got in the way?
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Page or command
+    validations:
+      required: true
+  - type: input
+    id: tools
+    attributes:
+      label: Browser and assistive technology
+      placeholder: Firefox with NVDA, keyboard only, zoom at 200 %…
