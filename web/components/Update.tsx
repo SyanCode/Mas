@@ -68,7 +68,9 @@ export function UpdateDialog({ open, status, onClose }: { open: boolean; status:
           <DialogDescription>
             {phase === "confirm" && (status.unknown
               ? t("The official history changed: Mas will move to the latest version.")
-              : t("{n} change(s) since this version.", { n: status.behind }))}
+              : status.behind === 0 && status.servers_behind?.length
+                ? t("Other servers run another version: {names}.", { names: status.servers_behind.join(", ") })
+                : t("{n} change(s) since this version.", { n: status.behind }))}
             {phase === "running" && t("The dashboard restarts during the update and may be unavailable for about a minute. Your apps keep running.")}
             {phase === "done" && t("Reloading the dashboard…")}
             {phase === "failed" && t("Nothing was lost: the previous version is still installed unless the log below says otherwise.")}
@@ -85,6 +87,9 @@ export function UpdateDialog({ open, status, onClose }: { open: boolean; status:
               </ul>
             )}
             <p className="text-xs text-muted-foreground">{t("The update fetches the source, reinstalls, rebuilds the dashboard and restarts Mas. It stops if the source has local changes.")}</p>
+            {!!status.servers?.length && (
+              <p className="text-xs text-muted-foreground">{t("Updated first, one at a time: {names}. This server comes last, and only if none of them fails.", { names: status.servers.join(", ") })}</p>
+            )}
             {error && <p className="text-sm text-red-500">{error}</p>}
           </>
         )}
@@ -132,20 +137,23 @@ export function UpdateCard() {
   const { status, checking, reload } = useUpdate();
   const [open, setOpen] = useState(false);
   const behind = status?.behind ?? 0;
+  const others = status?.servers_behind ?? [];
+  const due = behind > 0 || others.length > 0;
   return (
-    <Card title={t("Updates")} actions={status ? (behind > 0 ? <Badge tone="amber">{t("update available")}</Badge> : <Badge tone="emerald">{t("up to date")}</Badge>) : undefined}>
+    <Card title={t("Updates")} actions={status ? (due ? <Badge tone="amber">{t("update available")}</Badge> : <Badge tone="emerald">{t("up to date")}</Badge>) : undefined}>
       <div className="flex flex-wrap items-center gap-4">
         <div className="min-w-[14rem] flex-1 basis-56 text-sm">
           <div>Mas <span className="font-medium">v{status?.version ?? "…"}</span>{status?.sha && <code className="ml-2 text-xs text-zinc-500">{status.branch}@{status.sha}</code>}</div>
           <p className="mt-1 text-xs text-zinc-500">
             {status?.error ? status.error
               : behind > 0 ? (status?.unknown ? t("The official history changed: update to follow it.") : t("{n} change(s) are available.", { n: behind }))
+              : others.length > 0 ? t("Other servers run another version: {names}.", { names: others.join(", ") })
               : status?.checked_at ? t("Checked {when}.", { when: timeAgo(new Date(status.checked_at * 1000).toISOString()) }) : t("Looking…")}
             {status?.restart_pending && ` ${t("A newer version is installed: restart Mas to run it.")}`}
           </p>
         </div>
         <Button onClick={() => reload(true)} disabled={checking}>{checking ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}{t("Check now")}</Button>
-        {behind > 0 && status && <Button variant="primary" onClick={() => setOpen(true)} disabled={status.busy}>{t("Update")}</Button>}
+        {due && status && <Button variant="primary" onClick={() => setOpen(true)} disabled={status.busy}>{t("Update")}</Button>}
       </div>
       {status && <UpdateDialog open={open} status={status} onClose={() => setOpen(false)} />}
     </Card>

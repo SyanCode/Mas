@@ -65,6 +65,7 @@ from mas import mailfilters
 from mas.maintenance import Maintenance
 from mas.seoengine import SeoEngine
 from mas.siterules import SiteRules
+from mas.clusterupdate import ClusterUpdate
 from mas.webupdate import UpdateError, Updater, github_fetch
 from mas.projects import Projects, project_env
 from mas.stack_backups import StackBackups
@@ -1708,6 +1709,8 @@ def create_app(
     api_stacks.register(app, db=db, current_session=current_session, manager=stacks, backups=stack_backups)
     api_cluster.register(app, db=db, current_session=current_session, cluster=cluster, deployer=deployer)
     app.state.cluster = cluster
+    whole_update = ClusterUpdate(cluster, updater)
+    app.state.whole_update = whole_update
     app.state.lan_port = None  # set by `mas serve`: tests and the CLI open no port
     cluster.announce = host_alerts.event
     api_jobs.register(app, db=db, current_session=current_session, jobs=jobs)
@@ -1775,14 +1778,15 @@ def create_app(
     @app.get("/api/update")
     def update_status(force: bool = Query(False), _=Depends(current_session)) -> dict:
         """Is the official repository ahead of this server? Looked at most once an hour (a button forces a look)."""
-        return updater.status(force)
+        return whole_update.status(updater.status(force))
 
     @app.post("/api/update")
     def update_start(s=Depends(current_session)) -> dict:
-        """Run ``mas self-update`` in its own systemd unit: this service restarts during it."""
+        """Run ``mas self-update`` in its own systemd unit: this service restarts during it. With other servers, they
+        are updated first, one at a time (mas.clusterupdate)."""
         before = updater.status()
         try:
-            result = updater.start(s.username)
+            result = whole_update.start(s.username)
         except UpdateError as exc:
             db.audit(s.username, "mas-update", False, detail=str(exc)[:500])
             raise HTTPException(409 if "already" in str(exc) else 500, str(exc)) from None
@@ -1791,7 +1795,7 @@ def create_app(
 
     @app.get("/api/update/progress")
     def update_progress(_=Depends(current_session)) -> dict:
-        return updater.progress()
+        return whole_update.progress()
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "PUT", "DELETE"])
     def api_not_found(path: str) -> JSONResponse:

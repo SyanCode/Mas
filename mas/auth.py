@@ -189,6 +189,7 @@ API_TOKEN_FORBIDDEN = (
     "/api/audit-syslog",  # turning off the copy of the audit log is a server setting, chosen by a person
     "/api/deploy-watch",  # turning off the automatic rollback is a server setting, chosen by a person
     "/api/seo/engines", "/api/seo/external",  # Google and Bing accounts; addresses Mas then asks every day
+    "/api/cluster/update",  # asked by the primary (signed call)
     "/api/cluster/fix",  # a fix asked by the primary (signed call, mas.clusterseal): never an API token
 )
 API_TOKEN_FORBIDDEN_RE = re.compile(

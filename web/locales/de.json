@@ -2718,5 +2718,7 @@
   "Stop it anyway": "Trotzdem anhalten",
   "Put {names} in maintenance?": "{names} in Wartung versetzen?",
   "Mas advises against it: the servers left may be too slow, or some sites may stop answering until the maintenance ends.": "Mas rät davon ab: Die übrigen Server könnten zu langsam sein, oder einige Websites antworten bis zum Ende der Wartung nicht.",
-  "Its visitors go to the other servers. Mas does not restart nor stop the machine: do your work, then end the maintenance here.": "Seine Besucher gehen zu den anderen Servern. Mas startet die Maschine weder neu noch hält es sie an: Erledigen Sie Ihre Arbeit und beenden Sie dann hier die Wartung."
+  "Its visitors go to the other servers. Mas does not restart nor stop the machine: do your work, then end the maintenance here.": "Seine Besucher gehen zu den anderen Servern. Mas startet die Maschine weder neu noch hält es sie an: Erledigen Sie Ihre Arbeit und beenden Sie dann hier die Wartung.",
+  "Other servers run another version: {names}.": "Andere Server laufen mit einer anderen Version: {names}.",
+  "Updated first, one at a time: {names}. This server comes last, and only if none of them fails.": "Zuerst aktualisiert, einer nach dem anderen: {names}. Dieser Server kommt zuletzt, und nur wenn keiner fehlschlägt."
 }

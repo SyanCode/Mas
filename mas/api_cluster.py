@@ -9,6 +9,7 @@ from collections.abc import Callable
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from mas import __version__
 from mas.balance import Balancer
 from mas.cluster import PRIMARY_SETTING, Cluster, ClusterError, validate_address
 from mas.clustermaint import ClusterMaintenance
@@ -20,6 +21,7 @@ from mas.lan import LAN_FLAG, Finder
 from mas.pairing import Pairing
 from mas.takeover import Takeover
 from mas.vip import VirtualIp
+from mas.webupdate import Updater, UpdateError
 
 
 class SelfBody(BaseModel):
@@ -140,6 +142,7 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
     upkeep = ClusterMaintenance(cluster, takeover.handover)
     finder, pairing = Finder(cluster), Pairing(cluster)
     balancer = Balancer(cluster)
+    updater = Updater(cluster.host, cluster.config, db)
     app.state.vip, app.state.takeover, app.state.upkeep = vip, takeover, upkeep
     app.state.finder, app.state.pairing = finder, pairing
 
@@ -424,6 +427,23 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
         # the name the primary signs its calls with (accept_primary keeps it), as in "primary server web-1"
         actor = f"primary server {db.get_setting(PRIMARY_SETTING) or ''}".strip()
         return await asyncio.to_thread(call, cluster.fix_here, body.action, body.target, actor)
+
+    @app.post("/api/cluster/update")
+    def update_here(_=Depends(peer)) -> dict:
+        """The primary updates the whole cluster: this server runs its own ``mas self-update``, from the official
+        repository. Nothing in the call says what to install."""
+        actor = f"primary server {db.get_setting(PRIMARY_SETTING) or ''}".strip()
+        try:
+            started = updater.start(actor)
+        except UpdateError as exc:
+            db.audit(actor, "mas-update", False, detail=str(exc)[:500])
+            raise HTTPException(409, str(exc)) from None
+        db.audit(actor, "mas-update", True, detail=f"from {__version__}")
+        return started
+
+    @app.get("/api/cluster/update")
+    def update_progress_here(_=Depends(peer)) -> dict:
+        return updater.progress()
 
     @app.put("/api/cluster/state")
     async def receive_state(request: Request, _=Depends(peer)) -> dict:

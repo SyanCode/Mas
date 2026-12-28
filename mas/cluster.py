@@ -32,6 +32,7 @@ import urllib.request
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -364,11 +365,17 @@ class Cluster:
             apps.append({"id": a["id"], "name": a["name"], "type": a["type"], "domain": a["domain"],
                          "replica_of": a.get("replica_of"), "sha": (live or {}).get("sha"),
                          "status": (self.db.list_releases(a["id"], 1) or [{}])[0].get("status")})
-        return {"name": self.name(), "version": __version__, "address": self.address(), "role": self.config.cluster_role,
+        return {"name": self.name(), "version": __version__, "sha": self.source_sha(), "address": self.address(), "role": self.config.cluster_role,
                 "cpus": os.cpu_count(), "load": [float(x) for x in load],
                 "memory": {"total_mb": mem.get("MemTotal"), "available_mb": mem.get("MemAvailable")},
                 "disk": disk_info, "uptime_s": int(float(uptime)), "apps": apps, "gitlab": self._gitlab(),
                 "health": self.health_summary()}
+
+    def source_sha(self) -> str | None:
+        """The commit of Mas installed here (None: not from a git checkout)."""
+        from mas.selfupdate import local_head
+        head = local_head(Path(self.config.src_dir))
+        return head[1] if head else None
 
     HEALTH_TTL = 600  # the checks read the whole server: once every ten minutes at most, in the background
 
@@ -407,7 +414,6 @@ class Cluster:
         apply too, and only while the problem is still found here (HealthFixer checks it again)."""
         if not remote_fix_allowed(action):
             raise ClusterError("this fix is applied from the server's own dashboard")
-        from pathlib import Path
         from mas.healthfix import FixError, HealthFixer
 
         def redeploy(app_ids: list[str]) -> str:
@@ -692,6 +698,7 @@ class Cluster:
             return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
         out: dict = {"name": text(info.get("name"), 60), "version": text(info.get("version"), 40),
+                     "sha": text(info.get("sha"), 64),
                      "role": text(info.get("role"), 20), "cpus": number(info.get("cpus")),
                      "uptime_s": number(info.get("uptime_s")),
                      "address": info["address"] if isinstance(info.get("address"), str) else None}

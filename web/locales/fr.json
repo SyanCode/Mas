@@ -2722,5 +2722,7 @@
   "Stop it anyway": "L'arrêter quand même",
   "Put {names} in maintenance?": "Mettre {names} en maintenance ?",
   "Mas advises against it: the servers left may be too slow, or some sites may stop answering until the maintenance ends.": "Mas le déconseille : les serveurs restants risquent d'être trop lents, ou certains sites de ne plus répondre jusqu'à la fin de la maintenance.",
-  "Its visitors go to the other servers. Mas does not restart nor stop the machine: do your work, then end the maintenance here.": "Ses visiteurs vont vers les autres serveurs. Mas ne redémarre ni n'arrête la machine : faites votre travail, puis terminez la maintenance ici."
+  "Its visitors go to the other servers. Mas does not restart nor stop the machine: do your work, then end the maintenance here.": "Ses visiteurs vont vers les autres serveurs. Mas ne redémarre ni n'arrête la machine : faites votre travail, puis terminez la maintenance ici.",
+  "Other servers run another version: {names}.": "D'autres serveurs ont une autre version : {names}.",
+  "Updated first, one at a time: {names}. This server comes last, and only if none of them fails.": "Mis à jour d'abord, un par un : {names}. Ce serveur passe en dernier, et seulement si aucun n'échoue."
 }

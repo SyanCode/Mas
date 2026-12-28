@@ -82,6 +82,9 @@ class Updater:
         from mas.selfupdate import update_running
         return self._unit_state() in ("active", "activating") or update_running(self.config)
 
+    def status_busy(self) -> bool:
+        return self._busy()
+
     def _unit_state(self) -> str:
         if self.host.init_system != "systemd":  # no transient unit there: the pid of the detached update
             info = json.loads(self.db.get_setting(STARTED) or "null") or {}

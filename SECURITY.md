@@ -944,7 +944,9 @@ Found by an internal review and fixed:
     but not set or run them, and their output is kept with the variables' values hidden.
   - **Trust in updates**: `mas self-update` and the dashboard's *Update* install what the official repository and
     PyPI serve (TLS verified), as root. Whoever controls that repository, or a maintainer account of a dependency,
-    controls the next update; releases are not signed yet.
+    controls the next update; releases are not signed yet. The main server of a cluster can ask the others to update
+    (`POST /api/cluster/update`, signed call, never an API token): each fetches the official repository by itself, and
+    the call carries nothing about what to install.
   - **API tokens no longer write mail authentication records nor CNAMEs to other hosts**: a token could add
     `x._domainkey` (a DKIM key: mail signed as the domain passes DKIM and DMARC), a missing `_dmarc`, or
     `login CNAME attacker.net` (the name, its certificates and the parent's cookies handed to that host), on any
