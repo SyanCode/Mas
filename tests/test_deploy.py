@@ -722,6 +722,23 @@ def test_a_name_without_dns_waits_for_the_next_certificate(env):
     assert "server_name klarfi.com www.klarfi.com;" in vhost  # served anyway, HTTPS comes later
 
 
+def test_an_alias_served_elsewhere_does_not_block_the_certificate_of_the_domain(env):
+    """A new domain whose www is still parked at the registrar: Let's Encrypt refuses both names, then one passes."""
+    host, db, deployer, calls = env["host"], env["db"], env["deployer"], env["calls"]
+    db.set_setting("dns_ipv4", "203.0.113.10")
+    db.update_app("web", domain="klarfi.com", aliases=json.dumps(["www.klarfi.com"]))
+    env["dns"]["www.klarfi.com"] = ["198.51.100.7"]
+    host._commands = {"* -d www.klarfi.com": {"returncode": 1, "stderr": "Certbot failed to authenticate some "
+                      "domains: too many failed authorizations (5) for \"www.klarfi.com\""}, **host._commands}
+    rid, ok = deploy_once(env, SHA1)
+    log = deployer.log_path("web", rid).read_text(encoding="utf-8")
+    assert ok, log
+    asked = [[n for n in a if n.endswith("klarfi.com")] for a, _ in calls if "certonly" in a]
+    assert asked[0] == ["klarfi.com", "klarfi.com", "www.klarfi.com"] and asked[1] == ["klarfi.com", "klarfi.com"]
+    assert "www.klarfi.com does not point to this server, asking again without it" in log
+    assert "no certificate for klarfi.com" not in log and "klarfi.com" not in deployer._cert_hold
+
+
 def test_a_certificate_refused_for_good_is_not_asked_again_for_an_hour(env):
     host, db, deployer, calls = env["host"], env["db"], env["deployer"], env["calls"]
     host._commands = {"* certbot certonly *": {"returncode": 1, "stderr": "An unexpected error occurred:\nError creating "

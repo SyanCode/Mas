@@ -1784,6 +1784,11 @@ class Deployer:
                 return
             time.sleep(5)
 
+    def _names_here(self, names: list[str]) -> list[str]:
+        """The names whose DNS points to this server (all of them when its public IP is not known)."""
+        expected = {ip for ip in server_ips(self.db, self.config) if ip}
+        return [n for n in names if not expected or expected & set(self.resolver(n))]
+
     def _ensure_certificate(self, app: dict, rlog: ReleaseLog) -> bool:
         """Request a certificate if missing. True when a new one was obtained."""
         domain = app["domain"]
@@ -1848,15 +1853,35 @@ class Deployer:
         rlog.step(f"Requesting a certificate for {', '.join(names)}")
         contact = ["-m", self.config.letsencrypt_email] if self.config.letsencrypt_email else \
             ["--register-unsafely-without-email"]
-        certbot = ["certbot", "certonly", "--nginx", "--non-interactive", "--agree-tos", *contact, *acme,
-                   "--cert-name", domain, "--expand", *(a for n in names for a in ("-d", n))]
         # mas.service has a read-only /etc (ProtectSystem=full): certbot's nginx plugin
         # checkpoints and restores files it cannot write from inside the sandbox, so it
         # runs as a transient unit of PID 1, like a certbot started from a shell.
-        if self.host.run(["systemctl", "is-system-running"]) is not None:
-            certbot = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit",
-                       f"mas-certbot-{int(time.time())}", *certbot]
+        sandboxed = self.host.run(["systemctl", "is-system-running"]) is not None
+
+        def command(wanted: list[str]) -> list[str]:
+            certbot = ["certbot", "certonly", "--nginx", "--non-interactive", "--agree-tos", *contact, *acme,
+                       "--cert-name", domain, "--expand", *(a for n in wanted for a in ("-d", n))]
+            if not sandboxed:
+                return certbot
+            return ["systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--unit",
+                    f"mas-certbot-{int(time.time())}", *certbot]
+
+        certbot = command(names)
         rc = self._cmd(_Tee(), certbot, timeout=300, check=False)  # type: ignore[arg-type]
+        if rc != 0:
+            # One alias still served elsewhere (the parked www of a new domain) makes Let's Encrypt refuse every
+            # name. Asked with it first: behind a CDN a name resolves elsewhere and is still validated.
+            here = self._names_here(names)
+            if domain in here and len(here) < len(names):
+                away = ", ".join(n for n in names if n not in here)
+                if self._has_cert(domain) and set(here) <= set(self._cert_names(domain)):
+                    self._cert_hold[domain] = (time.monotonic(), f"{away} does not point to this server")
+                    rlog.line(f"certificate: {away} left out until it points to this server")
+                    return False
+                rlog.line(f"certificate: {away} does not point to this server, asking again without it")
+                heard.clear()
+                certbot = command(here)
+                rc = self._cmd(_Tee(), certbot, timeout=300, check=False)  # type: ignore[arg-type]
         if rc != 0 and refused_for_good():
             return False
         if rc != 0 and self.config.dns_wait_seconds > 0:
