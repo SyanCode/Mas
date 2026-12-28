@@ -333,12 +333,14 @@ def upstream_name(app_id: str) -> str:
     return "mas_app_" + app_id.replace("-", "_")
 
 
-def upstream_block(app_id: str, servers: list[str]) -> str:
-    """Load balancing over several backends; one that fails is skipped for 10 s (passive check)."""
+def upstream_block(app_id: str, servers: list[str], weights: list[int] | None = None) -> str:
+    """Load balancing over several backends; one that fails is skipped for 10 s (passive check).
+    ``weights``: one whole number per server (mas.balance); None: the same share for each."""
     for s in servers:  # addresses come from other servers too: nothing but host:port reaches nginx
         if not UPSTREAM_RE.fullmatch(s):
             raise ValueError(f"invalid upstream {s!r}")
-    lines = "".join(f"    server {s} max_fails=2 fail_timeout=10s;\n" for s in servers)
+    shares = [f" weight={int(w)}" for w in weights] if weights and len(weights) == len(servers) else [""] * len(servers)
+    lines = "".join(f"    server {s}{w} max_fails=2 fail_timeout=10s;\n" for s, w in zip(servers, shares))
     return f"upstream {upstream_name(app_id)} {{\n    least_conn;\n{lines}}}\n\n"
 
 

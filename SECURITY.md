@@ -1220,3 +1220,7 @@ Found by an internal review and fixed:
   - **Virtual IP**: never taken while another device answers on it. An API token with write access may only set the first
     one (`POST /api/floating-address`), on a free address of the server's own network; changing or removing it, and every
     other route of the cluster (pairing, takeover, maintenance), refuses tokens.
+  - **Spreading apps**: a write token may spread apps (`POST /api/balance`) and bring them back, but not choose the servers
+    nor override a verdict: only apps the rules of `mas/balance.py` find safe, only on servers a person joined, and an app
+    with variables only on a server allowed to take over, which holds every secret already. Choosing the servers by hand
+    (`PUT /api/apps/<id>/cluster`) still refuses tokens. The code is read as text, links are not followed.

@@ -212,10 +212,10 @@ turns on the `/mcp` endpoint of the dashboard, then shows the command to run on 
 $ claude mcp add --transport http mas https://mas.example.com/mcp --header "Authorization: Bearer mas_pat_…"
 ```
 
-Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 44 tools: `overview`
+Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 47 tools: `overview`
 (what runs, what needs attention), services, logs, runtime, usage, health checks, history, apps and
 build logs, the DNS zones and records (`dns_zones`, `dns_records`), what Google and Bing know of a site (`search_report`); and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
-`update_app`, `set_search_targets`, `apply_health_fix`, `set_dns_record`, `set_floating_address` (the first [virtual IP](#several-servers-cluster) of the server; `floating_address` reads it), `set_mail_filters` (see *Mail filters* below) and the ready-made services
+`update_app`, `set_search_targets`, `apply_health_fix`, `set_dns_record`, `set_floating_address` (the first [virtual IP](#several-servers-cluster) of the server; `floating_address` reads it), `balance_apps` and `balance_stop` (apps on [several servers](#several-servers-cluster), after `balance_plan`), `set_mail_filters` (see *Mail filters* below) and the ready-made services
 (`list_stack_templates`, `create_stack`, `stack_info`, `update_stack`, `stack_logs`, `stack_control`, `stack_action`); with a create token, `plan_app` and `create_app`; and the robot's skills
 (`list_skills`, `get_skill`: the SEO checklist, not-vibecoded design and copy…) for any token. Each tool is a call to this API with the token, so the
 whitelists, `nginx -t`, automatic rollbacks and the audit log apply. Logs reach the model marked
@@ -1099,6 +1099,13 @@ firewall hides it: `sudo mas cluster open` there. `sudo mas cluster hide` (or `d
    same commit on each of them (with a short-lived clone token from the primary's GitHub App), and
    nginx on the primary spreads the requests over every copy that answers.
 
+**Or let Mas choose** (from Claude: `balance_plan`, then `balance_apps`). Fixed rules, no AI, read the code and the settings of
+each app and give a verdict: `ok` (spread), `review` (a person decides: payments, files written, sessions in memory, timers)
+or `keep` (one server: a bot, a local database or kept folder, no domain, a server that only listens on `127.0.0.1`). Only
+the `ok` ones are spread, on servers with enough free memory and CPU, at the version already online, and each server gets
+visits in proportion to its free cores. An app with variables only goes to a server that **Can take over**. The rules can
+miss a pattern: read the plan first. The box *Run my apps on both servers*, when adding one, follows the same verdicts.
+
 - **Live map**: which server runs which copy, and the requests of the last minute per backend.
 - **Auto-fill**: a server silent for 2 minutes has its copies rebuilt on another available server.
 - **If the primary is lost**: the primary keeps sending its state (apps, settings, encrypted) to the
@@ -1396,6 +1403,7 @@ accessibility, and how to report a barrier, is in [ACCESSIBILITY.md](ACCESSIBILI
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 - [x] **Cluster without a token**: the servers of the local network that run Mas are found by themselves and added with a six-digit code; automatic takeover when the main server is lost, virtual IP for the port forwards of a box, planned maintenance with a safe order to stop servers.
+- [x] **Apps spread by themselves**: fixed rules tell which apps can run on several servers, and the visits follow the free CPU of each (`balance_plan`, `balance_apps`).
 
 ## License
 

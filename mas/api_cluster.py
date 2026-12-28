@@ -6,9 +6,10 @@ import asyncio
 import json
 from collections.abc import Callable
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from mas.balance import Balancer
 from mas.cluster import PRIMARY_SETTING, Cluster, ClusterError, validate_address
 from mas.clustermaint import ClusterMaintenance
 from mas.clusterseal import SealMiddleware
@@ -73,6 +74,15 @@ class AutoBody(BaseModel):
     auto: bool
 
 
+class BalanceBody(BaseModel):
+    apps: list[str] | None = Field(default=None, max_length=200)  # None: every app that can
+    copies: int = Field(default=1, ge=1, le=5)
+
+
+class OneAppBody(BaseModel):
+    app: str = Field(max_length=60)
+
+
 class VipBody(BaseModel):
     address: str | None = Field(default=None, max_length=64)
 
@@ -129,6 +139,7 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
     takeover = Takeover(cluster, vip)
     upkeep = ClusterMaintenance(cluster, takeover.handover)
     finder, pairing = Finder(cluster), Pairing(cluster)
+    balancer = Balancer(cluster)
     app.state.vip, app.state.takeover, app.state.upkeep = vip, takeover, upkeep
     app.state.finder, app.state.pairing = finder, pairing
 
@@ -342,6 +353,21 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
             await asyncio.to_thread(call, cluster.set_standby, server_id, body.standby)
             db.audit(s.username, "cluster-standby", True, detail=f"{server_id}: {body.standby}")
             return {"ok": True}
+
+        # Spreading the apps, open to API tokens (MCP) with less power than the route below: only the apps the rules of
+        # mas.balance find safe, only on servers a person joined, and no variables to a server that may not take over.
+
+        @app.get("/api/balance")
+        async def balance_plan(copies: int = Query(default=1, ge=1, le=5), _=Depends(current_session)) -> dict:
+            return await asyncio.to_thread(call, balancer.plan, copies)
+
+        @app.post("/api/balance")
+        async def balance(body: BalanceBody, s=Depends(current_session)) -> dict:
+            return await asyncio.to_thread(call, balancer.apply, body.apps, body.copies, s.username)
+
+        @app.post("/api/balance/stop")
+        async def balance_stop(body: OneAppBody, s=Depends(current_session)) -> dict:
+            return await asyncio.to_thread(call, balancer.stop, body.app, s.username)
 
         @app.put("/api/apps/{app_id}/cluster")
         async def app_servers(app_id: str, body: AppServersBody, deploy: bool = True, s=Depends(current_session)) -> dict:

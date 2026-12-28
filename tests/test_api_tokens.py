@@ -217,6 +217,8 @@ TOKEN_WRITABLE = {
     "PATCH /api/{path:path}",
     "POST /api/agent/apps",
     "POST /api/apps/adopt",
+    "POST /api/balance",  # only apps found safe, on servers a person joined (mas.balance)
+    "POST /api/balance/stop",
     "POST /api/apps/adopt/preview",
     "POST /api/apps/deploy-all",
     "POST /api/apps/freeze",

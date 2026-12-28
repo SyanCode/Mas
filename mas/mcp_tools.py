@@ -64,6 +64,8 @@ Tools to operate a self-hosted Debian + nginx server through Mas (https://github
 - Virtual (floating) IP, one address for the router's port forwards that follows the main server of a cluster:
   `floating_address` with `suggest`, the user confirms it is outside the router's DHCP range, then
   `set_floating_address`. The port forwards change last, one at a time, once `held` is true.
+- Several servers: `balance_plan` says which apps can run on more than one and why not the others; show it to the
+  user, then `balance_apps`. Check each copy in `release_log`; `balance_stop` goes back to one server.
 """
 
 _INERT = re.compile(r"[^A-Za-z0-9._~/%|:+=&?#@-]+")
@@ -476,6 +478,35 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
         Move the router's port forwards to it only after `held` is true and `ports_on_own_address_only` is empty."""
         async with mas(ctx) as m:
             return await _call(m.post("/api/floating-address", json={"address": address}))
+
+    # -- several servers ------------------------------------------------------------------------------
+
+    @mcp.tool(annotations=READ)
+    async def balance_plan(ctx: Context, copies: int = 1) -> dict:
+        """Which apps can run on several servers of the cluster, and what `balance_apps` would do. Changes nothing.
+        Each app has a verdict from fixed rules read in its code and settings: `ok` (can be spread), `review` (a
+        person decides: payments, files, sessions in memory, timers) or `keep` (one server only: a bot, local data,
+        no domain, only listens on 127.0.0.1), with its reasons. `add`: ids of the servers that would get a copy;
+        `blocked`: why an `ok` app gets none; `copy_not_answering`: chosen servers whose copy failed. `weights`: the
+        share of the visits per server, from its free CPU. `copies`: copies wanted besides the main server."""
+        async with mas(ctx) as m:
+            return await _call(m.get("/api/balance", params={"copies": copies}))
+
+    @mcp.tool(annotations=ACT)
+    async def balance_apps(ctx: Context, apps: list[str] | None = None, copies: int = 1) -> dict:
+        """Spread the apps whose verdict is `ok` over the servers of the cluster (all of them, or `apps` only) and
+        share the visits by free CPU. Each one is deployed again at the version already online. Show the user the
+        `balance_plan` first. An app in `review` or `keep` is never spread from here, even when asked for: the user
+        does it on the app's Load balancing card. Follow each `release_id` with `release_log`: a copy that does not
+        answer is left out and the main server keeps serving."""
+        async with mas(ctx) as m:
+            return await _call(m.post("/api/balance", json={"apps": apps, "copies": copies}))
+
+    @mcp.tool(annotations=ACT)
+    async def balance_stop(ctx: Context, app_id: str) -> dict:
+        """Bring an app back to the main server only: its copies are removed and it is deployed again."""
+        async with mas(ctx) as m:
+            return await _call(m.post("/api/balance/stop", json={"app": app_id}))
 
     # -- mail -------------------------------------------------------------------------------------
 

@@ -65,7 +65,15 @@ def wait_for(client, join_id, *states):
 def test_a_server_joins_with_a_code_and_a_click(two):
     a, b, ah, bh = two["a"], two["b"], two["ah"], two["bh"]
     two["a_db"].create_app("web", name="web", repo="acme/web", branch="main", type="nextjs", port=7100, mode="managed",
-                           installation_id=7)
+                           installation_id=7, domain="web.example.com")
+    two["a_db"].create_app("bot", name="bot", repo="acme/bot", branch="main", type="node", port=7101, mode="managed")
+    host = two["a_app"].state.cluster.host
+    for app_id in ("web", "bot"):
+        host.write_text(f"/srv/mas/apps/{app_id}/releases/r1/package.json", "{}")
+        host.symlink_atomic(f"/srv/mas/apps/{app_id}/releases/r1", f"/srv/mas/apps/{app_id}/current")
+    bot = two["a_db"].create_release("bot", "manual", "admin", "b" * 40)
+    two["a_db"].update_release(bot, status="live")
+    two["a_db"].update_app("bot", current_release=bot)
     rid = two["a_db"].create_release("web", "manual", "admin", "a" * 40)
     two["a_db"].update_release(rid, status="live")
     two["a_db"].update_app("web", current_release=rid)
@@ -80,6 +88,7 @@ def test_a_server_joins_with_a_code_and_a_click(two):
     server = two["a_db"].list_cluster_servers()[0]
     assert server["address"] == B and two["b_app"].state.cluster.address() == B  # set by itself
     assert json.loads(two["a_db"].get_app("web")["cluster"]) == [server["id"]]
+    assert not two["a_db"].get_app("bot")["cluster"]  # no domain: a second copy would answer twice
     assert two["a_app"].state.cluster.is_standby(server["id"]) is False  # not asked for: no secret sent
     assert two["b_app"].state.cluster.driven_by() == "web-1"
     assert "masc_" not in "".join(two["wire"])  # the token never crossed the network in clear

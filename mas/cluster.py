@@ -789,16 +789,17 @@ class Cluster:
                 self.deployer.enqueue(app_id, "failover", "cluster", sha=live["sha"])
 
     def spread_all(self, server_id: int) -> list[str]:
-        """Run every app that can on a new server too. Returns what was left out, and why."""
-        notes = []
+        """Run every app that can on a new server too (mas.balance decides). Returns what was left out, and why."""
+        from mas.balance import OK, Balancer
+        balancer, notes = Balancer(self), []
         for app in self.db.list_apps():
             if app["mode"] != "managed" or app.get("replica_of") or not app["current_release"]:
                 continue
             if ServiceType(app["type"]) not in PROXY_TYPES:
                 continue  # static and PHP sites are served by the main server; relayed if it goes down
-            local = self.local_data(app)
-            if local:
-                notes.append(f"{app['name']}: stays on this server only, its data is here ({', '.join(local[:3])})")
+            found = balancer.assess(app)
+            if found["verdict"] != OK:
+                notes.append(f"{app['name']}: stays on this server only: {'; '.join(found['reasons'][:3])}")
                 continue
             chosen = set(json.loads(app.get("cluster") or "[]")) | {server_id}
             self.db.update_app(app["id"], cluster=json.dumps(sorted(chosen)))

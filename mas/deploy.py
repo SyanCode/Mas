@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -417,6 +418,7 @@ def validate_commands(build_command: str | None, start_command: str | None, root
 
 
 PERSIST_SETTING = "persist:{}"
+WEIGHTS_SETTING = "balance_weights"  # JSON {"self" or a server address: share of the visits} (mas.balance)
 MAX_PERSIST = 10
 # made by the build, or the repository itself: never kept across releases
 PERSIST_REFUSED = {".git", "node_modules", ".venv", "venv", ".next", "vendor", "__pycache__", "dist", "build", "out"}
@@ -1681,7 +1683,7 @@ class Deployer:
         self._ensure_pages()
         body = self._vhost_body(app, app_type, paths, page)
         servers = self._upstream_servers(app)
-        upstream = templates.upstream_block(app["id"], servers) \
+        upstream = templates.upstream_block(app["id"], servers, self._weights(servers)) \
             if app_type in PROXY_TYPES and page is None and len(servers) > 1 else ""
         content = self.site_content(app["id"], app["domain"], body, upstream, app_aliases(app))
         self._nginx_apply(rlog, available, content, enabled)
@@ -1737,6 +1739,20 @@ class Deployer:
         else:
             rlog.line("warning: nginx -t fails after restoring the previous site: "
                       + ((test.stderr if test else "nginx not found").strip()[-500:]))
+
+    def _weights(self, servers: list[str]) -> list[int] | None:
+        """The share of each backend: the one of its server, split between its instances. None (equal shares) when
+        a server is not in the plan, such as an address typed by hand."""
+        try:
+            plan = json.loads(self.db.get_setting(WEIGHTS_SETTING) or "{}")
+        except ValueError:
+            return None
+        hosts = ["self" if s.startswith("127.0.0.1:") else s.rsplit(":", 1)[0].strip("[]") for s in servers]
+        if not isinstance(plan, dict) or any(type(plan.get(h)) is not int or plan[h] < 1 for h in hosts):
+            return None
+        each = [max(1, round(10 * plan[h] / hosts.count(h))) for h in hosts]
+        divisor = math.gcd(*each)
+        return [w // divisor for w in each]
 
     @staticmethod
     def _upstream_servers(app: dict) -> list[str]:
