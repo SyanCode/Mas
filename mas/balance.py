@@ -22,6 +22,7 @@ import os
 import re
 import stat
 import threading
+import time
 
 from mas.cluster import ClusterError
 from mas.clustermaint import MAIN, ClusterMaintenance
@@ -35,6 +36,8 @@ MAX_TOTAL = 24 * 1024 * 1024
 MAX_WEIGHT = 10
 BUSY = 0.8              # load per core above which a server gets no more copies
 COPY_MB = 256           # memory counted for a copy without a limit of its own
+FOLLOW_EVERY = 300      # seconds between two looks at the load of the servers
+FOLLOW_STEP = 0.10      # nginx is only reloaded when the share of a server moves by this much of all the visits
 SPARE_MB = 512          # left free on the server that receives it (builds, the system)
 
 SKIP_DIRS = {"node_modules", ".git", ".next", ".venv", "venv", "__pycache__", "dist", "build", ".output", "coverage",
@@ -160,11 +163,20 @@ def shares(free: dict[str, float]) -> dict[str, int]:
     return {k: v // divisor for k, v in weights.items()}
 
 
+def moved(old: dict[str, int], new: dict[str, int]) -> bool:
+    """Whether the visits would really go elsewhere: small changes are not worth a reload of nginx."""
+    if old.keys() != new.keys():
+        return True
+    before, after = sum(old.values()), sum(new.values())
+    return any(abs(old[k] / before - new[k] / after) >= FOLLOW_STEP for k in new)
+
+
 class Balancer:
     def __init__(self, cluster) -> None:
         self.cluster, self.db, self.deployer = cluster, cluster.db, cluster.deployer
         self.upkeep = ClusterMaintenance(cluster)
         self.lock = threading.Lock()
+        self.followed: float | None = None
 
     # -- one app ---------------------------------------------------------------------------------------
 
@@ -219,6 +231,7 @@ class Balancer:
         busy = {i: (n["load"] or 0) / n["cpus"] if n["cpus"] else 1.0 for i, n in nodes.items()}
         room = {i: (n["free_mb"] or 0) - SPARE_MB for i, n in nodes.items()}
         usable = {i for i, n in nodes.items() if i != MAIN and n["up"] and not n["paused"] and address.get(i)}
+        visits = self._visits(nodes)
         apps = []
         for app in self.db.list_apps():
             chosen = [i for i in json.loads(app.get("cluster") or "[]") if i in nodes]
@@ -227,6 +240,8 @@ class Balancer:
             entry = {"id": app["id"], "domain": app.get("domain"), **self.assess(app),
                      "servers": [nodes[MAIN]["name"], *(nodes[i]["name"] for i in serving)],
                      "copy_not_answering": [nodes[i]["name"] for i in chosen if i not in serving], "add": []}
+            if serving:
+                entry["visits_15min"] = visits.get(app["id"], {})
             missing = copies - len(chosen)
             if entry["verdict"] == OK and missing > 0:
                 need = app_resources(app).get("memory_mb") or COPY_MB
@@ -248,13 +263,74 @@ class Balancer:
                 if not entry["add"] and "blocked" not in entry:
                     entry["blocked"] = "no other server is available, or none has enough free memory or CPU"
             apps.append(entry)
-        free = {("self" if i == MAIN else address[i]): max(n["cpus"] - (n["load"] or 0), n["cpus"] * 0.1)
-                for i, n in nodes.items() if (i == MAIN or i in usable) and n["cpus"]}
-        weights = shares(free)
+        weights = self._shares_now(nodes, address)
         servers = [{"id": i, "name": n["name"], "up": n["up"], "in_maintenance": n["paused"], "cpus": n["cpus"],
                     "load": n["load"], "free_mb": n["free_mb"],
                     "weight": weights.get("self" if i == MAIN else address.get(i) or "")} for i, n in nodes.items()]
         return {"servers": servers, "weights": weights, "apps": apps}
+
+    @staticmethod
+    def _shares_now(nodes: dict[int, dict], address: dict[int, str]) -> dict[str, int]:
+        """The share of each server that takes visits, from its free cores right now."""
+        return shares({("self" if i == MAIN else address[i]): max(n["cpus"] - (n["load"] or 0), n["cpus"] * 0.1)
+                       for i, n in nodes.items()
+                       if n["cpus"] and (i == MAIN or (n["up"] and not n["paused"] and address.get(i)))})
+
+    def _visits(self, nodes: dict[int, dict]) -> dict[str, dict[str, int]]:
+        """Requests each server really answered in the last 15 minutes, per app (from the logs of nginx)."""
+        found: dict[str, dict[str, int]] = {}
+        for app in self.cluster.traffic()["apps"]:
+            counts = found.setdefault(app["id"], {})
+            for b in app["backends"]:
+                name = nodes[MAIN]["name"] if b["server"] == "self" else \
+                    nodes[b["server"]]["name"] if b["server"] in nodes else b["address"]
+                counts[name] = counts.get(name, 0) + b["requests_15min"]
+        return found
+
+    def follow(self, now: float | None = None) -> list[str]:
+        """Called by the background loop: the shares follow the load of the servers. Only once apps were spread
+        from here (shares chosen by nobody stay equal), and nginx alone is touched: no app is deployed or restarted.
+        Returns the apps whose shares changed."""
+        now = time.monotonic() if now is None else now
+        if self.followed is not None and now - self.followed < FOLLOW_EVERY:
+            return []
+        try:
+            old = json.loads(self.db.get_setting(WEIGHTS_SETTING) or "{}")
+        except ValueError:
+            return []
+        if not isinstance(old, dict) or not old or any(type(w) is not int or w < 1 for w in old.values()) \
+                or self.cluster.driven_by() or self.cluster.superseded():
+            return []
+        spread = [a for a in self.db.list_apps() if json.loads(a.get("cluster_backends") or "[]")]
+        if not spread or not self.lock.acquire(blocking=False):
+            return []
+        try:
+            self.followed = now
+            address = {s["id"]: s["address"] for s in self.db.list_cluster_servers()}
+            new = self._shares_now(self.upkeep._look(), address)
+            if "self" not in new:
+                return []
+            # a silent or resting server keeps its share compared to this one: nginx or the maintenance leaves it out
+            absent = set(old) & (set(address.values()) - set(new))
+            if absent and "self" in old:
+                new = shares({**new, **{h: new["self"] * old[h] / old["self"] for h in absent}})
+            if not moved(old, new):
+                return []
+            self.db.set_setting(WEIGHTS_SETTING, json.dumps(new))
+            changed, failed = [], []
+            for app in spread:
+                if any(r["status"] in ("queued", "building") for r in self.db.list_releases(app["id"], 5)):
+                    continue  # its deploy writes the new shares
+                try:
+                    if self.deployer.refresh_vhost(app["id"]):
+                        changed.append(app["id"])
+                except Exception as exc:  # noqa: BLE001 - nginx refused: the previous site is back, the others go on
+                    failed.append(f"{app['id']}: {exc}")
+            detail = ", ".join(f"{'this server' if k == 'self' else k} {w}" for k, w in new.items())
+            self.db.audit("cluster", "balance-shares", not failed, detail="; ".join([detail, *failed])[:500])
+            return changed
+        finally:
+            self.lock.release()
 
     def apply(self, wanted: list[str] | None, copies: int, actor: str) -> dict:
         """Spread the ``ok`` apps (all of them, or ``wanted``), each redeployed at the version already online."""

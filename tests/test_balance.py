@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from mas import auth, templates
 from mas.api import create_app
-from mas.balance import KEEP, OK, REVIEW, inspect_source, shares
+from mas.balance import KEEP, OK, REVIEW, inspect_source, moved, shares
 from mas.config import Config
 from mas.db import Database
 from mas.host import FixtureHost
@@ -169,3 +169,56 @@ def test_code_outside_the_releases_is_not_read(env):
     env["host"].symlink_atomic("/etc", "/srv/mas/apps/web/current")
     entry = env["client"].get("/api/balance", headers=env["read"]).json()["apps"][0]
     assert entry["verdict"] == REVIEW and "could not be read" in entry["reasons"][0]
+
+
+def test_moved():
+    assert not moved({"self": 2, "10.0.0.2": 1}, {"self": 10, "10.0.0.2": 6})  # 67 % to 62 %: left alone
+    assert moved({"self": 2, "10.0.0.2": 1}, {"self": 1, "10.0.0.2": 1})
+    assert moved({"self": 1}, {"self": 1, "10.0.0.2": 1})
+
+
+def spread(env):
+    """An app with a copy that answers, spread from the balancer; the sites written to nginx are recorded."""
+    env["add"]("web")
+    env["client"].post("/api/balance", headers=env["write"], json={})
+    db, balancer, written = env["db"], env["app"].state.balancer, []
+    for r in db.list_releases("web", 5):
+        db.update_release(r["id"], status="live")
+    db.update_app("web", cluster_backends='["10.0.0.2:7100"]')
+    balancer.deployer.refresh_vhost = lambda app_id: written.append(app_id) or True
+    return balancer, written, lambda: json.loads(db.get_setting("balance_weights"))
+
+
+def test_the_shares_follow_the_load(env):
+    balancer, written, weights = spread(env)
+    assert balancer.follow(1000) == [] and written == []  # same load: nginx is left alone
+    env["nodes"][0]["load"] = 12.0  # 4 free cores here, 8 there
+    assert balancer.follow(1100) == []  # not before 5 minutes
+    assert balancer.follow(1400) == ["web"] and written == ["web"] and weights() == {"self": 1, "10.0.0.2": 2}
+    assert balancer.follow(1800) == [] and written == ["web"]
+
+
+@pytest.mark.parametrize("change", [{"up": False, "cpus": None}, {"paused": True}])
+def test_a_silent_or_resting_server_keeps_its_share(env, change):
+    balancer, written, weights = spread(env)
+    env["nodes"][1].update(change)
+    assert balancer.follow(1000) == [] and written == []
+    assert balancer.deployer._weights(["127.0.0.1:7100", "10.0.0.2:7100"]) == [2, 1]
+
+
+def test_nothing_is_followed_without_shares_or_during_a_deploy(env):
+    balancer, written, weights = spread(env)
+    env["nodes"][0]["load"] = 12.0
+    env["db"].create_release("web", "manual", "admin", SHA)  # queued: that deploy writes them
+    assert balancer.follow(1000) == [] and written == [] and weights() == {"self": 1, "10.0.0.2": 2}
+    env["db"].set_setting("balance_weights", None)
+    assert balancer.follow(2000) == [] and env["db"].get_setting("balance_weights") is None
+
+
+def test_the_plan_says_where_the_visits_went(env):
+    spread(env)
+    env["app"].state.cluster.traffic = lambda: {"apps": [{"id": "web", "backends": [
+        {"address": "127.0.0.1:7100", "server": "self", "requests_15min": 4},
+        {"address": "10.0.0.2:7100", "server": 1, "requests_15min": 2}]}]}
+    entry = env["client"].get("/api/balance", headers=env["read"]).json()["apps"][0]
+    assert entry["visits_15min"] == {"prod-01": 4, "prod-02": 2}

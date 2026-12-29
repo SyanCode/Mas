@@ -488,7 +488,8 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
         person decides: payments, files, sessions in memory, timers) or `keep` (one server only: a bot, local data,
         no domain, only listens on 127.0.0.1), with its reasons. `add`: ids of the servers that would get a copy;
         `blocked`: why an `ok` app gets none; `copy_not_answering`: chosen servers whose copy failed. `weights`: the
-        share of the visits per server, from its free CPU. `copies`: copies wanted besides the main server."""
+        share of the visits per server, from its free CPU (followed every 5 minutes once apps are spread).
+        `visits_15min`: requests each server really answered for a spread app. `copies`: copies wanted besides the main server."""
         async with mas(ctx) as m:
             return await _call(m.get("/api/balance", params={"copies": copies}))
 

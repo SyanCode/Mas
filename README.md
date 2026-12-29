@@ -1103,7 +1103,9 @@ firewall hides it: `sudo mas cluster open` there. `sudo mas cluster hide` (or `d
 each app and give a verdict: `ok` (spread), `review` (a person decides: payments, files written, sessions in memory, timers)
 or `keep` (one server: a bot, a local database or kept folder, no domain, a server that only listens on `127.0.0.1`). Only
 the `ok` ones are spread, on servers with enough free memory and CPU, at the version already online, and each server gets
-visits in proportion to its free cores. An app with variables only goes to a server that **Can take over**. The rules can
+visits in proportion to its free cores. These shares follow the load: Mas looks every 5 minutes and rewrites them (nginx
+only, no app is deployed or restarted) when a server's part moves by 10 points or more; `balance_plan` also gives the
+requests each server really answered in the last 15 minutes. An app with variables only goes to a server that **Can take over**. The rules can
 miss a pattern: read the plan first. The box *Run my apps on both servers*, when adding one, follows the same verdicts.
 
 - **Live map**: which server runs which copy, and the requests of the last minute per backend.
@@ -1403,7 +1405,7 @@ accessibility, and how to report a barrier, is in [ACCESSIBILITY.md](ACCESSIBILI
 - [x] **Scheduled jobs**: cron-like commands per app, run as the app in its live release with its variables, never twice at a time, with their recent output and a notification on failure, the same on systemd and OpenRC (`mas jobs`).
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 - [x] **Cluster without a token**: the servers of the local network that run Mas are found by themselves and added with a six-digit code; automatic takeover when the main server is lost, virtual IP for the port forwards of a box, planned maintenance with a safe order to stop servers.
-- [x] **Apps spread by themselves**: fixed rules tell which apps can run on several servers, and the visits follow the free CPU of each (`balance_plan`, `balance_apps`).
+- [x] **Apps spread by themselves**: fixed rules tell which apps can run on several servers, and the visits follow the free CPU of each (`balance_plan`, `balance_apps`), looked at again every 5 minutes.
 
 ## License
 

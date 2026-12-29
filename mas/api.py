@@ -338,6 +338,10 @@ def create_app(
                 await asyncio.to_thread(app.state.finder.tick)
             except Exception:
                 log.exception("cluster upkeep failed")
+            try:  # the share of the visits each server gets follows its load
+                await asyncio.to_thread(app.state.balancer.follow)
+            except Exception:
+                log.exception("load balancing shares failed")
             try:  # CMS entries whose publication date is reached
                 await asyncio.to_thread(cms.run_due)
             except Exception:

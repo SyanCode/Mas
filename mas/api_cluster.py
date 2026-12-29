@@ -145,6 +145,7 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
     updater = Updater(cluster.host, cluster.config, db)
     app.state.vip, app.state.takeover, app.state.upkeep = vip, takeover, upkeep
     app.state.finder, app.state.pairing = finder, pairing
+    app.state.balancer = balancer
 
     def joined(server_id: int, options: dict) -> list[str]:
         """The choices made when adding the server, applied once it is in."""
