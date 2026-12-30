@@ -284,6 +284,7 @@ TOKEN_WRITABLE = {
     "PUT /api/apps/{app_id}/cms/schema",
     "PUT /api/apps/{app_id}/maintenance",
     "PUT /api/apps/{app_id}/previews",
+    "PUT /api/apps/{app_id}/helpers",  # a process without the variables of the app, on servers a person joined
     "PUT /api/apps/{app_id}/resources",
     "PUT /api/apps/{app_id}/scaling",
     "PUT /api/apps/{app_id}/stack",

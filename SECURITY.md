@@ -1226,3 +1226,8 @@ Found by an internal review and fixed:
     nor override a verdict: only apps the rules of `mas/balance.py` find safe, only on servers a person joined, and an app
     with variables only on a server allowed to take over, which holds every secret already. Choosing the servers by hand
     (`PUT /api/apps/<id>/cluster`) still refuses tokens. The code is read as text, links are not followed.
+  - **Helpers** (`mas.json`, `mas/helpers.py`): the file names a command that runs on the other servers, as the user of that
+    app there and never as root. Whoever can push to the repository already chooses what the app runs. The helper gets a
+    secret made for this and two addresses, never the variables of the app, so a write token may turn helpers on or off
+    (`PUT /api/apps/<id>/helpers`); no route returns the secret. The file is read without following links, and the memory
+    it asks for is capped at half of the main server and three quarters of the others.

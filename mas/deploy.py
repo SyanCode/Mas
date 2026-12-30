@@ -650,6 +650,8 @@ class Deployer:
         self.resolver = resolver
         self._cert_hold: dict[str, tuple[float, str]] = {}  # domain: (when, why) Let's Encrypt refused it for good
         # Run after the clone, before the build, with (app, release dir, log): database migrations.
+        self.declared: Callable[[dict, str, ReleaseLog], dict[str, str]] | None = None  # mas.json (mas.helpers)
+        self.after_live: list[Callable[[str], None]] = []  # called with the app id once a deploy is live
         self.before_build: list[Callable[[dict, str, "ReleaseLog"], None]] = []
         self.on_removed: list[Callable[[str], str | None]] = []  # (app id) -> what was done, after unregistering
         # More variables for the build and the app, under its own ones: those of its project (mas.projects).
@@ -2141,6 +2143,11 @@ class Deployer:
         handed: list[dict] | None = None
         try:
             if app_type in PROXY_TYPES:
+                if self.declared and not app.get("replica_of"):
+                    try:
+                        env_vars = {**env_vars, **self.declared(app, rel, rlog)}
+                    except Exception as exc:  # noqa: BLE001 - mas.json is an extra: the app goes live without it
+                        rlog.line(f"warning: mas.json not applied: {exc}")
                 self._install_unit(app, app_type, paths, env_vars, rlog, workdir=rel)
             if app_type == ServiceType.PHP:
                 self._php_pool(app, paths, user, rlog, env_vars)
@@ -2197,6 +2204,8 @@ class Deployer:
         self._prune(app, paths, rlog)
         if app_type in PROXY_TYPES and not export and previous:
             self._watch(app, release["id"], previous["id"], rlog)
+        for hook in self.after_live:
+            hook(app["id"])
 
     # -- the minutes after a deploy ------------------------------------------------------
 

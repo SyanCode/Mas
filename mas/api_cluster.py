@@ -17,6 +17,7 @@ from mas.clusterseal import SealMiddleware
 from mas.db import Database
 from mas.deploy import DeployError, Deployer, validate_app, validate_commands
 from mas.envcrypt import ENV_KEY_RE
+from mas.helpers import Helpers
 from mas.lan import LAN_FLAG, Finder
 from mas.pairing import Pairing
 from mas.takeover import Takeover
@@ -81,6 +82,10 @@ class BalanceBody(BaseModel):
     copies: int = Field(default=1, ge=1, le=5)
 
 
+class HelpersBody(BaseModel):
+    enabled: bool
+
+
 class OneAppBody(BaseModel):
     app: str = Field(max_length=60)
 
@@ -121,6 +126,7 @@ class CopySpec(BaseModel):
     start_command: str | None = Field(default=None, max_length=1000)
     root_dir: str | None = Field(default="", max_length=200)
     env: dict[str, str] = Field(default_factory=dict)
+    memory_mb: int | None = Field(default=None, ge=64, le=65536)  # its limit there (None: left as it is)
     git_host: str | None = Field(default=None, max_length=300)  # the GitLab the code comes from (None: GitHub)
 
 
@@ -142,10 +148,11 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
     upkeep = ClusterMaintenance(cluster, takeover.handover)
     finder, pairing = Finder(cluster), Pairing(cluster)
     balancer = Balancer(cluster)
+    helpers = Helpers(cluster)
     updater = Updater(cluster.host, cluster.config, db)
     app.state.vip, app.state.takeover, app.state.upkeep = vip, takeover, upkeep
     app.state.finder, app.state.pairing = finder, pairing
-    app.state.balancer = balancer
+    app.state.balancer, app.state.helpers = balancer, helpers
 
     def joined(server_id: int, options: dict) -> list[str]:
         """The choices made when adding the server, applied once it is in."""
@@ -372,6 +379,23 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
         @app.post("/api/balance/stop")
         async def balance_stop(body: OneAppBody, s=Depends(current_session)) -> dict:
             return await asyncio.to_thread(call, balancer.stop, body.app, s.username)
+
+        # The helper an app declares in its mas.json (mas.helpers): open to API tokens, since it only goes to servers a
+        # person joined and never receives the variables of the app.
+
+        def with_helpers(app_id: str) -> dict:
+            target = db.get_app(app_id)
+            if target is None or target["mode"] != "managed" or target.get("replica_of"):
+                raise HTTPException(404, "unknown app")
+            return target
+
+        @app.get("/api/apps/{app_id}/helpers")
+        def app_helpers(app_id: str, _=Depends(current_session)) -> dict:
+            return helpers.status(with_helpers(app_id))
+
+        @app.put("/api/apps/{app_id}/helpers")
+        def turn_helpers(app_id: str, body: HelpersBody, s=Depends(current_session)) -> dict:
+            return helpers.turn(with_helpers(app_id), body.enabled, s.username)
 
         @app.put("/api/apps/{app_id}/cluster")
         async def app_servers(app_id: str, body: AppServersBody, deploy: bool = True, s=Depends(current_session)) -> dict:

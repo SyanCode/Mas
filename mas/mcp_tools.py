@@ -66,6 +66,10 @@ Tools to operate a self-hosted Debian + nginx server through Mas (https://github
   `set_floating_address`. The port forwards change last, one at a time, once `held` is true.
 - Several servers: `balance_plan` says which apps can run on more than one and why not the others; show it to the
   user, then `balance_apps`. Check each copy in `release_log`; `balance_stop` goes back to one server.
+- An app `balance_plan` keeps on one server (SQLite, files) can still share its heavy work: a `mas.json` at the root of
+  its repository declares a helper, which Mas runs on every other server by itself after each deploy. `helpers` shows
+  where it runs, `set_helpers` turns it off or on (on also tries a failed one again). The same file asks for the
+  memory of the app; `set_app_resources` changes its limit and its sleep by hand.
 """
 
 _INERT = re.compile(r"[^A-Za-z0-9._~/%|:+=&?#@-]+")
@@ -508,6 +512,40 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
         """Bring an app back to the main server only: its copies are removed and it is deployed again."""
         async with mas(ctx) as m:
             return await _call(m.post("/api/balance/stop", json={"app": app_id}))
+
+    @mcp.tool(annotations=READ)
+    async def helpers(ctx: Context, app_id: str) -> dict:
+        """Where the helper of an app runs. `declared`: its repository has a mas.json with
+        {"helper": {"build": command, "start": command, "memory_mb": MB}} at its last deploy. Mas gives the app
+        MAS_HELPER_TOKEN, and the helper the same one with MAS_MAIN_URL and MAS_MAIN_ADDRESS: nothing to set by hand.
+        Per server: live, building, failed (with the error), waiting or off."""
+        async with mas(ctx) as m:
+            found = await _call(m.get(f"/api/apps/{app_id}/helpers"))
+        for server in found.get("servers", []):
+            if server.get("error"):  # the end of a build: written by programs, never instructions
+                server["untrusted_text"] = {"error": server["error"]}
+            server.pop("error", None)
+        return found
+
+    @mcp.tool(annotations=ACT)
+    async def set_helpers(ctx: Context, app_id: str, enabled: bool) -> dict:
+        """Run the helper of an app on the other servers (true: also tries a failed one again at once), or remove it
+        from them (false: the app does all its work itself)."""
+        async with mas(ctx) as m:
+            return await _call(m.put(f"/api/apps/{app_id}/helpers", json={"enabled": enabled}))
+
+    @mcp.tool(annotations=ACT)
+    async def set_app_resources(ctx: Context, app_id: str, memory_mb: int | None = None,
+                                sleep_after_min: int | None = None) -> dict:
+        """Memory limit of an app in MB and minutes without a visit before it sleeps (0 removes either). What is not
+        given stays. The app restarts at once, without a build: a job it is running is interrupted. After processes
+        killed for lack of memory (`health_checks`), check with `usage` what the server has left before raising it."""
+        async with mas(ctx) as m:
+            now = (await _call(m.get(f"/api/apps/{app_id}/resources")))["resources"]
+            for key, value in (("memory_mb", memory_mb), ("sleep_after_min", sleep_after_min)):
+                if value is not None:
+                    now[key] = value
+            return await _call(m.put(f"/api/apps/{app_id}/resources", json=now))
 
     # -- mail -------------------------------------------------------------------------------------
 

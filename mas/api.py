@@ -1713,6 +1713,8 @@ def create_app(
     api_stacks.register(app, db=db, current_session=current_session, manager=stacks, backups=stack_backups)
     api_cluster.register(app, db=db, current_session=current_session, cluster=cluster, deployer=deployer)
     app.state.cluster = cluster
+    resources.works_alone = lambda target: app.state.helpers.always_on(target["id"])
+    resources.declared_memory = lambda target: app.state.helpers.declared_memory(target["id"])
     whole_update = ClusterUpdate(cluster, updater)
     app.state.whole_update = whole_update
     app.state.lan_port = None  # set by `mas serve`: tests and the CLI open no port

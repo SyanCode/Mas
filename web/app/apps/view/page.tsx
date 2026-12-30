@@ -8,6 +8,7 @@ import { AppDependenciesCard } from "@/components/Dependencies";
 import { DomainStatus } from "@/components/DomainStatus";
 import { DomainPicker, type DomainChoice } from "@/components/DomainPicker";
 import { Shell } from "@/components/Shell";
+import { HelpersCard } from "@/components/HelpersCard";
 import { JobsCard } from "@/components/JobsCard";
 import { KeptFoldersCard } from "@/components/KeptFoldersCard";
 import { MaintenanceCard } from "@/components/MaintenanceCard";
@@ -1186,6 +1187,7 @@ function AppView() {
           )}
           {app.mode === "managed" && BALANCED_TYPES.has(app.type) && app.port && <ResourcesCard app={app} />}
           {app.mode === "managed" && app.environment !== "preview" && <KeptFoldersCard appId={app.id} type={app.type} />}
+          {app.mode === "managed" && app.environment !== "preview" && <HelpersCard appId={app.id} />}
           {app.mode === "managed" && app.environment !== "preview" && <JobsCard appId={app.id} />}
           {app.mode === "managed" && <DatabaseCard app={app} onLinked={(rid) => { setSelected(rid); load(); }} />}
           {(app.installation_id || app.source === "gitlab") && <CmsCard appId={app.id} />}

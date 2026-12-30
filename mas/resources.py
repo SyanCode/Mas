@@ -78,6 +78,8 @@ class Resources:
         self.quiet_since: dict[str, float] = {}    # app id → since when fewer instances would do
         self.cpu: dict[str, tuple[float, int]] = {}  # unit → (time, CPUUsageNSec) at the previous tick
         self.keep_awake = lambda app: False  # a site followed by the SEO engine is never put to sleep on its own
+        self.works_alone = lambda app: False  # "always_on" in its mas.json: it works without visits
+        self.declared_memory = lambda app: 0  # MB asked by its mas.json (mas.helpers)
         self.containers = None  # () → advice of the containers (set by the API from mas.usage)
         self.uptime = None  # mas.uptime.Uptime: its checks are not visits
         self._advice: dict[str, tuple[float, str, list]] = {}  # app id → (time, settings, advice), a minute
@@ -135,11 +137,13 @@ class Resources:
             if app.get("replica_of"):
                 continue
             advice = {a["id"]: a for a in self.advice(app, now, fresh=True)}
+            if self.declared_memory(app):  # its mas.json says what it needs at its peak: never lowered on its own
+                advice.pop("memory-oversized", None)
             res = dict(app_resources(app))
             changes = []
             if "memory-limit" in advice and not res.get("memory_mb"):
                 used = advice["memory-limit"]["params"]["used"]
-                res["memory_mb"] = min(MAX_MEMORY_MB, max(256, int(math.ceil(used * 2 / 64)) * 64))
+                res["memory_mb"] = min(MAX_MEMORY_MB, max(256, int(math.ceil(used * 2 / 64)) * 64, self.declared_memory(app)))
                 changes.append(f"memory limit {res['memory_mb']} MB (uses {used})")
             elif "memory-high" in advice:
                 res["memory_mb"] = min(MAX_MEMORY_MB, advice["memory-high"]["set"]["memory_mb"])
@@ -368,7 +372,8 @@ class Resources:
                     mb = max(256, int(math.ceil(peak * 2 / 64)) * 64)
                     out.append({"id": "memory-oversized", "level": "info", "params": {"used": per, "peak": round(peak),
                                 "limit": limit, "mb": mb}, "set": {"memory_mb": mb}})
-        if not res.get("sleep_after_min") and app.get("domain") and not self.keep_awake(app) and rpm < 1 and now - self.started > 900:
+        if not res.get("sleep_after_min") and app.get("domain") and not self.keep_awake(app) and not self.works_alone(app) \
+                and rpm < 1 and now - self.started > 900:
             out.append({"id": "sleep", "level": "info", "params": {"rpm": rpm, "min": 30},
                         "set": {"sleep_after_min": 30}})
         if instances > 1 and not res.get("autoscale") and rpm * 1 < TARGET_RPM * (instances - 1):

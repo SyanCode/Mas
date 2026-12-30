@@ -319,6 +319,7 @@ class Cluster:
         self.host, self.config, self.db, self.deployer = host, config, db, deployer
         self.opener = opener
         deployer.spread = self.spread
+        self.on_watch: list[Callable[[], None]] = []  # called at every look at the servers (mas.helpers)
         self._tails: dict[str, dict] = {}
         self.down_since: dict[int, float] = {}  # server id → monotonic time it stopped answering
         self._pushed: dict[int, str] = {}  # server id → digest of the last state it received
@@ -1152,6 +1153,8 @@ class Cluster:
         notes = []
         if self.superseded():  # one of them just said so: it drives them now
             return notes
+        for hook in self.on_watch:
+            hook()
         resting = self.in_maintenance()
         notes += self._give_back_copies(healthy, resting)
         apps = self.db.list_apps()
@@ -1411,6 +1414,8 @@ class Cluster:
                   "start_command": spec.get("start_command"), "root_dir": spec.get("root_dir") or "",
                   "env": encrypt_env(self._fernet(), spec.get("env") or {}) if spec.get("env") else None,
                   "bind": address, "replica_of": str(body.get("leader") or "another Mas")[:60], "auto_deploy": 0}
+        if spec.get("memory_mb"):
+            fields["resources"] = json.dumps({"memory_mb": spec["memory_mb"]})
         if app and not app.get("replica_of"):  # its address is served by the new primary
             fields |= {"domain": None, "aliases": None, "cluster": None, "cluster_backends": None}
         if app is None:

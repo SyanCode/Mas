@@ -215,7 +215,7 @@ $ claude mcp add --transport http mas https://mas.example.com/mcp --header "Auth
 Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 47 tools: `overview`
 (what runs, what needs attention), services, logs, runtime, usage, health checks, history, apps and
 build logs, the DNS zones and records (`dns_zones`, `dns_records`), what Google and Bing know of a site (`search_report`); and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
-`update_app`, `set_search_targets`, `apply_health_fix`, `set_dns_record`, `set_floating_address` (the first [virtual IP](#several-servers-cluster) of the server; `floating_address` reads it), `balance_apps` and `balance_stop` (apps on [several servers](#several-servers-cluster), after `balance_plan`), `set_mail_filters` (see *Mail filters* below) and the ready-made services
+`update_app`, `set_search_targets`, `apply_health_fix`, `set_dns_record`, `set_floating_address` (the first [virtual IP](#several-servers-cluster) of the server; `floating_address` reads it), `set_helpers` and `set_app_resources` (see *Share heavy work* below), `balance_apps` and `balance_stop` (apps on [several servers](#several-servers-cluster), after `balance_plan`), `set_mail_filters` (see *Mail filters* below) and the ready-made services
 (`list_stack_templates`, `create_stack`, `stack_info`, `update_stack`, `stack_logs`, `stack_control`, `stack_action`); with a create token, `plan_app` and `create_app`; and the robot's skills
 (`list_skills`, `get_skill`: the SEO checklist, not-vibecoded design and copy…) for any token. Each tool is a call to this API with the token, so the
 whitelists, `nginx -t`, automatic rollbacks and the audit log apply. Logs reach the model marked
@@ -1108,6 +1108,25 @@ only, no app is deployed or restarted) when a server's part moves by 10 points o
 requests each server really answered in the last 15 minutes. An app with variables only goes to a server that **Can take over**. The rules can
 miss a pattern: read the plan first. The box *Run my apps on both servers*, when adding one, follows the same verdicts.
 
+**Share heavy work without copying the app.** An app that keeps its data on its server (SQLite, uploads) stays on one,
+but can send its heavy work (transcoding, transcription…) to the others. Put a `mas.json` at the root of its code:
+
+```json
+{
+  "memory_mb": 3072,
+  "always_on": true,
+  "helper": {"build": "sh scripts/build_helper.sh", "start": ".venv/bin/python -m app.helper", "memory_mb": 6144}
+}
+```
+
+After each deploy, Mas builds the *helper* on every other server that answers, at the same commit; it does so too when a
+server joins or comes back, tries a failed one again after 30 minutes, and removes it with the app. Nothing to set up: the
+app gets `MAS_HELPER_TOKEN`; the helper gets the same one, `MAS_MAIN_URL` and `MAS_MAIN_ADDRESS` (the main server on the
+private network), and asks the app for work. It listens on `$HOST:$PORT` for the health check. It never receives the
+variables of the app. `memory_mb` raises the memory limit of the app if it has a lower one (half of the server at most),
+and `always_on` turns its sleep off; both apply once, when the file changes, so a value you choose later stays. The card
+*Helpers on the other servers*, or `helpers` and `set_helpers` from Claude, show them and turn them off.
+
 - **Live map**: which server runs which copy, and the requests of the last minute per backend.
 - **Auto-fill**: a server silent for 2 minutes has its copies rebuilt on another available server.
 - **If the primary is lost**: the primary keeps sending its state (apps, settings, encrypted) to the
@@ -1406,6 +1425,7 @@ accessibility, and how to report a barrier, is in [ACCESSIBILITY.md](ACCESSIBILI
 - [x] **Desktop view**: the dashboard as an OS (windows, dock, menu bar, live widgets, notifications, snapping, restored session); `/desktop/`, kept per browser.
 - [x] **Cluster without a token**: the servers of the local network that run Mas are found by themselves and added with a six-digit code; automatic takeover when the main server is lost, virtual IP for the port forwards of a box, planned maintenance with a safe order to stop servers.
 - [x] **Apps spread by themselves**: fixed rules tell which apps can run on several servers, and the visits follow the free CPU of each (`balance_plan`, `balance_apps`), looked at again every 5 minutes.
+- [x] **Heavy work on every server**: an app that must stay on one server declares a helper in its `mas.json`; Mas runs it on the others by itself and shares a secret between them (`helpers`, `set_helpers`).
 
 ## License
 

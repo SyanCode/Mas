@@ -2720,5 +2720,17 @@
   "Mas advises against it: the servers left may be too slow, or some sites may stop answering until the maintenance ends.": "Mas lo desaconseja: los servidores restantes pueden ir demasiado lentos, o algunos sitios dejar de responder hasta el fin del mantenimiento.",
   "Its visitors go to the other servers. Mas does not restart nor stop the machine: do your work, then end the maintenance here.": "Sus visitantes van a los demás servidores. Mas no reinicia ni para la máquina: haga su trabajo y termine después el mantenimiento aquí.",
   "Other servers run another version: {names}.": "Otros servidores tienen otra versión: {names}.",
-  "Updated first, one at a time: {names}. This server comes last, and only if none of them fails.": "Se actualizan primero, uno a uno: {names}. Este servidor va el último, y solo si ninguno falla."
+  "Updated first, one at a time: {names}. This server comes last, and only if none of them fails.": "Se actualizan primero, uno a uno: {names}. Este servidor va el último, y solo si ninguno falla.",
+  "helper running": "en marcha",
+  "helper being built": "construyéndose",
+  "helper failed": "fallo",
+  "helper waiting": "en espera",
+  "helper off": "desactivado",
+  "helper on": "activado",
+  "Helpers on the other servers": "Refuerzos en los otros servidores",
+  "This app shares its heavy work with the other servers of the cluster (mas.json in its repository). Mas builds the helper there after each deploy; the app and its data stay here.": "Esta app comparte sus tareas pesadas con los otros servidores del clúster (mas.json en su repositorio). Mas instala allí el refuerzo después de cada despliegue; la app y sus datos se quedan aquí.",
+  "The app needs a domain: its helpers reach it through it.": "La app necesita un dominio: sus refuerzos la contactan a través de él.",
+  "No other server yet: helpers start by themselves when one joins (Servers page).": "Todavía no hay otro servidor: los refuerzos arrancan solos cuando se une uno (página Servidores).",
+  "Turn the helpers off": "Desactivar los refuerzos",
+  "Turn the helpers on": "Activar los refuerzos"
 }
