@@ -1231,3 +1231,9 @@ Found by an internal review and fixed:
     secret made for this and two addresses, never the variables of the app, so a write token may turn helpers on or off
     (`PUT /api/apps/<id>/helpers`); no route returns the secret. The file is read without following links, and the memory
     it asks for is capped at half of the main server and three quarters of the others.
+  - **Mail records through a token** (`POST /api/dns/mail`, `mas/maildns.py`): a write token may point the mail of a domain
+    to this server's own SXN Mail, replacing the records of another provider when asked to. It chooses no value: the
+    MX is the address of the mail server, the DKIM key the one it signs with, and the domain must already have a
+    mailbox there, added by a person. A token limited to some apps never reaches it, and any other DKIM, DMARC or MX
+    record is still refused to tokens. At OVHcloud, records of the types SPF, DKIM and DMARC now count as the TXT
+    records they are: an SPF there was not seen, and a second one could be added beside it.

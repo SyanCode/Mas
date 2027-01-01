@@ -61,6 +61,8 @@ Tools to operate a self-hosted Debian + nginx server through Mas (https://github
   of a connected zone only, never deletes). Mail authentication records (DKIM `_domainkey`, DMARC `_dmarc`,
   MTA-STS, TLS reports), a name that already has records, or a record to replace are set by the user: give
   them the record, or the command `sudo mas dns set <zone> <name> <type> "<value>"`.
+- Mail of a domain on this server's SXN Mail: the user adds the domain and a mailbox in its admin, then `set_mail_dns`
+  writes MX, SPF, DKIM and DMARC by itself. Show the user what it would replace before calling it with `replace`.
 - Virtual (floating) IP, one address for the router's port forwards that follows the main server of a cluster:
   `floating_address` with `suggest`, the user confirms it is outside the router's DHCP range, then
   `set_floating_address`. The port forwards change last, one at a time, once `held` is true.
@@ -454,6 +456,16 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
             body["target"] = target
         async with mas(ctx) as m:
             return await _call(m.post("/api/dns/record", json=body))
+
+    @mcp.tool(annotations=ACT)
+    async def set_mail_dns(ctx: Context, app_id: str, domain: str, replace: bool = False) -> dict:
+        """Point the mail of `domain` to this server's SXN Mail (`app_id`, its service): MX, SPF, DKIM and DMARC, with
+        values Mas reads from the mail server itself. The domain and one mailbox must exist in the mail admin, and the
+        zone must be connected. When other records are in place (another mail provider), the call is refused with the
+        list: show it to the user, and call again with `replace` only once they agree, since their mail then arrives
+        here. Nothing is deleted."""
+        async with mas(ctx) as m:
+            return await _call(m.post("/api/dns/mail", json={"app_id": app_id, "domain": domain, "replace": replace}))
 
     @mcp.tool(annotations=ACT)
     async def apply_health_fix(ctx: Context, action: str, target: str) -> dict:

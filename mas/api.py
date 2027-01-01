@@ -1704,7 +1704,7 @@ def create_app(
                           deployer=deployer, projects=projects)
     app.state.projects = projects
     api_dns.register(app, host=host, config=config, db=db, current_session=current_session, deployer=deployer,
-                     opener=ovh_opener)
+                     stacks=stacks, opener=ovh_opener)
     agent_apps.register(app, host=host, config=config, db=db, current_session=current_session, deployer=deployer,
                         github_client=github_client, opener=ovh_opener)
     api_supabase.register(app, host=host, db=db, current_session=current_session, deployer=deployer,

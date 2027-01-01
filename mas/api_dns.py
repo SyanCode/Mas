@@ -22,7 +22,9 @@ from mas.dnsproviders import (
 )
 from mas.health import guess_public_ip
 from mas.host import Host
+from mas.maildns import MailDnsError, point_mail, read_domain
 from mas.ovh import OvhError, validate_ip
+from mas.stacks import StackError, StackManager
 
 ZONES_TTL = 60
 WILD_JOBS = "certwild:jobs"
@@ -52,6 +54,12 @@ class SetRecord(BaseModel):
     overwrite: bool = False
 
 
+class MailDns(BaseModel):
+    app_id: str = Field(max_length=100)  # the SXN Mail service
+    domain: str = Field(max_length=253)
+    replace: bool = False
+
+
 class Wildcard(BaseModel):
     domain: str = Field(max_length=253)
 
@@ -71,6 +79,7 @@ def register(
     db: Database,
     current_session: Callable,
     deployer: Deployer,
+    stacks: StackManager | None = None,
     opener: Opener | None = None,
 ) -> None:
     cache: dict = {}
@@ -338,6 +347,34 @@ def register(
                                          body.overwrite)
         db.audit(s.username, "dns-record", True,
                  detail=f"{result['domain']} ({result['provider']}): {'; '.join(result['changes'])}")
+        return result
+
+    @app.post("/api/dns/mail")
+    async def mail_records(body: MailDns, s=Depends(current_session)) -> dict:
+        """MX, SPF, DKIM and DMARC of a domain of this server's SXN Mail. Open to write tokens, unlike a mail record
+        written by hand: no value comes from the caller, and a person added the domain and its mailbox in the admin.
+        What is already there is only replaced with ``replace``, never deleted."""
+        target = db.get_app(body.app_id)
+        if target is None or target["mode"] != "stack" or stacks is None:
+            raise HTTPException(404, f"unknown service {body.app_id}")
+        zone, provider = await asyncio.to_thread(provider_for, body.domain)
+
+        def work() -> dict:
+            template, _ = stacks.template_of(target)
+            if template.id != "sxnmail":
+                raise HTTPException(400, f"{body.app_id} is not an SXN Mail server")
+            ctx = stacks.ctx(target)
+            if ctx.ports.get("smtp", 25) != 25:
+                raise HTTPException(409, "this mail server does not receive on port 25: other servers could not reach it")
+            mail = read_domain(lambda argv: stacks.exec(target, "mail", argv), ctx.domain, zone)
+            return point_mail(provider, mail, body.replace)
+        try:
+            result = await asyncio.to_thread(dns_call, work)
+        except (MailDnsError, StackError) as exc:
+            raise HTTPException(409, str(exc)) from None
+        if result["changes"]:
+            db.audit(s.username, "dns-mail", True, service_id=body.app_id,
+                     detail=f"{zone} ({result['provider']}): {'; '.join(result['changes'])}")
         return result
 
     @app.post("/api/apps/{app_id}/domain")

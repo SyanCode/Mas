@@ -254,6 +254,7 @@ TOKEN_WRITABLE = {
     "PUT /api/seo/sites/{key}",
     "POST /api/dependencies/scan",
     "POST /api/dependencies/update",
+    "POST /api/dns/mail",  # no value from the caller: see mas/maildns.py
     "POST /api/dns/record",
     "POST /api/dns/records",
     "POST /api/folders",

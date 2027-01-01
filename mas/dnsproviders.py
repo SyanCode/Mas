@@ -135,6 +135,7 @@ class Provider:
     fields: ClassVar[list[CredentialField]]
     help: ClassVar[str]
     token_urls: ClassVar[dict[str, str]]
+    mx_in_target: ClassVar[bool] = False  # an MX is written as "10 mail.example.com." (no priority field of its own)
 
     def __init__(self, creds: dict[str, str], opener: Opener | None = None) -> None:
         missing = [f.name for f in self.fields if not creds.get(f.name)]
@@ -179,6 +180,9 @@ class Provider:
 class OvhProvider(Provider):
     type = "ovh"
     label = "OVHcloud"
+    mx_in_target = True
+    # OVH keeps these TXT records under types of their own: without them a second SPF would be added beside the first
+    TXT_KINDS = ("SPF", "DKIM", "DMARC")
     fields = [CredentialField("endpoint", "Region", secret=False, options=list(OVH_ENDPOINTS)),
               CredentialField("application_key", "Application key", secret=False),
               CredentialField("application_secret", "Application secret"),
@@ -208,8 +212,12 @@ class OvhProvider(Provider):
         return self._ovh(self.client.zones)
 
     def records(self, zone: str, sub: str, types: tuple[str, ...] = RECORD_TYPES) -> list[dict]:
-        return [{"id": r["id"], "type": r.get("fieldType"), "target": _clean(r.get("fieldType"), r.get("target"))}
-                for r in self._ovh(self.client.records, zone, sub, types)]
+        asked = (*types, *(self.TXT_KINDS if "TXT" in types else ()))
+        out = []
+        for r in self._ovh(self.client.records, zone, sub, asked):
+            rtype = "TXT" if r.get("fieldType") in self.TXT_KINDS else r.get("fieldType")
+            out.append({"id": r["id"], "type": rtype, "target": _clean(rtype, r.get("target"))})
+        return out
 
     def create(self, zone: str, sub: str, rtype: str, target: str) -> None:
         self._ovh(self.client.create_record, zone, sub, rtype, target)
@@ -286,6 +294,7 @@ class CloudflareProvider(Provider):
 class GandiProvider(Provider):
     type = "gandi"
     label = "Gandi"
+    mx_in_target = True
     fields = [CredentialField("token", "Personal access token")]
     help = "Organization → Personal Access Tokens → create one with “Manage domain name technical configurations”."
     token_urls = {"default": "https://admin.gandi.net/organizations/account/pat"}
@@ -340,6 +349,7 @@ class GandiProvider(Provider):
 class HetznerProvider(Provider):
     type = "hetzner"
     label = "Hetzner DNS"
+    mx_in_target = True
     fields = [CredentialField("api_token", "API token")]
     help = "DNS Console → Manage API tokens → Create access token."
     token_urls = {"default": "https://dns.hetzner.com/settings/api-token"}
