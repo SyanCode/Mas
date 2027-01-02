@@ -86,6 +86,8 @@ from mas import templates
 body = templates.restrict(templates.static_body("/srv/mas/previews/current"), ["127.0.0.1", "203.0.113.7"])
 text = templates.vhost("prev-demo", "pr1.demo.example.com", body, False).replace("    listen [::]:80;\n", "")
 Path("/etc/nginx/sites-enabled/prev-demo.conf").write_text(text)
+# the maps every site of Mas relies on: a deploy writes them first (Deployer.ensure_nginx_maps)
+Path("/etc/nginx/conf.d/00-mas-maps.conf").write_text(templates.UPGRADE_MAP)
 PY
 nginx -t
 nginx

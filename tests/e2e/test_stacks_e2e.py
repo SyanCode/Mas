@@ -95,16 +95,21 @@ def test_catalog_website(env):
 
 @pytest.fixture
 def mail_certificate():
-    """docker-mailserver reads /etc/letsencrypt/live/<hostname>: a self-signed one stands for certbot's."""
-    live = Path("/etc/letsencrypt/live/mail.e2e.test")
+    """docker-mailserver reads /etc/letsencrypt/live/<hostname>: a self-signed one stands for certbot's, laid out the
+    same way (live/ holds links into archive/), as Mas mounts a certificate only when both folders are there."""
+    live, archive = (Path(f"/etc/letsencrypt/{kind}/mail.e2e.test") for kind in ("live", "archive"))
     created = not live.exists()
-    live.mkdir(parents=True, exist_ok=True)
-    sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=mail.e2e.test",
-       "-keyout", str(live / "privkey.pem"), "-out", str(live / "fullchain.pem"))
-    (live / "cert.pem").write_bytes((live / "fullchain.pem").read_bytes())
+    if created:
+        live.mkdir(parents=True)
+        archive.mkdir(parents=True, exist_ok=True)
+        sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=mail.e2e.test",
+           "-keyout", str(archive / "privkey1.pem"), "-out", str(archive / "fullchain1.pem"))
+        (archive / "cert1.pem").write_bytes((archive / "fullchain1.pem").read_bytes())
+        for name in ("privkey", "fullchain", "cert"):
+            (live / f"{name}.pem").symlink_to(f"../../archive/mail.e2e.test/{name}1.pem")
     yield live
     if created:
-        sh("rm", "-rf", str(live))
+        sh("rm", "-rf", str(live), str(archive))
 
 
 def test_mail_server(env, mail_certificate):

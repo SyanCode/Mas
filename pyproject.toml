@@ -39,3 +39,4 @@ include = ["mas*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # `from tests.…` works with the `pytest` command too, not only `python -m pytest`
