@@ -345,6 +345,7 @@ def register(
             "hook_attributes": {"url": f"{base}/api/github/webhook", "active": True},
             "redirect_url": f"{base}/settings/",
             "public": False,
+            # Not "administration" (the runners of mas.builds): it also deletes repositories, so a person adds it
             "default_permissions": {"contents": "write", "metadata": "read", "pull_requests": "read"},
             "default_events": ["push", "pull_request"],
         }
@@ -466,6 +467,8 @@ def register(
         if event == "pull_request":
             actor = ((payload.get("pull_request") or {}).get("user") or {}).get("login") or "github"
             return await asyncio.to_thread(previews.handle, payload, actor)
+        if event == "workflow_job" and getattr(request.app.state, "builds", None) is not None:
+            return await asyncio.to_thread(request.app.state.builds.on_webhook, payload)
         return {"ok": True, "ignored": event}
 
     def handle_push(source: str, repo: str, branch: str, sha: str, actor: str, head: dict, commits: list,

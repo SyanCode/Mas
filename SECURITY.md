@@ -1237,3 +1237,20 @@ Found by an internal review and fixed:
     mailbox there, added by a person. A token limited to some apps never reaches it, and any other DKIM, DMARC or MX
     record is still refused to tokens. At OVHcloud, records of the types SPF, DKIM and DMARC now count as the TXT
     records they are: an SPF there was not seen, and a second one could be added beside it.
+  - **Builds** (GitHub Actions jobs, `mas/builds.py`, `mas/buildhost.py`): off by default. A job runs the code of its
+    repository and of every dependency it installs, so each one gets a throw-away container without the Docker socket nor
+    `--privileged`, with limits on memory, CPU and processes, and a network of its own: packets to the server, to private
+    networks, to other containers and to a cloud's metadata address are dropped (iptables). When the rules cannot be put
+    in place no build starts, and a running one is stopped if they go and cannot come back. It is still a container, which
+    shares the kernel of the server, and it reaches the internet: turn on repositories you trust, on a spare server if
+    you can (uncheck the main one). Names are resolved by 1.1.1.1 and 9.9.9.9, as the router is out of reach.
+    - Private repositories only, checked when one is turned on, at each event and before each build. With "Run workflows
+      from fork pull requests" on, whoever may read the repository can run code: leave that GitHub setting off.
+    - Choosing repositories, limits, packages and servers refuses API tokens; a write token may cancel a job or try
+      again one that never started. Between servers the calls are signed and encrypted like the others.
+    - *Administration: write* on the GitHub App can delete repositories; GitHub asks it to register a runner. New GitHub
+      Apps do not ask for it. Mas takes a token limited to that permission and that repository for each runner and
+      revokes it at once; the token used everywhere else is asked without it. The App's private key could still ask for
+      it: it is readable by root only, and a server allowed to take over has it.
+    - A cache volume is shared by the builds of one repository: a branch someone may push to can leave files there that a
+      later release build uses. Turn the cache off where release builds must not trust other branches.

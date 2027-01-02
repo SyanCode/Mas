@@ -26,10 +26,12 @@ from pydantic import BaseModel, Field
 
 from mas.bodylimit import DEFAULT_LIMIT as BODY_LIMIT, STREAMED as STREAMED_ROUTES, BodyLimit
 from mas import preview as preview_mod
-from mas import __version__, advisor as advisor_mod, ai as ai_mod, claudelogin as claudelogin_mod, api_advisor, robot as robot_mod, agent_apps, api_cluster, cms_backup, mcp_endpoint, api_cms, api_maintenance, api_projects, api_resources, api_seo, api_shares, shares as shares_mod, api_deploy, api_dns, api_stacks, api_supabase, auth, masclient, runtime
+from mas import __version__, advisor as advisor_mod, ai as ai_mod, claudelogin as claudelogin_mod, api_advisor, robot as robot_mod, agent_apps, api_builds, api_cluster, cms_backup, mcp_endpoint, api_cms, api_maintenance, api_projects, api_resources, api_seo, api_shares, shares as shares_mod, api_deploy, api_dns, api_stacks, api_supabase, auth, masclient, runtime
 from mas import api_gitlab, gitlab as gitlab_mod
 from mas import api_jobs
 from mas.webhook_guard import WebhookGuard
+from mas.buildhost import BuildHost
+from mas.builds import Builds
 from mas.jobs import Jobs
 from mas.actions import CONFIRM_ACTIONS, ActionError, available_actions, nginx_reload, run_action
 from mas.appdb import AppDatabases
@@ -280,6 +282,19 @@ def create_app(
             except Exception:
                 log.exception("scheduled jobs failed")
             await asyncio.sleep(15)
+
+    async def builds_loop() -> None:
+        """GitHub Actions jobs (mas.builds): at once when GitHub announces one, otherwise every few seconds."""
+        last = -1e9
+        while True:
+            if builds.wake.is_set() or time.monotonic() - last >= 6:
+                builds.wake.clear()
+                last = time.monotonic()
+                try:
+                    await asyncio.to_thread(builds.tick)
+                except Exception:
+                    log.exception("builds failed")
+            await asyncio.sleep(1)
 
     async def seo_loop() -> None:
         """The SEO engine apart from the rest: a look at a site takes minutes, uptime checks must not wait for it."""
@@ -545,6 +560,8 @@ def create_app(
     jobs = Jobs(db, deployer.run_job, on_failure=job_failed)
     cluster = Cluster(host, config, db, deployer, opener=cluster_opener) if cluster_opener else \
         Cluster(host, config, db, deployer)
+    build_host = BuildHost(host, db)
+    builds = Builds(db, cluster, build_host, github_client, announce=host_alerts.event)
     resources = Resources(host, config, db, deployer, cluster)
     resources.uptime = uptime  # its checks are not visits: apps set to sleep do fall asleep
     restart_all = RestartAll(host, config, db, deployer, scanner)
@@ -630,6 +647,7 @@ def create_app(
         task = asyncio.create_task(scan_loop()) if background else None
         jobs_task = asyncio.create_task(jobs_loop()) if background else None
         seo_task = asyncio.create_task(seo_loop()) if background else None
+        builds_task = asyncio.create_task(builds_loop()) if background else None
         lan_task = None
         if app.state.lan_port:  # calls between servers and pairing, on the private addresses (mas.lan)
             lan_task = asyncio.create_task(lan.serve_door(app, cluster, app.state.lan_port))
@@ -651,6 +669,8 @@ def create_app(
                 jobs_task.cancel()
             if seo_task:
                 seo_task.cancel()
+            if builds_task:
+                builds_task.cancel()
 
     app = FastAPI(title="Mas", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -1713,6 +1733,9 @@ def create_app(
     api_stacks.register(app, db=db, current_session=current_session, manager=stacks, backups=stack_backups)
     api_cluster.register(app, db=db, current_session=current_session, cluster=cluster, deployer=deployer)
     app.state.cluster = cluster
+    api_builds.register_host(app, here=build_host, peer=app.state.peer)
+    api_builds.register(app, db=db, current_session=current_session, builds=builds)
+    app.state.builds = builds
     resources.works_alone = lambda target: app.state.helpers.always_on(target["id"])
     resources.declared_memory = lambda target: app.state.helpers.declared_memory(target["id"])
     whole_update = ClusterUpdate(cluster, updater)

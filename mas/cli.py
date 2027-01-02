@@ -963,6 +963,19 @@ def deploy_watch(ctx: typer.Context, state: Annotated[str, typer.Argument(help="
     console.print("on" if env.db.get_setting("deploy:watch:off") != "1" else "off")
 
 
+@app.command("builds")
+def builds_cmd(ctx: typer.Context) -> None:
+    """GitHub Actions jobs run on the servers of Mas (set up on the Builds page): the latest ones."""
+    env: Env = ctx.obj
+    rows = env.db.list_builds(20)
+    if not rows:
+        console.print("no build yet (turn a repository on in the dashboard, Builds page)")
+    for r in rows:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["created_at"]))
+        console.print(f"#{r['id']}  {when}  {r['status']}  {r['repo']}  {r['name'] or ''}"
+                      + (f"  ({r['note']})" if r["note"] else ""), markup=False)
+
+
 @app.command("jobs")
 def jobs_cmd(ctx: typer.Context, app_id: Annotated[str, typer.Argument(help="the app")],
              run: Annotated[str, typer.Option("--run", help="run this job now (its name or id) and wait")] = "") -> None:
