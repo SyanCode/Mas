@@ -74,6 +74,8 @@ def test_unknown_expired_and_revoked(env):
     ("post", "/api/self-backup/remote/verify"), ("post", "/api/self-backup/remote/key"),  # downloads; the key
     ("get", "/api/self-backup/remote"),
     ("put", "/api/audit-syslog"),  # the copy of the audit log off the database: a person, signed in
+    ("put", "/api/builds/repos"), ("put", "/api/builds/settings"),  # whose code runs on the servers: a person
+    ("post", "/api/builds/cache/clear"),
     ("put", "/api/deploy-watch"),  # turning off the automatic rollback: a person, signed in
     ("post", "/api/apps/x/supabase"), ("post", "/api/apps/x/database/import"),  # Supabase keys; superuser import
     ("put", "/api/apps/x/database/mode"), ("put", "/api/apps/x/database/service-key"),  # full rights
@@ -219,6 +221,8 @@ TOKEN_WRITABLE = {
     "POST /api/apps/adopt",
     "POST /api/balance",  # only apps found safe, on servers a person joined (mas.balance)
     "POST /api/balance/stop",
+    "POST /api/builds/{build_id}/cancel",  # which repositories build here stays a person's choice
+    "POST /api/builds/{build_id}/retry",
     "POST /api/apps/adopt/preview",
     "POST /api/apps/deploy-all",
     "POST /api/apps/freeze",

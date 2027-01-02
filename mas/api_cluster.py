@@ -183,6 +183,8 @@ def register(app: FastAPI, *, db: Database, current_session: Callable | None, cl
             raise HTTPException(409, str(exc)) from None
         return found
 
+    app.state.peer = peer  # for the routes of other files the main server calls (mas.api_builds)
+
     if current_session is not None:  # an agent has no dashboard: only the calls of the primary server
         # -- the Servers page ---------------------------------------------------------
 

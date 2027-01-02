@@ -1,4 +1,4 @@
-import { Activity, Database, Gauge, HeartPulse, LayoutDashboard, Newspaper, Rocket, Search, Server, Settings, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
+import { Activity, Database, Gauge, Hammer, HeartPulse, LayoutDashboard, Newspaper, Rocket, Search, Server, Settings, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
 import { msg } from "@/lib/i18n";
 
 /** The apps of the desktop: each one is a page of the dashboard shown in a window. */
@@ -21,6 +21,7 @@ export const DESKTOP_APPS: DesktopApp[] = [
   { id: "databases", label: msg("Databases"), href: "/databases/", icon: Database, tint: "from-emerald-500 to-teal-400", size: [940, 620], match: (p) => p.startsWith("/databases") },
   { id: "resources", label: msg("Resources"), href: "/resources/", icon: Gauge, tint: "from-amber-500 to-orange-400", size: [920, 620], match: (p) => p.startsWith("/resources") },
   { id: "cluster", label: msg("Servers"), href: "/cluster/", icon: Server, tint: "from-slate-500 to-zinc-400", size: [960, 620], match: (p) => p.startsWith("/cluster") },
+  { id: "builds", label: msg("Builds"), href: "/builds/", icon: Hammer, tint: "from-orange-500 to-amber-400", size: [1000, 660], match: (p) => p.startsWith("/builds") },
   { id: "advisor", label: msg("Advisor"), href: "/advisor/", icon: Sparkles, tint: "from-fuchsia-500 to-pink-400", size: [900, 620], match: (p) => p.startsWith("/advisor") },
   { id: "health", label: msg("Health"), href: "/health/", icon: HeartPulse, tint: "from-rose-500 to-red-400", size: [880, 600], match: (p) => p.startsWith("/health") },
   { id: "dependencies", label: msg("Dependencies"), href: "/dependencies/", icon: ShieldCheck, tint: "from-emerald-600 to-lime-500", size: [900, 640], match: (p) => p.startsWith("/dependencies") },

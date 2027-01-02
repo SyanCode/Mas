@@ -176,6 +176,7 @@ $ mas backup decrypt <file>.enc -o <file>  # decrypt a copy (backup of Mas, GitL
 $ sudo mas backup verify-remote   # download the last S3 copy, decrypt and check it
 $ sudo mas backup kept <app> [--now | --restore NAME]  # the backups of an app's kept folders
 
+$ sudo mas builds                     # GitHub Actions jobs run on the servers: the latest ones
 $ sudo mas jobs <app> [--run NAME]  # scheduled jobs of an app: schedule, next run, last result; --run runs one now
 $ sudo mas cluster find|requests|accept <code>|open|hide|show  # servers of the local network, see "Several servers"
 $ sudo mas cluster vip [ADDRESS] [--suggest | --remove]  # virtual IP the router's port forwards point at
@@ -214,8 +215,8 @@ $ claude mcp add --transport http mas https://mas.example.com/mcp --header "Auth
 
 Claude Code (or any [MCP](https://modelcontextprotocol.io) client) then gets 47 tools: `overview`
 (what runs, what needs attention), services, logs, runtime, usage, health checks, history, apps and
-build logs, the DNS zones and records (`dns_zones`, `dns_records`), what Google and Bing know of a site (`search_report`); and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
-`update_app`, `set_search_targets`, `apply_health_fix`, `set_dns_record`, `set_mail_dns`, `set_floating_address` (the first [virtual IP](#several-servers-cluster) of the server; `floating_address` reads it), `set_helpers` and `set_app_resources` (see *Share heavy work* below), `balance_apps` and `balance_stop` (apps on [several servers](#several-servers-cluster), after `balance_plan`), `set_mail_filters` (see *Mail filters* below) and the ready-made services
+build logs, the DNS zones and records (`dns_zones`, `dns_records`), the GitHub Actions jobs run here (`builds`), what Google and Bing know of a site (`search_report`); and with a write token, service actions, `nginx_reload`, `deploy_app`, `rollback_app`,
+`update_app`, `set_search_targets`, `apply_health_fix`, `set_dns_record`, `set_mail_dns`, `set_floating_address` (the first [virtual IP](#several-servers-cluster) of the server; `floating_address` reads it), `set_helpers` and `set_app_resources` (see *Share heavy work* below), `balance_apps` and `balance_stop` (apps on [several servers](#several-servers-cluster), after `balance_plan`), `cancel_build`, `set_mail_filters` (see *Mail filters* below) and the ready-made services
 (`list_stack_templates`, `create_stack`, `stack_info`, `update_stack`, `stack_logs`, `stack_control`, `stack_action`); with a create token, `plan_app` and `create_app`; and the robot's skills
 (`list_skills`, `get_skill`: the SEO checklist, not-vibecoded design and copy…) for any token. Each tool is a call to this API with the token, so the
 whitelists, `nginx -t`, automatic rollbacks and the audit log apply. Logs reach the model marked
@@ -873,6 +874,32 @@ connects it, nothing to copy.
   so their size does not matter.
 - **Vulnerable dependencies** of apps deployed from GitLab are upgraded like GitHub ones (commit or merge request).
 
+### GitHub Actions on your servers
+
+GitHub counts the minutes of its runners on private repositories. The **Builds** page runs those jobs on the servers of
+Mas instead; the workflow, its logs and the releases it publishes stay on GitHub.
+
+1. Give the GitHub App two repository permissions (*Administration: read and write*, *Actions: read-only*) and the
+   *Workflow job* event; the page links to the right place and says what is missing. Without the event, jobs are found
+   within a minute.
+2. Turn builds on, then choose the repositories. **Private ones only**: on a public repository a pull request could run
+   anyone's code on your server, and GitHub builds it for free. A repository that becomes public is turned off.
+3. In the workflow, change one line: `runs-on: [self-hosted, mas]` (any server), `[self-hosted, mas, arm64]` or
+   `[self-hosted, mas-<server name>]`. The page gives whole files for Node.js, Android, Tauri and Go that build on a tag
+   and publish a release.
+
+- Each job gets a new Ubuntu container with GitHub's own runner, compilers, git, `gh` and Python (add Ubuntu packages on
+  the page), removed when it ends. The image is made at the first build and again every week.
+- **Limits**: 4 GB of memory, half of the CPUs, one job at a time per server and 60 minutes by default. A job waits
+  until a server has that memory free, and says why it waits. The other servers of the cluster build before the main one.
+- **Cache**: npm, Gradle, pip, Yarn, Go and the `setup-*` actions keep their downloads per repository (`$MAS_CACHE` for
+  yours). Caches are dropped first when the disk gets short.
+- **Not supported**: jobs needing Docker (`container:`, `services:`, Docker actions), Windows and macOS runners, Podman.
+  Artifacts and `actions/cache` still count in GitHub's storage; files of a release do not.
+- After a takeover of the cluster, set the page up again on the new main server.
+
+`sudo mas builds` lists the latest jobs; Claude has `builds` and `cancel_build`.
+
 ### Behind Caddy or Apache
 
 On a server where Caddy or Apache already holds ports 80 and 443, `sudo mas front caddy` (or `sudo mas front apache`,
@@ -1433,6 +1460,7 @@ accessibility, and how to report a barrier, is in [ACCESSIBILITY.md](ACCESSIBILI
 - [x] **Cluster without a token**: the servers of the local network that run Mas are found by themselves and added with a six-digit code; automatic takeover when the main server is lost, virtual IP for the port forwards of a box, planned maintenance with a safe order to stop servers.
 - [x] **Apps spread by themselves**: fixed rules tell which apps can run on several servers, and the visits follow the free CPU of each (`balance_plan`, `balance_apps`), looked at again every 5 minutes.
 - [x] **Heavy work on every server**: an app that must stay on one server declares a helper in its `mas.json`; Mas runs it on the others by itself and shares a secret between them (`helpers`, `set_helpers`).
+- [x] **GitHub Actions on your servers**: jobs of private repositories with `runs-on: [self-hosted, mas]` run in throw-away containers on the servers of the cluster, without GitHub's minutes (`mas builds`, `builds`, `cancel_build`).
 
 ## License
 

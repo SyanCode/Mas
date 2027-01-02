@@ -352,6 +352,33 @@ CREATE TABLE IF NOT EXISTS projects (        -- several apps (repositories) depl
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS builds (          -- GitHub Actions jobs run on the servers of Mas (mas.builds)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    installation_id INTEGER NOT NULL,
+    job_id INTEGER NOT NULL,                   -- GitHub's, and run_id too
+    run_id INTEGER,
+    name TEXT,
+    workflow TEXT,
+    branch TEXT,
+    sha TEXT,
+    url TEXT,
+    labels TEXT NOT NULL,                      -- JSON, the runs-on of the job
+    status TEXT NOT NULL,                      -- queued | starting | running | success | failure | cancelled | error
+    note TEXT,                                 -- why it waits, or what went wrong
+    server INTEGER,                            -- cluster_servers.id, 0 for this one
+    runner TEXT,                               -- container and runner name
+    runner_id INTEGER,
+    result TEXT,                               -- the conclusion GitHub announced, before the container ended
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at REAL NOT NULL DEFAULT 0,
+    log TEXT,                                  -- the runner's own, not the steps'
+    created_at REAL NOT NULL,
+    launched_at REAL,
+    started_at REAL,
+    finished_at REAL
+);
+CREATE INDEX IF NOT EXISTS builds_job ON builds (job_id);
 """
 
 USER_COLS = ("id, username, password_hash, totp_secret, totp_pending, totp_last_step, created_at, role, "
@@ -428,6 +455,9 @@ APP_FIELDS = {"name", "repo", "branch", "installation_id", "domain", "type", "po
               "current_release", "extra_ports", "backends", "stack", "aliases", "replaces", "cluster",
               "cluster_backends", "bind", "replica_of", "resources", "project", "pending", "pending_env",
               "source"}
+BUILD_FIELDS = {"job_id", "run_id", "name", "workflow", "branch", "sha", "url", "labels", "status", "note", "server",
+                "runner", "runner_id", "result", "attempts", "next_at", "log", "launched_at", "started_at",
+                "finished_at"}
 RELEASE_FIELDS = {"sha", "message", "author", "status", "path", "log_path", "error", "finished_at"}
 
 
@@ -1326,6 +1356,47 @@ class Database:
         values = [json.dumps(v) if k in ("steps", "pending", "usage") and v is not None else v for k, v in fields.items()]
         with self.tx() as c:
             c.execute(f"UPDATE robot_runs SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?", (*values, run_id))
+
+    # -- builds: GitHub Actions jobs run here ----------------------------
+
+    def create_build(self, repo: str, installation_id: int, job_id: int, **fields: Any) -> int:
+        if not set(fields) <= BUILD_FIELDS:
+            raise ValueError(f"invalid build fields: {set(fields) - BUILD_FIELDS}")
+        row = {"repo": repo, "installation_id": installation_id, "job_id": job_id, "labels": "[]", "status": "queued",
+               "created_at": time.time(), **fields}
+        with self.tx() as c:
+            return int(c.execute(f"INSERT INTO builds ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                                 tuple(row.values())).lastrowid)
+
+    def update_build(self, build_id: int, **fields: Any) -> None:
+        if not fields or not set(fields) <= BUILD_FIELDS:
+            raise ValueError(f"invalid build fields: {set(fields) - BUILD_FIELDS}")
+        with self.tx() as c:
+            c.execute(f"UPDATE builds SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
+                      (*fields.values(), build_id))
+
+    def get_build(self, build_id: int) -> dict | None:
+        with self.tx() as c:
+            row = c.execute("SELECT * FROM builds WHERE id = ?", (build_id,)).fetchone()
+        return dict(row) if row else None
+
+    def find_build(self, job_id: int | None = None, runner: str | None = None) -> dict | None:
+        """The latest build of a GitHub job, or the one a runner was made for."""
+        column, value = ("runner", runner) if runner is not None else ("job_id", job_id)
+        with self.tx() as c:
+            row = c.execute(f"SELECT * FROM builds WHERE {column} = ? ORDER BY id DESC LIMIT 1", (value,)).fetchone()
+        return dict(row) if row else None
+
+    def list_builds(self, limit: int = 50, statuses: tuple[str, ...] = ()) -> list[dict]:
+        where = f"WHERE status IN ({', '.join('?' * len(statuses))})" if statuses else ""
+        with self.tx() as c:
+            rows = c.execute(f"SELECT * FROM builds {where} ORDER BY id DESC LIMIT ?", (*statuses, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def prune_builds(self, keep: int) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM builds WHERE finished_at IS NOT NULL AND id NOT IN "
+                      "(SELECT id FROM builds ORDER BY id DESC LIMIT ?)", (keep,))
 
     # -- advisor suggestions ---------------------------------------------
 

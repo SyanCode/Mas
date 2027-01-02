@@ -72,6 +72,10 @@ Tools to operate a self-hosted Debian + nginx server through Mas (https://github
   its repository declares a helper, which Mas runs on every other server by itself after each deploy. `helpers` shows
   where it runs, `set_helpers` turns it off or on (on also tries a failed one again). The same file asks for the
   memory of the app; `set_app_resources` changes its limit and its sleep by hand.
+- GitHub Actions on these servers, without GitHub's minutes (private repositories a person turned on): a workflow job
+  with `runs-on: [self-hosted, mas]` runs here, in a throw-away Ubuntu container without Docker (no `container:`, no
+  `services:`, no Docker action). A release is published by the workflow, as usual. `builds` shows the queue, why a job
+  waits and the servers; `cancel_build` stops one. Turning a repository on is done in the dashboard, Builds page.
 """
 
 _INERT = re.compile(r"[^A-Za-z0-9._~/%|:+=&?#@-]+")
@@ -545,6 +549,26 @@ def build_server(app, poll_interval: float = 3.0, deploy_timeout: float = DEPLOY
         from them (false: the app does all its work itself)."""
         async with mas(ctx) as m:
             return await _call(m.put(f"/api/apps/{app_id}/helpers", json={"enabled": enabled}))
+
+    @mcp.tool(annotations=READ)
+    async def builds(ctx: Context, limit: int = 20) -> dict:
+        """GitHub Actions jobs run on the servers of Mas: the repositories turned on, each server (ready or why not), and
+        the latest jobs with their state, their server and why they wait. Steps and their output are on GitHub (url)."""
+        async with mas(ctx) as m:
+            seen = await _call(m.get("/api/builds"))
+            rows = await _call(m.get("/api/builds/history", params={"limit": max(1, min(limit, 200))}))
+            servers = await _call(m.get("/api/builds/servers"))
+        keys = ("name", "workflow", "branch", "note")
+        return {"enabled": seen["settings"]["enabled"], "repos": seen["repos"], "servers": servers,
+                "builds": [{k: v for k, v in r.items() if k not in keys}
+                           | {"untrusted_text": {k: r[k] for k in keys if r.get(k)}} for r in rows]}
+
+    @mcp.tool(annotations=RISKY)
+    async def cancel_build(ctx: Context, build_id: int) -> dict:
+        """Stop a GitHub Actions job running on a server of Mas, or take it out of the queue (ids from `builds`)."""
+        async with mas(ctx) as m:
+            done = await _call(m.post(f"/api/builds/{build_id}/cancel"))
+        return {"id": done["id"], "status": done["status"]}
 
     @mcp.tool(annotations=ACT)
     async def set_app_resources(ctx: Context, app_id: str, memory_mb: int | None = None,

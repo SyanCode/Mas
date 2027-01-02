@@ -42,6 +42,8 @@ class Container:
 def parse_containers(data: list[dict]) -> list[Container]:
     out = []
     for c in data:
+        if "mas.build" in (c.get("Labels") or {}):
+            continue  # a GitHub Actions job (mas.buildhost): gone in minutes, shown on the Builds page
         names = c.get("Names") or []
         state = c.get("State", "")
         out.append(

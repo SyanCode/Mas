@@ -127,8 +127,21 @@ class GitHubApp:
         if cached and cached[1] > time.time() + 120:
             return cached[0]
         data = self._as_app("POST", f"/app/installations/{installation_id}/access_tokens")
+        granted = data.get("permissions")
+        if isinstance(granted, dict) and "administration" in granted:
+            # Given for the builds (mas.builds), it also deletes repositories: the token every other feature uses,
+            # git included, never carries it.
+            self._revoke(data["token"])
+            data = self._as_app("POST", f"/app/installations/{installation_id}/access_tokens",
+                                {"permissions": {k: v for k, v in granted.items() if k != "administration"}})
         self._tokens[installation_id] = (data["token"], time.time() + 3000)
         return data["token"]
+
+    def _revoke(self, token: str) -> None:
+        try:
+            _request(self.opener, "DELETE", "/installation/token", f"token {token}")
+        except Exception:  # noqa: BLE001 - it expires within the hour anyway
+            pass
 
     def clone_token(self, installation_id: int, repo: str) -> tuple[str, Callable[[], None]]:
         """A token for another server to clone ``repo``: this repository only, read only, never cached here."""
@@ -136,12 +149,43 @@ class GitHubApp:
                             {"repositories": [repo.split("/", 1)[-1]], "permissions": {"contents": "read"}})
         token = data["token"]
 
-        def revoke() -> None:
-            try:
-                _request(self.opener, "DELETE", "/installation/token", f"token {token}")
-            except Exception:  # noqa: BLE001 - it expires within the hour anyway
-                pass
-        return token, revoke
+        return token, lambda: self._revoke(token)
+
+    # -- Actions jobs run on the servers of Mas (mas.builds) ---------------------------------
+
+    def _as_runner_admin(self, installation_id: int, repo: str, method: str, path: str, body: dict | None = None) -> Any:
+        """A call with a token for this repository and its runners only, revoked right after."""
+        token = self._as_app("POST", f"/app/installations/{installation_id}/access_tokens",
+                             {"repositories": [repo.split("/", 1)[-1]], "permissions": {"administration": "write"}})["token"]
+        try:
+            return _request(self.opener, method, f"/repos/{repo}/actions/runners{path}", f"token {token}", body)
+        finally:
+            self._revoke(token)
+
+    def runner_config(self, installation_id: int, repo: str, name: str, labels: list[str]) -> tuple[int, str]:
+        """(runner id, configuration) of a runner that takes one job, then is gone."""
+        data = self._as_runner_admin(installation_id, repo, "POST", "/generate-jitconfig",
+                                     {"name": name, "runner_group_id": 1, "labels": labels, "work_folder": "_work"})
+        return int(data["runner"]["id"]), data["encoded_jit_config"]
+
+    def delete_runner(self, installation_id: int, repo: str, runner_id: int) -> None:
+        self._as_runner_admin(installation_id, repo, "DELETE", f"/{int(runner_id)}")
+
+    def is_private(self, installation_id: int, repo: str) -> bool:
+        return self._as_installation(installation_id, f"/repos/{repo}").get("private") is True
+
+    def workflow_job(self, installation_id: int, repo: str, job_id: int) -> dict:
+        return self._as_installation(installation_id, f"/repos/{repo}/actions/jobs/{int(job_id)}")
+
+    def queued_jobs(self, installation_id: int, repo: str) -> list[dict]:
+        """The jobs waiting for a runner. A run in progress can still have some (``needs``, a matrix)."""
+        out = []
+        for status in ("queued", "in_progress"):
+            runs = self._as_installation(installation_id, f"/repos/{repo}/actions/runs?status={status}&per_page=20")
+            for run in runs.get("workflow_runs", []):
+                jobs = self._as_installation(installation_id, f"/repos/{repo}/actions/runs/{int(run['id'])}/jobs?per_page=100")
+                out += [j for j in jobs.get("jobs", []) if j.get("status") == "queued"]
+        return out
 
     def _as_installation(self, installation_id: int, path: str, method: str = "GET", body: dict | None = None) -> Any:
         return _request(self.opener, method, path, f"token {self.token(installation_id)}", body)
