@@ -29,6 +29,24 @@ def imap_login(user: str, password: str, timeout: float = 90) -> None:
             time.sleep(3)
 
 
+def smtp_login(user: str, password: str, container: str, timeout: float = 90) -> None:
+    """Log in on the submission port with STARTTLS, reconnecting while Postfix starts: Docker already accepts the
+    connection then, and closes it. A wrong password is never retried."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with smtplib.SMTP("127.0.0.1", 587, timeout=30) as smtp:
+                smtp.starttls(context=TLS)
+                smtp.login(user, password)
+            return
+        except smtplib.SMTPAuthenticationError:
+            raise
+        except OSError as exc:  # smtplib's errors are OSErrors
+            if time.monotonic() > deadline:
+                raise AssertionError(f"{exc!r}\n{sh('docker', 'logs', '--tail', '60', container)}") from exc
+            time.sleep(3)
+
+
 TLS = ssl.create_default_context()
 TLS.check_hostname = False
 TLS.verify_mode = ssl.CERT_NONE  # self-signed certificate of the test
@@ -129,9 +147,7 @@ def test_mail_server(env, mail_certificate):
 
         # the mailbox works: IMAP over TLS, then SMTP submission with STARTTLS
         imap_login("contact@e2e.test", password)
-        with smtplib.SMTP("127.0.0.1", 587, timeout=30) as smtp:
-            smtp.starttls(context=TLS)
-            smtp.login("contact@e2e.test", password)
+        smtp_login("contact@e2e.test", password, "mas-e2e-mail-mailserver-1")
 
         # "Add a mailbox" gives a working address
         output = stacks.action("e2e-mail", "add-mailbox", {"name": "sales"})

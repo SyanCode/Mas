@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import tarfile
 from datetime import datetime
 
@@ -106,7 +107,7 @@ def test_restore_keeps_the_current_folder_aside(tmp_path):
     assert any(a[:3] == ["chown", "-R", "-h"] and a[-1].endswith("shared/public/uploads") for a in ran)
     import stat as _stat
     above = host.real("/srv/mas/apps/web/shared/public").stat()
-    assert _stat.S_IMODE(above.st_mode) == 0o755 and above.st_uid == 0  # root's folder above
+    assert _stat.S_IMODE(above.st_mode) == 0o755 and above.st_uid == os.geteuid()  # root's folder above
     backups.restore("web", name)  # a second restore never deletes the first copy put aside
     asides = sorted(p.name for p in host.real("/srv/mas/apps/web").iterdir() if p.name.startswith("shared.before"))
     assert len(asides) == 2

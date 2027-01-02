@@ -655,6 +655,10 @@ class FixtureHost(Host):
     def owner_uid(self, path: str) -> int | None:
         return 0 if self.exists(path) else None
 
+    def tail(self, path: str, lines: int, chunk: int = 64 * 1024, owner: int | None = None) -> list[str] | None:
+        # the root of the fake server is whoever runs the tests
+        return super().tail(path, lines, chunk, os.getuid() if owner == 0 else owner)
+
     def user_ids(self, user: str) -> tuple[int, int] | None:
         # users "created" by a mocked useradd are not in the fixture's passwd: the test process's own ids
         return super().user_ids(user) or (os.getuid(), os.getgid())
