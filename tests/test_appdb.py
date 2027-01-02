@@ -262,6 +262,7 @@ def test_import_a_dev_database(env):
     assert r.json()["connected"]["variables"]  # linked to the app right away
     assert queued == ["web"]
     script = next(argv for argv, _ in seen if argv[0] == "bash")[-1]
+    assert "psql -h 127.0.0.1 -U mas_web" in script  # the site owns what is imported, connected or not before
     assert "postgres:17-alpine" in script and "--schema-only" in script and "--schema=public" in script
     assert all(url not in " ".join(argv) for argv, _ in seen)  # only in the environment
     # psql and pg_dump get "$SRC" on their command line (seen by ps): it holds no password, PGPASSWORD does

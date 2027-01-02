@@ -656,7 +656,6 @@ class AppDatabases:
         if self._running() is None:
             raise SupabaseError("Supabase is not running on this server")
         tables_sql = "select tablename from pg_tables where schemaname = 'public' order by 1"
-        role = self.ensure_role(app_id)[0] if self.mode(app_id) == "own" else None
         with self._lock:
             source_tables = [t for t in self._psql_source(url, tables_sql).splitlines() if TABLE_RE.fullmatch(t)]
             if not source_tables:
@@ -702,6 +701,11 @@ class AppDatabases:
                 named["table"] = clash
                 statements = [f"drop {kind} if exists " + ", ".join(f'public."{n}"' for n in named[kind]) + ";"
                               for kind in order if named[kind]]
+            # An app not connected yet gets its own role when it is (connect, below): what is imported must belong to that
+            # role from the start. Loaded as postgres, the site could neither read nor change its own tables.
+            first = (app["mode"] == "managed" and self.db.get_setting(f"supabase_db_mode:{app_id}") is None
+                     and self.connection(app) != "local")
+            role = self.ensure_role(app_id)[0] if first or self.mode(app_id) == "own" else None
             major = int(self._psql_source(url, "show server_version_num").strip() or "0") // 10000
             # INSERTs, not COPY: the whole dump goes to the server as one EXECUTE (below), where COPY FROM stdin
             # cannot run.

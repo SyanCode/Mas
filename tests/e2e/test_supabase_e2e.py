@@ -1,7 +1,7 @@
 """Supabase pieces against a real Postgres: migrations at deploy, dev database import, CMS tables.
 
 The database container is named ``supabase-db`` like the one of the real stack, with the roles
-Supabase creates (anon, authenticated, service_role); the rest of the stack is not needed here.
+Supabase creates (anon, authenticated, service_role, supabase_admin); the rest of the stack is not needed here.
 """
 
 from __future__ import annotations
@@ -44,7 +44,8 @@ def database():
     sh("docker", "run", "-d", "--name", DB_CONTAINER, "-e", "POSTGRES_PASSWORD=e2e", "postgres:15-alpine")
     try:
         wait_ready(DB_CONTAINER)
-        psql("create role anon nologin; create role authenticated nologin; create role service_role nologin;")
+        psql("create role anon nologin; create role authenticated nologin; create role service_role nologin; "
+             "create role supabase_admin superuser login;")  # the image's superuser, which manages the sites' roles
         yield
     finally:
         sh("docker", "rm", "-f", DB_CONTAINER, check=False)
@@ -57,8 +58,8 @@ def stack(env, database, tmp_path):
     env.db.save_supabase("supabase", status="running", dir=str(tmp_path / "supabase"), domain=None,
                          ports=json.dumps({"kong_http": 7101, "postgres": 5432}),
                          secrets=encrypt_env(fernet, {"ANON_KEY": "anon", "SERVICE_ROLE_KEY": "service",
-                                                      "POSTGRES_PASSWORD": "e2e", "DASHBOARD_USERNAME": "u",
-                                                      "DASHBOARD_PASSWORD": "p"}))
+                                                      "POSTGRES_PASSWORD": "e2e", "JWT_SECRET": "j" * 40,
+                                                      "DASHBOARD_USERNAME": "u", "DASHBOARD_PASSWORD": "p"}))
     supabase = SupabaseManager(env.host, env.config, env.db, env.deployer)
     appdb = AppDatabases(env.host, env.config, env.db, supabase, env.deployer, lambda: None)
     env.db.create_app("web", name="web", repo="acme/web", branch="main", type="static", mode="managed",
@@ -130,12 +131,17 @@ def test_import_a_dev_database(env, stack, dev_database):
     result = appdb.import_dev("shop", dev_database, True, False, "e2e")
     assert result["tables"] == ["posts"] and result["connected"]["variables"]  # copied, then linked
     assert psql("select string_agg(title, ',' order by id) from posts") == "first,second"
+    assert psql("select tableowner from pg_tables where tablename = 'posts'") == "mas_shop"  # the site's own role
     assert psql("select post_count()") == "2"  # functions come along
     assert psql("select title from happy_posts") == "first"  # views and types too
 
     with pytest.raises(AppDbError, match="already exist"):
         appdb.import_dev("shop", dev_database, True, False, "e2e")
-    appdb.import_dev("shop", dev_database, False, True, "e2e")  # replace, structure only
+    with pytest.raises(AppDbError, match="shared with web"):  # its views and functions could be the other site's
+        appdb.import_dev("shop", dev_database, False, True, "e2e")
+    assert psql("select count(*) from posts") == "2"
+    env.db.delete_app("web")
+    appdb.import_dev("shop", dev_database, False, True, "e2e")  # alone here: replace, structure only
     assert psql("select count(*) from posts") == "0"
     assert psql("select post_count()") == "0" and psql("select count(*) from happy_posts") == "0"
     with pytest.raises(AppDbError, match="cannot read the dev database"):
